@@ -70,7 +70,9 @@ void main() {
     ) {
       await tester.pump(const Duration(milliseconds: 100));
     }
-    if (Platform.isAndroid) {
+    if (Platform.isAndroid || Platform.isLinux || Platform.isWindows) {
+      // Android presents into a surface; Linux and Windows run on the runtime
+      // loop by default, whose frames the desktop texture bridge shows.
       expect(find.byType(Texture), findsOneWidget);
     } else {
       expect(find.byType(RawImage), findsOneWidget);

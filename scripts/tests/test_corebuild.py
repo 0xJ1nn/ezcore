@@ -379,7 +379,10 @@ class DriverArgumentTest(unittest.TestCase):
     def test_build_command_delegates_to_existing_build_script(self):
         cmd = cb.build_command("potator", "linux")
         self.assertEqual(cmd[0], "bash")
-        self.assertTrue(cmd[1].endswith("scripts/build_core.sh"), cmd)
+        # Path separators differ per host; the script's own name and parent
+        # directory are what the assertion is about.
+        self.assertEqual(Path(cmd[1]).name, "build_core.sh", cmd)
+        self.assertEqual(Path(cmd[1]).parent.name, "scripts", cmd)
         self.assertEqual(cmd[2], "potator")
         env = cb.build_env("linux", "x64", Path("out"))
         self.assertEqual(env["EZCORE_PLATFORM"], "linux")

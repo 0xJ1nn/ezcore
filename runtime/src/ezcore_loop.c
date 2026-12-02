@@ -229,6 +229,11 @@ struct ezcore_loop {
   _Atomic int paused;
   _Atomic uint32_t fast_forward;
   _Atomic int user_muted;
+  _Atomic int volume_milli;
+
+  /* The device this loop opened for itself; NULL when another caller owned the
+   * process-wide device before the loop started. Closed again in _stop. */
+  ezcore_audio *owned_audio;
 
   /* Input written through FFI; copied into the session before retro_run. */
   _Atomic uint32_t buttons[4];
@@ -358,6 +363,10 @@ static void apply_inputs(ezcore_loop *loop) {
 static void sync_loop_audio(ezcore_loop *loop) {
   ezcore_audio *audio = ezcore_audio_active();
   if (!audio) return;
+  ezcore_audio_set_volume(audio,
+                          (float)atomic_load_explicit(&loop->volume_milli,
+                                                       memory_order_relaxed) /
+                              1000.0f);
   /* Fast-forward drops device audio: the core still produces frames, but the
    * player hears silence rather than a sped-up tape. Restore the user's mute
    * preference when normal speed resumes. */
@@ -438,6 +447,25 @@ static void process_controls(ezcore_loop *loop) {
     free(slot->text2);
     atomic_fetch_add_explicit(&loop->controls_applied, 1, memory_order_relaxed);
     atomic_store_explicit(&slot->state, 3, memory_order_release);
+  }
+}
+
+/* While the session is held still the device keeps its clock, so the ring must
+ * keep up with it or every callback counts an underrun. Feed silence, which is
+ * what a paused emulator should sound like. The loop thread may sleep in
+ * platform timer ticks rather than the requested millisecond, so top the ring
+ * up to a tenth of a second in one go instead of dripping it. */
+static void feed_pause_silence(ezcore_audio *audio) {
+  ezcore_audio_statistics ast;
+  if (!ezcore_audio_stats(audio, &ast) || ast.output_sample_rate == 0) return;
+  const size_t target = ast.output_sample_rate / 10u; /* 100 ms */
+  static const int16_t silence[2048 * 2];
+  for (unsigned attempt = 0; attempt < 16; attempt++) {
+    if (!ezcore_audio_stats(audio, &ast)) return;
+    if (ast.buffered_frames >= target) return;
+    size_t frames = target - ast.buffered_frames;
+    if (frames > 2048) frames = 2048;
+    if (!ezcore_audio_feed(silence, frames)) return;
   }
 }
 
@@ -586,6 +614,10 @@ static void publish_stats(ezcore_loop *loop) {
   st.frame_max_ms = loop->frame_max_ms;
   st.histogram_len = loop->buckets;
   st.histogram = loop->histogram;
+  /* Queried here, on the only thread that enters the core, so a host can size
+   * a save-state buffer without racing retro_run. */
+  st.state_size = ezcore_serialize_size(loop->session);
+  st.audio_open = ezcore_audio_active() ? 1u : 0u;
   loop->stats[buffer] = st;
 
   atomic_store_explicit(&loop->stats_seq, seq + 2, memory_order_release);
@@ -602,9 +634,14 @@ static void run_loop(void *arg) {
     /* Controls run even while paused: save/load/reset must work with the game
      * held still, and are only ever applied between frames. */
     process_controls(loop);
+    /* Volume, mute and the fast-forward mute are atomics; one call per frame
+     * keeps the device in step with whatever the player wrote. */
+    sync_loop_audio(loop);
     publish_stats(loop);
 
     if (atomic_load_explicit(&loop->paused, memory_order_acquire)) {
+      ezcore_audio *paused_audio = ezcore_audio_active();
+      if (paused_audio) feed_pause_silence(paused_audio);
       ez_nap_ms(1);
       continue;
     }
@@ -686,6 +723,8 @@ ezcore_loop *ezcore_loop_start(ezcore_session *s, const ezcore_loop_config *conf
   }
   loop->session = s;
   atomic_init(&loop->pinned, -1);
+  atomic_init(&loop->volume_milli, 1000);
+  atomic_init(&loop->user_muted, 0);
   atomic_flag_clear(&loop->ctrl_lock);
 
   unsigned fps = config && config->target_fps ? config->target_fps : 0;
@@ -713,10 +752,42 @@ ezcore_loop *ezcore_loop_start(ezcore_session *s, const ezcore_loop_config *conf
     return NULL;
   }
 
+  /* The loop owns the sound. When no caller has already opened the
+   * process-wide device, open one for this session: the core's libretro audio
+   * callback then has a consumer (the device's ring reader) and the loop gets
+   * its pacing clock. A missing device is not a failed session; the thread
+   * falls back to the wall clock exactly as it does for headless runs. */
+  if (!ezcore_audio_active() &&
+      (!config || config->audio_backend != EZCORE_AUDIO_BACKEND_NONE)) {
+    ezcore_audio_config acfg;
+    memset(&acfg, 0, sizeof(acfg));
+    double core_rate = ezcore_sample_rate(s);
+    acfg.input_sample_rate = core_rate > 0.0 ? (uint32_t)(core_rate + 0.5) : 44100u;
+    acfg.output_sample_rate = ezcore_target_sample_rate();
+    acfg.channels = 2;
+    acfg.ring_frames = 8192;
+    acfg.volume = (float)atomic_load_explicit(&loop->volume_milli,
+                                              memory_order_relaxed) /
+                  1000.0f;
+    acfg.muted = atomic_load_explicit(&loop->user_muted,
+                                      memory_order_relaxed) != 0;
+    acfg.backend = config && config->audio_backend == EZCORE_AUDIO_BACKEND_NULL
+                       ? EZCORE_AUDIO_BACKEND_NULL
+                       : EZCORE_AUDIO_BACKEND_AUTO;
+    char audio_err[256];
+    loop->owned_audio = ezcore_audio_open(&acfg, audio_err, sizeof(audio_err));
+    if (!loop->owned_audio)
+      fprintf(stderr,
+              "ezcore loop: audio device unavailable (%s); pacing on the wall "
+              "clock\n",
+              audio_err);
+  }
+
   /* Publish the first snapshot here, while this is still the only thread, so
    * the statistics sequence never has two writers. */
   publish_stats(loop);
   if (!ez_thread_start(&loop->thread, run_loop, loop)) {
+    if (loop->owned_audio) ezcore_audio_close(loop->owned_audio);
     free(loop->histogram);
     free(loop);
     registry_remove(s);
@@ -735,6 +806,12 @@ void ezcore_loop_stop(ezcore_loop *loop) {
     loop->thread_live = false;
   }
   registry_remove(loop->session);
+  /* The loop thread was the only producer into the device ring; with it joined,
+   * the device this loop opened can stop. */
+  if (loop->owned_audio) {
+    ezcore_audio_close(loop->owned_audio);
+    loop->owned_audio = NULL;
+  }
   for (unsigned i = 0; i < 3; i++) free(loop->slots[i].pixels);
   for (unsigned i = 0; i < EZCORE_CTRL_CAP; i++) {
     ctrl_slot *slot = &loop->controls[i];
@@ -807,6 +884,18 @@ void ezcore_loop_set_analog(ezcore_loop *loop, unsigned port, unsigned stick,
                             unsigned axis, int16_t value) {
   if (!loop || port >= 4 || stick > 1 || axis > 1) return;
   atomic_store_explicit(&loop->analog[port][stick][axis], value, memory_order_relaxed);
+}
+
+void ezcore_loop_set_audio(ezcore_loop *loop, float volume, bool muted) {
+  if (!loop) return;
+  if (volume < 0.0f) volume = 0.0f;
+  if (volume > 1.0f) volume = 1.0f;
+  atomic_store_explicit(&loop->volume_milli, (int)(volume * 1000.0f + 0.5f),
+                        memory_order_relaxed);
+  atomic_store_explicit(&loop->user_muted, muted ? 1 : 0, memory_order_release);
+  /* Reach the device now rather than at the next frame: the run thread may be
+   * paused. */
+  sync_loop_audio(loop);
 }
 
 uint64_t ezcore_loop_control_pause(ezcore_loop *loop, bool paused) {

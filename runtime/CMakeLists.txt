@@ -7,12 +7,50 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
 # libretro-common headers are vendored at build time by scripts/build_core.sh
-# into runtime/external/libretro-common/include. CI fails loudly if absent
-# so nobody silently builds against a stale copy.
-if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/libretro-common/include/libretro.h")
-  message(FATAL_ERROR
-    "libretro.h not vendored. Run scripts/build_core.sh --fetch-headers first.")
+# into runtime/external/libretro-common/include. When that tree is present it
+# WINS: it is what --fetch-headers produced, and nothing here may shadow it.
+#
+# On a clean checkout it is absent (runtime/external is gitignored), and the
+# build must still configure without a shell script. CMake then fetches
+# libretro-common itself, pinned to one commit, into the build tree -- so the
+# source tree stays clean and every platform gets the same headers from the
+# same commit. Set EZCORE_FETCH_HEADERS=OFF to refuse the download (a build
+# host without network access fails loudly instead of silently).
+#
+# Upstream: https://github.com/libretro/libretro-common
+set(EZCORE_LIBRETRO_COMMON_SHA "ae22debd425c33fe355ac2e51d9a140d7e8b3fa6")
+set(EZCORE_LIBRETRO_COMMON_VENDORED
+    "${CMAKE_CURRENT_SOURCE_DIR}/external/libretro-common")
+if(EXISTS "${EZCORE_LIBRETRO_COMMON_VENDORED}/include/libretro.h")
+  set(EZCORE_LIBRETRO_COMMON_INCLUDE
+      "${EZCORE_LIBRETRO_COMMON_VENDORED}/include")
+else()
+  option(EZCORE_FETCH_HEADERS
+    "Fetch libretro-common when the vendored tree is absent" ON)
+  if(NOT EZCORE_FETCH_HEADERS)
+    message(FATAL_ERROR
+      "libretro.h not found and EZCORE_FETCH_HEADERS is OFF. Run "
+      "scripts/build_core.sh --fetch-headers, or configure with "
+      "-DEZCORE_FETCH_HEADERS=ON to let CMake fetch the pinned commit.")
+  endif()
+  include(FetchContent)
+  FetchContent_Declare(libretro_common
+    GIT_REPOSITORY https://github.com/libretro/libretro-common.git
+    GIT_TAG        ${EZCORE_LIBRETRO_COMMON_SHA}
+    GIT_SHALLOW    FALSE
+    GIT_PROGRESS   TRUE)
+  # Headers only: libretro-common carries no CMakeLists.txt of its own, so
+  # MakeAvailable populates the tree and adds no target. The runtime builds
+  # the handful of its sources it needs itself.
+  FetchContent_MakeAvailable(libretro_common)
+  if(NOT EXISTS "${libretro_common_SOURCE_DIR}/include/libretro.h")
+    message(FATAL_ERROR
+      "libretro-common ${EZCORE_LIBRETRO_COMMON_SHA} was fetched but "
+      "include/libretro.h is missing from ${libretro_common_SOURCE_DIR}.")
+  endif()
+  set(EZCORE_LIBRETRO_COMMON_INCLUDE "${libretro_common_SOURCE_DIR}/include")
 endif()
+message(STATUS "libretro-common headers: ${EZCORE_LIBRETRO_COMMON_INCLUDE}")
 
 # Platform seams: exactly one dynamic loader and one video-lock implementation
 # per target OS. The video lock is used only by the desktop texture bridge.
@@ -54,7 +92,7 @@ add_library(ezcore_runtime SHARED
 )
 target_include_directories(ezcore_runtime PUBLIC
   include
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 # miniaudio's implementation lives in ezcore_audio.c alone; only that file
 # sees the single-header library. Threads and dl are needed by its backends
@@ -87,7 +125,7 @@ add_library(synth_libretro SHARED
   test/synth_core/synth_test_core.c
 )
 target_include_directories(synth_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 if(APPLE)
   set_target_properties(synth_libretro PROPERTIES SUFFIX ".dylib")
@@ -101,7 +139,7 @@ target_compile_definitions(synth_audio_head_libretro PRIVATE
   EZCORE_SYNTH_AUDIO_HEAD_ONLY
 )
 target_include_directories(synth_audio_head_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 if(APPLE)
   set_target_properties(synth_audio_head_libretro PROPERTIES SUFFIX ".dylib")
@@ -114,7 +152,7 @@ target_compile_definitions(synth_no_cheat_libretro PRIVATE
   EZCORE_SYNTH_NO_CHEAT
 )
 target_include_directories(synth_no_cheat_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 if(APPLE)
   set_target_properties(synth_no_cheat_libretro PROPERTIES SUFFIX ".dylib")
@@ -127,7 +165,7 @@ target_compile_definitions(synth_no_reset_cheat_libretro PRIVATE
   EZCORE_SYNTH_NO_CHEAT_RESET
 )
 target_include_directories(synth_no_reset_cheat_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 if(APPLE)
   set_target_properties(synth_no_reset_cheat_libretro PROPERTIES SUFFIX ".dylib")
@@ -140,7 +178,7 @@ target_compile_definitions(synth_no_set_cheat_libretro PRIVATE
   EZCORE_SYNTH_NO_CHEAT_SET
 )
 target_include_directories(synth_no_set_cheat_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 if(APPLE)
   set_target_properties(synth_no_set_cheat_libretro PROPERTIES SUFFIX ".dylib")
@@ -155,7 +193,7 @@ add_library(synth_dir_libretro SHARED
 )
 target_compile_definitions(synth_dir_libretro PRIVATE EZCORE_SYNTH_REQUIRE_DIR)
 target_include_directories(synth_dir_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 if(APPLE)
   set_target_properties(synth_dir_libretro PROPERTIES SUFFIX ".dylib")
@@ -171,7 +209,7 @@ target_compile_definitions(synth_no_save_libretro PRIVATE
   EZCORE_SYNTH_NO_SAVE
 )
 target_include_directories(synth_no_save_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 if(APPLE)
   set_target_properties(synth_no_save_libretro PROPERTIES SUFFIX ".dylib")
@@ -188,7 +226,7 @@ target_compile_definitions(synth_target_rate_libretro PRIVATE
   EZCORE_SYNTH_TARGET_RATE
 )
 target_include_directories(synth_target_rate_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 if(APPLE)
   set_target_properties(synth_target_rate_libretro PROPERTIES SUFFIX ".dylib")
@@ -204,7 +242,7 @@ target_compile_definitions(synth_lazy_save_libretro PRIVATE
   EZCORE_SYNTH_LAZY_SAVE
 )
 target_include_directories(synth_lazy_save_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 if(APPLE)
   set_target_properties(synth_lazy_save_libretro PROPERTIES SUFFIX ".dylib")
@@ -220,7 +258,7 @@ target_compile_definitions(synth_save_fail_libretro PRIVATE
   EZCORE_SYNTH_SAVE_FAIL
 )
 target_include_directories(synth_save_fail_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 if(APPLE)
   set_target_properties(synth_save_fail_libretro PROPERTIES SUFFIX ".dylib")
@@ -236,7 +274,7 @@ target_compile_definitions(synth_volatile_frame_libretro PRIVATE
   EZCORE_SYNTH_VOLATILE_FRAME
 )
 target_include_directories(synth_volatile_frame_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 # A core whose first two frames after loading a snapshot differ for the same
 # reason. The harness must settle a bounded window, not a fixed single frame.
@@ -247,7 +285,7 @@ target_compile_definitions(synth_volatile_frames2_libretro PRIVATE
   EZCORE_SYNTH_VOLATILE_FRAMES2
 )
 target_include_directories(synth_volatile_frames2_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 # A core that really loads the wrong state. The settling frames may not hide it.
 add_library(synth_save_diverge_libretro SHARED
@@ -257,7 +295,7 @@ target_compile_definitions(synth_save_diverge_libretro PRIVATE
   EZCORE_SYNTH_SAVE_DIVERGE
 )
 target_include_directories(synth_save_diverge_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 if(APPLE)
   set_target_properties(synth_volatile_frame_libretro PROPERTIES SUFFIX ".dylib")
@@ -275,7 +313,7 @@ target_compile_definitions(synth_legacy_sram_libretro PRIVATE
   EZCORE_SYNTH_LEGACY_SRAM
 )
 target_include_directories(synth_legacy_sram_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 add_library(synth_legacy_sram_zero_libretro SHARED
   test/synth_core/synth_test_core.c
@@ -284,7 +322,7 @@ target_compile_definitions(synth_legacy_sram_zero_libretro PRIVATE
   EZCORE_SYNTH_LEGACY_SRAM EZCORE_SYNTH_LEGACY_SRAM_ZERO
 )
 target_include_directories(synth_legacy_sram_zero_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 add_library(synth_legacy_sram_erased_libretro SHARED
   test/synth_core/synth_test_core.c
@@ -293,7 +331,7 @@ target_compile_definitions(synth_legacy_sram_erased_libretro PRIVATE
   EZCORE_SYNTH_LEGACY_SRAM EZCORE_SYNTH_LEGACY_SRAM_ERASED
 )
 target_include_directories(synth_legacy_sram_erased_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 # Battery RAM that only appears after the spec's scripted button press.
 add_library(synth_input_sram_libretro SHARED
@@ -303,7 +341,7 @@ target_compile_definitions(synth_input_sram_libretro PRIVATE
   EZCORE_SYNTH_LEGACY_SRAM EZCORE_SYNTH_LEGACY_SRAM_INPUT
 )
 target_include_directories(synth_input_sram_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 if(APPLE)
   set_target_properties(synth_legacy_sram_libretro PROPERTIES SUFFIX ".dylib")
@@ -317,7 +355,7 @@ add_library(synth_options_libretro SHARED
   test/synth_core/synth_options_core.c
 )
 target_include_directories(synth_options_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 if(APPLE)
   set_target_properties(synth_options_libretro PROPERTIES SUFFIX ".dylib")
@@ -328,7 +366,7 @@ add_library(synth_input_libretro SHARED
   test/synth_core/synth_input_core.c
 )
 target_include_directories(synth_input_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 if(APPLE)
   set_target_properties(synth_input_libretro PROPERTIES SUFFIX ".dylib")
@@ -339,7 +377,7 @@ add_library(synth_variables_libretro SHARED
   test/synth_core/synth_variables_core.c
 )
 target_include_directories(synth_variables_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 if(APPLE)
   set_target_properties(synth_variables_libretro PROPERTIES SUFFIX ".dylib")
@@ -352,7 +390,7 @@ add_library(crash_libretro SHARED
   test/crash_core.c
 )
 target_include_directories(crash_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 if(APPLE)
   set_target_properties(crash_libretro PROPERTIES SUFFIX ".dylib")
@@ -368,7 +406,7 @@ target_compile_definitions(synth_all_ports_libretro PRIVATE
   EZCORE_SYNTH_ALL_PORTS
 )
 target_include_directories(synth_all_ports_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 if(APPLE)
   set_target_properties(synth_all_ports_libretro PROPERTIES SUFFIX ".dylib")
@@ -387,7 +425,7 @@ target_compile_definitions(synth_all_ports_fail_load_libretro PRIVATE
   EZCORE_SYNTH_FAIL_LOAD
 )
 target_include_directories(synth_all_ports_fail_load_libretro PRIVATE
-  external/libretro-common/include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
 if(APPLE)
   set_target_properties(synth_all_ports_fail_load_libretro PROPERTIES SUFFIX ".dylib")
@@ -457,6 +495,10 @@ if(PYTHON3_EXECUTABLE)
   add_test(NAME env_coverage_docs
            COMMAND ${PYTHON3_EXECUTABLE}
                    ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_env_coverage_docs.py)
+  # On a clean checkout the header was fetched into the build tree, not the
+  # vendored path the script defaults to. Hand it the path the build used.
+  set_tests_properties(env_coverage_docs PROPERTIES
+    ENVIRONMENT "EZCORE_LIBRETRO_HEADER=${EZCORE_LIBRETRO_COMMON_INCLUDE}/libretro.h")
 endif()
 
 
@@ -466,7 +508,7 @@ endif()
 # the seam test proves a context can be made, not that a core can get one.
 add_library(synth_hw_core SHARED test/synth_core/synth_hw_core.c)
 target_include_directories(synth_hw_core PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/external/libretro-common/include)
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE})
 set_target_properties(synth_hw_core PROPERTIES PREFIX "")
 
 add_executable(test_hw_render_core test/test_hw_render_core.c)
@@ -479,7 +521,7 @@ add_test(NAME hw_render_core COMMAND test_hw_render_core
 # the host, and Vulkan is refused until frames can be handed over.
 add_executable(test_hw_negotiation test/test_hw_negotiation.c)
 target_include_directories(test_hw_negotiation PRIVATE include
-  ${CMAKE_CURRENT_SOURCE_DIR}/external/libretro-common/include)
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE})
 target_link_libraries(test_hw_negotiation PRIVATE ezcore_runtime ${CMAKE_DL_LIBS})
 add_dependencies(test_hw_negotiation synth_hw_core)
 add_test(NAME hw_negotiation COMMAND test_hw_negotiation
@@ -490,7 +532,7 @@ add_test(NAME hw_negotiation COMMAND test_hw_negotiation
 add_library(synth_hw_draw SHARED test/synth_core/synth_hw_core.c)
 target_compile_definitions(synth_hw_draw PRIVATE EZCORE_SYNTH_HW_DRAW)
 target_include_directories(synth_hw_draw PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/external/libretro-common/include)
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE})
 set_target_properties(synth_hw_draw PROPERTIES PREFIX "")
 
 add_executable(test_hw_readback test/test_hw_readback.c)
@@ -513,7 +555,7 @@ add_test(NAME unload_order COMMAND test_unload_order
 # directory and is restored before a later session's first frame.
 add_executable(test_battery_persist test/test_battery_persist.c)
 target_include_directories(test_battery_persist PRIVATE include
-  external/libretro-common/include)
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE})
 target_link_libraries(test_battery_persist PRIVATE ezcore_runtime)
 add_dependencies(test_battery_persist synth_legacy_sram_libretro)
 add_test(NAME battery_persist COMMAND test_battery_persist
@@ -588,7 +630,7 @@ add_test(NAME core_options
 add_executable(test_input_devices test/test_input_devices.c)
 target_link_libraries(test_input_devices PRIVATE ezcore_runtime)
 target_include_directories(test_input_devices PRIVATE include
-  external/libretro-common/include)
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE})
 add_dependencies(test_input_devices synth_input_libretro)
 add_test(NAME input_devices
   COMMAND test_input_devices $<TARGET_FILE:synth_input_libretro>)
@@ -643,7 +685,7 @@ if(MSVC)
 else()
   target_link_libraries(ezplay PRIVATE ezcore_runtime m)
 endif()
-target_include_directories(ezplay PRIVATE include external/libretro-common/include)
+target_include_directories(ezplay PRIVATE include ${EZCORE_LIBRETRO_COMMON_INCLUDE})
 # The adb driver stages ezplay with libezcore_runtime.so beside it. An absolute
 # build-tree rpath cannot exist on a device. CMake's Android platform drops
 # BUILD_RPATH, so pass the relative search path to the linker directly.
@@ -726,31 +768,37 @@ elseif(UNIX)
 endif()
 
 # Drives the host over its pipe protocol: a good core end to end, a core that
-# segfaults mid-frame (only the host dies), and the host exiting when its
-# input closes. POSIX-only (fork/exec/waitpid).
+# faults mid-frame (only the host dies), and the host exiting when its input
+# closes. Both platforms spawn the host as a separate process (fork/exec on
+# POSIX, CreateProcess on Windows); see the comment at the top of the test.
 add_executable(test_core_host test/test_core_host.c)
+target_include_directories(test_core_host PRIVATE test)
 add_dependencies(test_core_host ezcore_core_host synth_libretro crash_libretro
   synth_no_save_libretro)
 
 # Generic engine host (Tier 2): the SAME wire protocol, a non-libretro engine
-# selected by --engine=synthetic. POSIX-only (fork/exec/waitpid), like the
-# core host harness above.
+# selected by --engine=synthetic. Spawns the host the same way as
+# test_core_host, on both platforms.
 add_executable(test_engine_host test/test_engine_host.c)
+target_include_directories(test_engine_host PRIVATE test)
 add_dependencies(test_engine_host ezcore_core_host)
 
+# crash_signal_exit_code stays POSIX-only: it asserts WIFSIGNALED and
+# WTERMSIG == SIGSEGV, which Windows has no equivalent of (a fault is an
+# exit code there, not a signal). The host tests below DO run everywhere.
 if(NOT WIN32)
   add_test(NAME crash_signal_exit_code
     COMMAND test_crash_signal
     $<TARGET_FILE:crash_libretro>)
-  add_test(NAME core_host_contains_crash
-    COMMAND test_core_host
-    $<TARGET_FILE:ezcore_core_host>
-    $<TARGET_FILE:synth_libretro>
-    $<TARGET_FILE:crash_libretro>
-    $<TARGET_FILE:synth_no_save_libretro>)
-  add_test(NAME engine_host_generic_protocol
-    COMMAND test_engine_host $<TARGET_FILE:ezcore_core_host>)
 endif()
+add_test(NAME core_host_contains_crash
+  COMMAND test_core_host
+  $<TARGET_FILE:ezcore_core_host>
+  $<TARGET_FILE:synth_libretro>
+  $<TARGET_FILE:crash_libretro>
+  $<TARGET_FILE:synth_no_save_libretro>)
+add_test(NAME engine_host_generic_protocol
+  COMMAND test_engine_host $<TARGET_FILE:ezcore_core_host>)
 
 # Boot tests for cores that have test ROMs available.
 # Fixture-gated: skipped when native/test-roms/ is absent (fresh clones, CI
@@ -817,4 +865,12 @@ if(PYTHON3_EXECUTABLE AND
             "${EZCORE_CORES_ROOT}/nesbyte/nesbyte_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}"
             "${CMAKE_SOURCE_DIR}/../native/test-roms/ezcore_nes_minimal.nes"
             ${CMAKE_CURRENT_BINARY_DIR}/frame-evidence)
+endif()
+
+# Debug player (runtime/tools/ezview): one core in a window or headless, driven
+# over stdin. Default OFF, so app and CI builds fetch nothing and link nothing
+# new; turning it on fetches SDL3 at configure time.
+option(EZCORE_BUILD_EZVIEW "Build the ezview debug player (fetches SDL3)" OFF)
+if(EZCORE_BUILD_EZVIEW)
+  add_subdirectory(tools/ezview)
 endif()

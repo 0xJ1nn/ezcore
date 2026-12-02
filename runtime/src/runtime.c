@@ -307,12 +307,49 @@ static void hw_install_callbacks(struct retro_hw_render_callback *cb) {
   cb->get_proc_address = hw_get_proc_address;
 }
 
-static void bridge_log(enum retro_log_level level, const char *fmt, ...) {
-  (void)level;
+/* ---- Log observation ----------------------------------------------------
+ *
+ * Cores log through the libretro log interface; the runtime itself reports a
+ * handful of things straight to stderr (a refused Vulkan context, an existing
+ * battery save of the wrong size). Both go through one observer here so a
+ * frontend can show or record them without parsing stderr, which a GUI process
+ * does not even have on Windows.
+ *
+ * The callback is process-wide and not synchronized: install it before a
+ * session runs. It observes; it does not replace stderr, so the historical
+ * behaviour survives a NULL hook and a registered one alike. */
+static void (*g_log_cb)(int level, const char *msg, void *user) = NULL;
+static void *g_log_user = NULL;
+
+void ezcore_set_log_callback(void (*cb)(int level, const char *msg, void *user),
+                             void *user) {
+  g_log_cb = cb;
+  g_log_user = user;
+}
+
+/* One formatted runtime diagnostic: stderr as before, the observer too. */
+static void emit_log(int level, const char *fmt, ...) {
+  char buf[2048];
   va_list args;
   va_start(args, fmt);
-  vfprintf(stderr, fmt, args);
+  vsnprintf(buf, sizeof(buf), fmt, args);
   va_end(args);
+  fprintf(stderr, "%s", buf);
+  if (g_log_cb) g_log_cb(level, buf, g_log_user);
+}
+
+static void bridge_log(enum retro_log_level level, const char *fmt, ...) {
+  char buf[2048];
+  va_list args, copy;
+  va_start(args, fmt);
+  /* stderr keeps the exact text a core wrote, at whatever length; the
+   * observer gets a bounded copy of the same line. */
+  va_copy(copy, args);
+  vfprintf(stderr, fmt, copy);
+  va_end(copy);
+  vsnprintf(buf, sizeof(buf), fmt, args);
+  va_end(args);
+  if (g_log_cb) g_log_cb((int)level, buf, g_log_user);
 }
 
 /* Host-owned content directories. Defaults are CWD-relative; the embedding
@@ -423,7 +460,7 @@ static void ezcore_battery_restore(ezcore_session *s, const char *path) {
   if (exact)
     memcpy(p, buf, n);
   else if (buf)
-    fprintf(stderr, "[ezcore] ignoring battery save with the wrong size: %s\n", path);
+    emit_log(2, "[ezcore] ignoring battery save with the wrong size: %s\n", path);
   free(buf);
 }
 
@@ -440,14 +477,14 @@ static void ezcore_battery_write(const char *path, const unsigned char *data,
   if (n < 0 || (size_t)n >= sizeof(tmp)) return;
   FILE *f = fopen(tmp, "wb");
   if (!f) {
-    fprintf(stderr, "[ezcore] cannot write battery save: %s\n", path);
+    emit_log(3, "[ezcore] cannot write battery save: %s\n", path);
     return;
   }
   bool ok = fwrite(data, 1, len, f) == len;
   if (fclose(f) != 0) ok = false;
   if (!ok || !ezcore_file_replace(tmp, path)) {
     remove(tmp);
-    fprintf(stderr, "[ezcore] cannot write battery save: %s\n", path);
+    emit_log(3, "[ezcore] cannot write battery save: %s\n", path);
   }
 }
 
@@ -614,7 +651,7 @@ static bool env_cb(unsigned cmd, void *data) {
     }
     case RETRO_ENVIRONMENT_SET_MESSAGE: {
       const struct retro_message *msg = data;
-      if (msg && msg->msg) fprintf(stderr, "[core] %s\n", msg->msg);
+      if (msg && msg->msg) emit_log(1, "[core] %s\n", msg->msg);
       return true;
     }
     /* ---- P1b: core options & capability surface ---- */
@@ -821,8 +858,8 @@ static bool env_cb(unsigned cmd, void *data) {
            * no readback, so saying yes would leave the core drawing into
            * nothing -- Flycast then crashes on a renderer it never created.
            * Refusing sends it to its OpenGL path, which works. */
-          fprintf(stderr, "[ezcore] SET_HW_RENDER vulkan refused: frame "
-                          "handoff not implemented yet\n");
+          emit_log(2, "[ezcore] SET_HW_RENDER vulkan refused: frame "
+                      "handoff not implemented yet\n");
           return false;
         default: return false;   /* D3D/Metal/PS2: not offered, say so */
       }
@@ -838,8 +875,8 @@ static bool env_cb(unsigned cmd, void *data) {
         /* Deliberately NOT logged as a failure: a machine with no GPU is a
          * normal state, and a core falling back to software is correct
          * behaviour. Set EZCORE_GPU_DEBUG to see why, when debugging. */
-          fprintf(stderr, "[ezcore] SET_HW_RENDER %s refused: %s\n",
-                  ezcore_gpu_api_name(api), err);
+        emit_log(2, "[ezcore] SET_HW_RENDER %s refused: %s\n",
+                 ezcore_gpu_api_name(api), err);
         return false;
       }
       g_active->gpu_api = api;

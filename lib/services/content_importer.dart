@@ -126,7 +126,7 @@ class ContentImporter {
     final core = _selectCore(matchingCores.toList(), identity.system);
     final system =
         identity.system ?? (core.systems.isNotEmpty ? core.systems.first : ext);
-    final title = filePath.split(Platform.pathSeparator).last;
+    final title = filePath.split(RegExp(r'[\\/]')).last;
     final game = GameEntry(
       id: 'imp-$sha',
       title: title,
@@ -221,7 +221,7 @@ class ContentImporter {
   ) async {
     for (final entity in dir.listSync(followLinks: false)) {
       if (entity is Directory) {
-        final dirName = entity.path.split(Platform.pathSeparator).last;
+        final dirName = entity.path.split(RegExp(r'[\\/]')).last;
         if (shouldSkipDir(dirName)) continue;
         await _scanRecursive(entity, knownShas, catalog, results);
       } else if (entity is File) {

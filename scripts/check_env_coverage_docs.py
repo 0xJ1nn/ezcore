@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -56,7 +57,13 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # The authoritative header. NOT native/src/<upstream>/libretro.h - per-core
 # copies exist and have been the wrong source of the denominator before.
-HEADER = ROOT / "runtime" / "external" / "libretro-common" / "include" / "libretro.h"
+# A clean checkout has no runtime/external tree: CMake fetches that same
+# header into the build tree and points EZCORE_LIBRETRO_HEADER at it, so the
+# denominator is still measured from the header the build actually used.
+HEADER = Path(os.environ.get(
+    "EZCORE_LIBRETRO_HEADER",
+    str(ROOT / "runtime" / "external" / "libretro-common" / "include" / "libretro.h"),
+))
 RUNTIME_C = ROOT / "runtime" / "src" / "runtime.c"
 
 # Docs that get scanned. Excludes vendored third-party trees and build output.
@@ -112,8 +119,10 @@ CASE_RE = re.compile(r"case\s+RETRO_ENVIRONMENT_[A-Z0-9_]+")
 
 def measure() -> tuple[int, int]:
     """Recompute (handled, total) from the header and the runtime source."""
-    header = HEADER.read_text()
-    runtime_c = RUNTIME_C.read_text()
+    # encoding is explicit: the docs tree is UTF-8, and this host's default
+    # locale encoding is not (cp1252 on Windows raises UnicodeDecodeError).
+    header = HEADER.read_text(encoding="utf-8")
+    runtime_c = RUNTIME_C.read_text(encoding="utf-8")
     total = len({m.split()[-1] for m in DEFINE_RE.findall(header)})
     handled = len({m.split()[-1] for m in CASE_RE.findall(runtime_c)})
     return handled, total
@@ -148,7 +157,7 @@ def check(verbose: bool = False) -> tuple[list[str], list[str]]:
 
     for doc in iter_docs():
         rel = doc.relative_to(ROOT)
-        text = doc.read_text()
+        text = doc.read_text(encoding="utf-8")
         lines = text.splitlines()
         for lineno, line in enumerate(lines, 1):
             if not CONTEXT_RE.search(line):

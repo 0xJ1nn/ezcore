@@ -72,7 +72,7 @@ def load_waivers(plat: str) -> set[str]:
         return set()
     return {
         line.split("#", 1)[0].strip()
-        for line in waiver.read_text().splitlines()
+        for line in waiver.read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.strip().startswith("#")
     }
 
@@ -113,7 +113,7 @@ def main() -> None:
         manifest_path = ROOT / "cores" / core_dir.name / "manifest.json"
         if not manifest_path.is_file():
             fail(f"no manifest for staged core {core_dir.name}")
-        data = json.loads(manifest_path.read_text())
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
         if data.get("blocked_reason"):
             fail(f"refusing to pin blocked core {core_dir.name}")
         current = data.get("artifacts", {}).get(plat)
@@ -125,12 +125,15 @@ def main() -> None:
                 )
             continue
         # Refresh the sidecar from real bytes, always (it must never lie).
-        (core_dir / "SHA256SUMS").write_text(f"{sha}  {artifact.name}\n")
+        (core_dir / "SHA256SUMS").write_text(
+            f"{sha}  {artifact.name}\n", encoding="utf-8", newline="\n"
+        )
         if current == sha:
             continue
         data.setdefault("artifacts", {})[plat] = sha
         manifest_path.write_text(
-            json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+            json.dumps(data, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8", newline="\n",
         )
         updated.append(f"{core_dir.name}={sha[:12]}")
     if checking:
@@ -142,7 +145,7 @@ def main() -> None:
         staged_ids = {p.name for p in out.iterdir() if p.is_dir()}
         waived = load_waivers(plat)
         for path in sorted((ROOT / "cores").glob("*/manifest.json")):
-            data = json.loads(path.read_text())
+            data = json.loads(path.read_text(encoding="utf-8"))
             if data.get("blocked_reason"):
                 continue
             delivery = data.get("delivery", {}).get(os_name)

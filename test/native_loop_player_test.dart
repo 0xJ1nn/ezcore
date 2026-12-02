@@ -10,18 +10,22 @@ import 'package:ezcore/emu/core_session_backend.dart';
 import 'package:ezcore/emu/native_loop_session.dart';
 import 'package:ezcore/emu/pcm_output.dart';
 import 'package:ezcore/emu/player_controller.dart';
+import 'package:ezcore/models/cheat.dart';
+import 'package:ezcore/state/save_sync.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const Map<String, String?> _runtimeRef = {'kind': 'path', 'path': 'runtime'};
 
 class _SilentAudio implements PcmOutput {
   int written = 0;
+  int started = 0;
+  int stopped = 0;
   @override
   String get sinkName => 'silent';
   @override
-  Future<void> start(double rate) async {}
+  Future<void> start(double rate) async => started++;
   @override
-  Future<void> stop() async {}
+  Future<void> stop() async => stopped++;
   @override
   Future<void> write(Uint8List pcm) async => written += pcm.length;
 }
@@ -104,10 +108,14 @@ class _FakeBinding implements NativeLoopBinding {
   bool video = true;
   int starts = 0;
   int stops = 0;
+  int resets = 0;
   int _frames = 0;
+  Uint8List? loadedState;
+  List<List<Object>>? cheats;
   final buttonsWritten = <String>[];
   final pauseCalls = <bool>[];
   final speedCalls = <int>[];
+  final audioCalls = <String>[];
 
   @override
   bool get symbolsPresent => symbols;
@@ -136,6 +144,8 @@ class _FakeBinding implements NativeLoopBinding {
         audioUnderruns: 0,
         frameMeanMs: 8.0,
         frameP95Ms: 9.0,
+        stateSize: 4,
+        audioOpen: true,
       );
   @override
   bool pause(int loop, bool paused) {
@@ -148,6 +158,32 @@ class _FakeBinding implements NativeLoopBinding {
     speedCalls.add(factor);
     return true;
   }
+
+  @override
+  Uint8List? saveState(int loop, int size) =>
+      size <= 0 ? null : Uint8List.fromList(const [1, 2, 3, 4]);
+
+  @override
+  bool loadState(int loop, Uint8List data) {
+    loadedState = data;
+    return true;
+  }
+
+  @override
+  bool reset(int loop) {
+    resets++;
+    return true;
+  }
+
+  @override
+  List<int> applyCheats(int loop, List<List<Object>> cheats) {
+    this.cheats = cheats;
+    return const [];
+  }
+
+  @override
+  void setAudio(int loop, double volume, bool muted) =>
+      audioCalls.add('$volume:$muted');
 }
 
 Future<void> _pump(int milliseconds) =>
@@ -251,13 +287,15 @@ void main() {
     expect(binding.stops, 1);
   });
 
-  test('a session shows frames and sound without asking for the loop', () async {
+  test('a session shows frames and sound on the timer when it is asked for',
+      () async {
     final backend = _FakeBackend();
     final audio = _SilentAudio();
     var probed = false;
     final player = _player(
       backend: backend,
       audio: audio,
+      settings: const {kNativeFrameLoopSetting: 'timer'},
       probe: ({required runtimeRef, required sessionAddress, required fps}) {
         probed = true;
         return null;
@@ -269,7 +307,87 @@ void main() {
       expect(probed, isFalse);
       expect(player.usingNativeLoop, isFalse);
       expect(backend.frames, greaterThan(0));
+      expect(audio.started, 1);
       expect(audio.written, greaterThan(0));
+    } finally {
+      await player.close();
+      player.dispose();
+    }
+  });
+
+  test('the loop owns the sound, so Dart starts no PCM sink', () async {
+    final backend = _FakeBackend();
+    final binding = _FakeBinding();
+    final audio = _SilentAudio();
+    final player = _player(
+      backend: backend,
+      audio: audio,
+      settings: const {kNativeFrameLoopSetting: 'loop'},
+      probe: ({required runtimeRef, required sessionAddress, required fps}) =>
+          NativeLoopSession(
+            binding: binding,
+            sessionAddress: sessionAddress,
+            fps: fps,
+          ),
+    );
+    try {
+      await _open(player);
+      await _pump(120);
+      expect(player.usingNativeLoop, isTrue);
+      expect(backend.frames, 0, reason: 'the timer must not also run frames');
+      expect(audio.started, 0, reason: 'the runtime device is the only sink');
+      expect(audio.written, 0, reason: 'the loop plays, Dart sends no PCM');
+
+      player.volume = 35;
+      player.muted = true;
+      expect(binding.audioCalls.last, '0.35:true');
+      await player.setPaused(true);
+      await player.setPaused(false);
+      expect(audio.started, 0, reason: 'pause must not open a second sink');
+    } finally {
+      await player.close();
+      player.dispose();
+    }
+  });
+
+  test('the loop applies state, cheats and reset through its control queue',
+      () async {
+    final binding = _FakeBinding();
+    final player = _player(
+      backend: _FakeBackend(),
+      settings: const {kNativeFrameLoopSetting: 'loop'},
+      probe: ({required runtimeRef, required sessionAddress, required fps}) =>
+          NativeLoopSession(
+            binding: binding,
+            sessionAddress: sessionAddress,
+            statsInterval: const Duration(milliseconds: 20),
+          ),
+    );
+    final saves = MemorySaveSyncProvider();
+    try {
+      await _open(player);
+      await _pump(60);
+      await player.save(saves, 'game', 'slot0');
+      expect(await saves.download('game', 'slot0'), [1, 2, 3, 4]);
+
+      await player.restore(saves, 'game', 'slot0');
+      expect(binding.loadedState, [1, 2, 3, 4]);
+
+      await player.reset();
+      expect(binding.resets, 1);
+
+      final unapplied = await player.applyCheats([
+        const CheatEntry(
+          index: 2,
+          desc: 'fixture',
+          code: 'AAAA',
+          enabled: true,
+        ),
+      ]);
+      expect(unapplied, isEmpty);
+      expect(binding.cheats, [
+        [2, true, 'AAAA'],
+      ]);
     } finally {
       await player.close();
       player.dispose();
@@ -296,6 +414,49 @@ void main() {
     } finally {
       await player.close();
       player.dispose();
+    }
+  });
+
+  test('the loop is the default on Linux and Windows', () {
+    for (final target in const ['linux', 'windows']) {
+      expect(nativeFrameLoopRequested(const {}, target: target), isTrue);
+      expect(
+        nativeFrameLoopRequested(
+          const {kNativeFrameLoopSetting: 'loop'},
+          target: target,
+        ),
+        isTrue,
+      );
+    }
+    for (final target in const ['android', 'ios', 'macos']) {
+      expect(nativeFrameLoopRequested(const {}, target: target), isFalse);
+      expect(
+        nativeFrameLoopRequested(
+          const {kNativeFrameLoopSetting: 'loop'},
+          target: target,
+        ),
+        isTrue,
+        reason: 'the explicit spelling is still requested; the target gate '
+            'keeps these targets on the timer',
+      );
+    }
+  });
+
+  test('an explicit timer setting keeps the timer on every target', () {
+    for (final target in const [
+      'ios',
+      'android',
+      'macos',
+      'linux',
+      'windows',
+    ]) {
+      expect(
+        nativeFrameLoopRequested(
+          const {kNativeFrameLoopSetting: 'timer'},
+          target: target,
+        ),
+        isFalse,
+      );
     }
   });
 

@@ -43,7 +43,8 @@
   "pin_verified": false,
   "pinned_targets": [
     "linux-x64",
-    "macos-arm64"
+    "macos-arm64",
+    "windows-x64"
   ],
   "platforms": [
     "macos-arm64",

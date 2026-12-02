@@ -1,0 +1,50 @@
+diff --git i/Core/defs.h w/Core/defs.h
+index 5f279e2..6bbfbb6 100644
+--- i/Core/defs.h
++++ w/Core/defs.h
+@@ -29,7 +29,14 @@
+ #define __builtin_bswap16(x) ({ typeof(x) _x = (x); _x >> 8 | _x << 8; })
+ #endif
+ 
++/* PE has no ELF visibility: the attribute is unsupported there and
++ * the core is compiled with -Werror. Exported symbols are chosen by
++ * the linker, not by this keyword, so an empty definition is correct. */
++#if defined(_WIN32)
++#define internal
++#else
+ #define internal __attribute__((visibility("hidden")))
++#endif
+ #define noinline __attribute__((noinline))
+ 
+ #if __clang__
+diff --git i/Core/save_state.c w/Core/save_state.c
+index 04edb22..10311b0 100644
+--- i/Core/save_state.c
++++ w/Core/save_state.c
+@@ -1526,7 +1526,9 @@ bool GB_is_save_state(const char *path)
+         goto exit;
+     }
+     
+-    fseek(f, -sizeof(magic), SEEK_END);
++    /* sizeof is size_t; on LLP64 (Windows) long is 32-bit, so negating it
++     * overflowed the offset and -Werror rejected the conversion. */
++    fseek(f, -(long)sizeof(magic), SEEK_END);
+     fread(&magic, sizeof(magic), 1, f);
+     if (magic == BE32('BESS')) {
+         ret = true;
+diff --git i/libretro/Makefile w/libretro/Makefile
+index 679eb5c..87d7620 100644
+--- i/libretro/Makefile
++++ w/libretro/Makefile
+@@ -375,7 +375,10 @@ all: $(TARGET)
+ $(CORE_DIR)/libretro/%_boot.c: $(BOOTROMS_DIR)/%_boot.bin
+ 	echo "/* AUTO-GENERATED */" > $@
+ 	echo "const unsigned char $(notdir $(@:%.c=%))[] = {" >> $@
+-ifneq ($(findstring Haiku,$(shell uname -s)),)
++# ezCORE: the od-based generator below is the portable one; upstream only
++# uses it for Haiku and assumes every other host has hexdump. MinGW has
++# od but no hexdump, so take the od path there too.
++ifneq (,$(findstring Haiku,$(shell uname -s))$(findstring MINGW,$(shell uname -s)))
+ 	# turns out od is posix, hexdump is not hence is less portable
+ 	# this is still rather ugly and could be done better I guess
+ 	od -A none -t x1 -v $< | sed -e 's/^\ /0x/' -e 's/\ /,\ 0x/g' -e 's/$$/,/g' | tr '\n' ' ' >> $@

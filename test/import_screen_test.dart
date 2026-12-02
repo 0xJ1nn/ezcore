@@ -59,28 +59,34 @@ void main() {
     final scan = find.text('Scan typed path');
     await tester.ensureVisible(scan);
     await tester.pumpAndSettle();
-    await tester.runAsync(() async {
-      await tester.tap(scan);
-      for (var i = 0; i < 100; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        await tester.pump(const Duration(milliseconds: 100));
-        if (find.text('Add 1 game').evaluate().isNotEmpty) break;
-      }
-    });
+    await tester.tap(scan);
+    await tester.pump();
+    for (var i = 0; i < 250; i++) {
+      if (find.text('Add 1 game').evaluate().isNotEmpty) break;
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     expect(find.text('Fixture'), findsOneWidget);
     expect(find.text('Ready'), findsOneWidget);
     await tester.tap(find.text('Add 1 game'));
-    await tester.runAsync(() async {
-      for (var i = 0; i < 100; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        await tester.pump();
-        if (find.byType(ImportScreen).evaluate().isEmpty) break;
-      }
-    });
+    for (var i = 0; i < 250; i++) {
+      if (find.byType(ImportScreen).evaluate().isEmpty) break;
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
     await tester.pumpAndSettle();
     expect(find.byType(ImportScreen), findsNothing);
     expect(find.text('fixture.gba'), findsWidgets);
-    expect(state.games.single.filePath, '${folder.path}/fixture.gba');
+    expect(
+      state.games.single.filePath,
+      File('${folder.path}/fixture.gba'.replaceAll('/', Platform.pathSeparator))
+          .absolute
+          .path,
+    );
     expect(state.games.single.sha1.length, 64);
     await tester.pumpWidget(const SizedBox());
     state.dispose();

@@ -41,7 +41,12 @@ FlutterDesktopPixelBuffer g_pixel_buffer{};
 
 bool LoadApi() {
   if (g_api.create) return true;
-  g_api.module = LoadLibraryA("ezcore_runtime.dll");
+  // MinGW names the shared library libezcore_runtime.dll; older MSVC builds
+  // used ezcore_runtime.dll. Both ship in the bundle next to the executable.
+  for (const char* name : {"libezcore_runtime.dll", "ezcore_runtime.dll"}) {
+    g_api.module = LoadLibraryA(name);
+    if (g_api.module) break;
+  }
   if (!g_api.module) return false;
   g_api.create = reinterpret_cast<decltype(g_api.create)>(
       GetProcAddress(g_api.module, "ezcore_video_texture_create"));

@@ -215,7 +215,7 @@ class PackageValidationReport {
       if (!_idRegex.hasMatch(id)) {
         report.errors.add('id "$id" must match [a-z0-9_]+');
       }
-      final parts = package.path.split(Platform.pathSeparator);
+      final parts = package.path.split(RegExp(r'[\\/]'));
       final dirName = parts.lastWhere(
         (p) => p.isNotEmpty,
         orElse: () => package.path,

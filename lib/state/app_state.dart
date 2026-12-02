@@ -729,14 +729,16 @@ class AppState extends ChangeNotifier {
         out.add(p);
         continue;
       }
-      var destPath = '$folder$sep${p.split(sep).last}';
+      // A picker can hand back a path with either separator; the last
+      // segment is the name regardless of which one the platform used.
+      final name = p.split(RegExp(r'[\\/]')).last;
+      var destPath = '$folder$sep$name';
       if (File(destPath).existsSync()) {
         final srcSha = await hashes.sha256File(p);
         if (srcSha == await hashes.sha256File(destPath)) {
           out.add(destPath); // already home with the same bytes
           continue;
         }
-        final name = p.split(sep).last;
         final dot = name.lastIndexOf('.');
         final stem = dot > 0 ? name.substring(0, dot) : name;
         final ext = dot > 0 ? name.substring(dot) : '';

@@ -45,6 +45,20 @@ void ezcore_run_frame(ezcore_session *s);
 /* Soft-reset the currently loaded game. Safe only after load_game. */
 void ezcore_reset(ezcore_session *s);
 
+/* Host log observation. Every line the runtime and the loaded core emit -- the
+ * libretro log interface, SET_MESSAGE, and the runtime's own diagnostics --
+ * is offered to this callback when one is installed. `level` is the libretro
+ * `retro_log_level`: 0 debug, 1 info, 2 warn, 3 error. The message is a
+ * NUL-terminated line, owned by the runtime and valid only for the duration of
+ * the call. The callback may run on any thread, including the run loop's, so it
+ * must be safe to call concurrently and must not call back into the session.
+ *
+ * Passing NULL restores the previous behaviour: the lines still reach stderr,
+ * exactly as before this function existed. A caller that only wants the
+ * callback still gets stderr output, so nothing goes quiet by surprise. */
+void ezcore_set_log_callback(void (*cb)(int level, const char *msg, void *user),
+                             void *user);
+
 /* Introspection (geometry requires a successfully loaded game — several
  * cores crash on pre-load AV queries; the runtime returns zeros before). */
 const char *ezcore_core_name(ezcore_session *s);
@@ -139,7 +153,8 @@ typedef struct ezcore_audio ezcore_audio;
 
 typedef enum {
   EZCORE_AUDIO_BACKEND_AUTO = 0, /* platform default (AAudio, Core Audio, WASAPI, ...) */
-  EZCORE_AUDIO_BACKEND_NULL = 1  /* deterministic device for tests */
+  EZCORE_AUDIO_BACKEND_NULL = 1, /* deterministic device for tests */
+  EZCORE_AUDIO_BACKEND_NONE = 2  /* run loop only: do not open a device */
 } ezcore_audio_backend;
 
 typedef struct {
@@ -185,6 +200,13 @@ typedef struct {
   uint32_t target_fps;       /* pacing rate; 0 uses the core's geometry fps */
   uint32_t histogram_buckets;/* frame-time histogram size; 0 selects 16 */
   double histogram_max_ms;   /* widest bucket; 0 selects 40 ms */
+  /* Device the loop opens for itself when no other caller already opened one.
+   * EZCORE_AUDIO_BACKEND_AUTO (the zero default) opens the platform device and
+   * paces the thread on its clock; EZCORE_AUDIO_BACKEND_NULL opens the silent
+   * test device; EZCORE_AUDIO_BACKEND_NONE leaves pacing on the wall clock.
+   * A device another caller opened before the loop started is reused as-is and
+   * never closed by the loop. */
+  ezcore_audio_backend audio_backend;
 } ezcore_loop_config;
 
 typedef struct {
@@ -201,6 +223,8 @@ typedef struct {
   double frame_max_ms;
   size_t histogram_len;        /* number of buckets in histogram */
   const uint32_t *histogram;   /* bucket i counts frames under (i+1)*max/len ms */
+  size_t state_size;           /* bytes the core serialises to; 0 when none */
+  uint32_t audio_open;         /* 1 when the loop drives an audio device */
 } ezcore_loop_statistics;
 
 /* Starts the run thread for a loaded session. Fails when the session is NULL
@@ -223,6 +247,12 @@ void ezcore_loop_set_button(ezcore_loop *loop, unsigned port, unsigned button,
 void ezcore_loop_clear_buttons(ezcore_loop *loop, unsigned port);
 void ezcore_loop_set_analog(ezcore_loop *loop, unsigned port, unsigned stick,
                             unsigned axis, int16_t value);
+
+/* Audio settings for the device the loop drives, 0..1 linear volume plus a mute
+ * flag. Applied immediately to the open device and again before every frame, so
+ * a fast-forward mute never outlives normal speed. Safe to call from any thread;
+ * a loop with no device ignores it. */
+void ezcore_loop_set_audio(ezcore_loop *loop, float volume, bool muted);
 
 /* Control queue. Each call returns a token (0 means the queue was full) and
  * is applied on the loop thread between two frames. Wait with a timeout in

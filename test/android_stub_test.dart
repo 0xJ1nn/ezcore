@@ -27,8 +27,12 @@ import 'package:flutter_test/flutter_test.dart';
 /// there and throw instead of skipping.
 String? _findCompiler() {
   for (final candidate in ['cc', 'gcc', 'clang']) {
-    if (Process.runSync(candidate, ['--version']).exitCode == 0) {
-      return candidate;
+    try {
+      if (Process.runSync(candidate, ['--version']).exitCode == 0) {
+        return candidate;
+      }
+    } on ProcessException {
+      // Not installed (or not on PATH): try the next candidate.
     }
   }
   return null;
@@ -40,12 +44,17 @@ void main() {
   final noCompiler = cc == null ? 'no C compiler available' : null;
   // The stub is a GNU ld script. Apple's ld64 does not read linker scripts, so
   // on macOS the positive link check needs an ELF toolchain (GNU ld or LLD, as
-  // on a Linux host) and cannot exercise the stub.
+  // on a Linux host) and cannot exercise the stub. MinGW on Windows emits
+  // PE/COFF and looks for libmyrt.a, never the Android `.so` name, so the
+  // ELF link assertions cannot run there either.
   final noElfLinker = noCompiler ??
       (Platform.isMacOS
           ? 'host linker is Apple ld64, which cannot read GNU ld scripts; '
               'needs a GNU ld or LLD toolchain (Linux cc)'
-          : null);
+          : Platform.isWindows
+              ? 'Windows toolchains link PE/COFF and do not look for the '
+                  'Android .so stub; needs a Linux cc'
+              : null);
 
   test('the librt stub exists', () {
     expect(
@@ -153,6 +162,6 @@ int main(void) {
         reason: 'a link with no stub should fail to find -lmyrt; if it '
             'succeeded, the positive test is not exercising the stub',
       );
-    }, skip: noCompiler);
+    }, skip: noElfLinker);
   });
 }

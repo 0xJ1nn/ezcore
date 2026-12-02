@@ -47,8 +47,10 @@ DOC = ROOT / "docs" / "API.md"
 def check() -> list[str]:
     findings: list[str] = []
 
-    header = HEADER.read_text()
-    doc = DOC.read_text()
+    # explicit encoding: the tree is UTF-8 and the default locale encoding is
+    # not (cp1252 on Windows raises UnicodeDecodeError on these files).
+    header = HEADER.read_text(encoding="utf-8")
+    doc = DOC.read_text(encoding="utf-8")
 
     # 1. Functions declared in the header: any `ezcore_*` token followed by an
     #    open paren. The ezcore_session TYPE never matches (never followed by
@@ -117,7 +119,7 @@ def main() -> int:
             )
         return 1
 
-    header = HEADER.read_text()
+    header = HEADER.read_text(encoding="utf-8")
     n = len(set(re.findall(r"\b(ezcore_[a-z_]+)\s*\(", header)))
     if args.json:
         print(json.dumps({"ok": True, "documented_functions": n}, indent=2))

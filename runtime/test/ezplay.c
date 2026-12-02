@@ -365,6 +365,41 @@ static int64_t now_ns(void) {
 static void sleep_ns(int64_t ns) {
   if (ns <= 0) return;
 #ifdef _WIN32
+  /* Sleep() is rounded up to the system timer tick, which is 15.6 ms unless
+   * something raises it: a 4.17 ms frame (the 4x fast-forward leg) then takes
+   * three ticks longer than asked for, so the measured speed ratio collapses
+   * regardless of how fast the core actually runs. A high-resolution waitable
+   * timer paces to ~0.1 ms without changing the global timer resolution. It is
+   * created once; if the platform will not provide one, fall back to Sleep. */
+#ifndef CREATE_WATABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WATABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+  static HANDLE timer;
+  static int tried;
+  if (!tried) {
+    tried = 1;
+    timer = CreateWaitableTimerExW(NULL, NULL,
+                                   CREATE_WATABLE_TIMER_HIGH_RESOLUTION,
+                                   TIMER_ALL_ACCESS);
+  }
+  if (timer) {
+    /* The highest-resolution waitable timer still has fair granularity, and
+     * a frame period of 4.17 ms (the 4x leg) is close to it. Waiting to the
+     * target and then spinning the last fraction of a millisecond removes
+     * that overshoot, which is what the ratio measurement would otherwise
+     * charge to the harness. The spin is bounded to a short, fixed budget so
+     * the test does not sit in a busy loop. */
+    const int64_t spin_ns = 500000; /* 0.5 ms */
+    int64_t target = now_ns() + ns;
+    int64_t wait = ns > spin_ns ? ns - spin_ns : 0;
+    LARGE_INTEGER due;
+    due.QuadPart = -(wait / 100); /* relative, in 100 ns units */
+    if (wait > 0 && due.QuadPart != 0 &&
+        SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE))
+      WaitForSingleObject(timer, INFINITE);
+    while (now_ns() < target) { }
+    return;
+  }
   Sleep((DWORD)(ns / 1000000));
 #else
   struct timespec ts = {ns / 1000000000LL, ns % 1000000000LL};

@@ -18,6 +18,10 @@ void main() {
     final built = paths.bridgeLib() ?? _existing([
       'runtime/build-host/libezcore_runtime.$ext',
     ]);
+    if (!defaultLib.existsSync() && built == null) {
+      markTestSkipped('the ezCore runtime is not built on this host');
+      return;
+    }
     final runtime = EzCoreRuntime.load(
       runtimePath: defaultLib.existsSync() ? null : built,
     );

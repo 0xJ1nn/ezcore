@@ -133,3 +133,27 @@ ios_toolchain() {
   export CC="clang"
   export CXX="clang++"
 }
+
+windows_toolchain() {
+  # GNU make's built-in CC/CXX defaults are `cc`/`g++`, and `cc` only exists
+  # on the POSIX hosts. Every libretro makefile either inherits that default
+  # (`CC ?= gcc` never fires because CC is already set) or sniffs the host;
+  # state the compiler explicitly so one recipe serves every Windows shell.
+  # GCC (MinGW-w64) is the pinned compiler: toolchain.json "mingw".
+  local wrap="$ROOT/scripts/win-wrappers/cc"
+  # Absolute compiler paths: the wrapper may be reached through a sub-make
+  # whose environment is not the one this shell exported.
+  REAL_CC="${REAL_CC:-$(command -v gcc)}"
+  REAL_CXX="${REAL_CXX:-$(command -v g++)}"
+  export REAL_CC REAL_CXX
+  # No MinGW runtime DLL and no PE timestamp in the shipped artifact: the
+  # wrapper appends `-static` and `-Wl,--no-insert-timestamp` at every
+  # shared-link call, even when a makefile replaces LDFLAGS (Mesen does).
+  # `bash` in front keeps the wrapper usable on a checkout that has no
+  # executable bit (Windows).
+  export CC="bash $wrap" CXX="bash $wrap --cxx"
+  export AR="${AR:-ar}" RANLIB="${RANLIB:-ranlib}"
+  # Host strip reads/writes PE; declared here so build_core.sh's stage step
+  # cannot pick up a toolchain strip that cannot read the artifact.
+  export STRIP="${STRIP:-strip}"
+}

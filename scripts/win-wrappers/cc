@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
+#
+# MinGW compiler wrapper: every shipped Windows core links the runtime
+# archives statically and records no build timestamp.
+#
+# Upstream libretro makefiles spell their own link flags, and several replace
+# LDFLAGS outright, so a value exported through LDFLAGS can be dropped
+# silently (verified: Mesen and potator rebuild it from scratch). Appending at
+# the compiler boundary cannot be overwritten: this wrapper forwards argv
+# byte-exact and adds the flags only to a shared-link call.
+#
+#   -static            libgcc, libstdc++ and libwinpthread come from their .a
+#                      archives, so the DLL imports no MinGW runtime DLL
+#                      (verified with objdump -p).
+#   -Wl,--no-insert-timestamp
+#                      GNU ld stamps the PE header with the build time, which
+#                      made two clean builds of the same recipe differ by
+#                      three header bytes; zero removes that difference so a
+#                      pinned sha256 describes the recipe, not the clock.
+#
+# Invoked as `bash <this file>` (C) or `bash <this file> --cxx` (C++) by
+# windows_toolchain: a Windows checkout carries no executable bit for a file
+# git records as 100644, and GNU make cannot spawn such a file.
+set -eu
+
+lang=c
+if [ "${1:-}" = "--cxx" ]; then
+  lang=cxx
+  shift
+fi
+
+if [ "$lang" = cxx ]; then
+  real="${REAL_CXX:-g++}"
+else
+  real="${REAL_CC:-gcc}"
+fi
+
+shared=0
+static=0
+no_timestamp=0
+for arg in "$@"; do
+  case "$arg" in
+    -shared) shared=1 ;;
+    # -static-libgcc / -static-libstdc++ are narrow and do NOT pull in the
+    # winpthread archive, so they must not count as "already static".
+    -static|-Wl,-Bstatic) static=1 ;;
+    -Wl,--no-insert-timestamp) no_timestamp=1 ;;
+  esac
+done
+
+extra=()
+if [ "$shared" = 1 ]; then
+  [ "$static" = 0 ] && extra+=(-static)
+  [ "$no_timestamp" = 0 ] && extra+=(-Wl,--no-insert-timestamp)
+fi
+
+exec "$real" "$@" ${extra[@]+"${extra[@]}"}
