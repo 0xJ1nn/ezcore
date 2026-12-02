@@ -8,8 +8,7 @@ All notable changes to ezCORE are documented here. The format follows
 
 ### Fixed
 
-- The core catalog generator reads and writes manifests as UTF-8 on every host. On Windows it decoded them with the system code page, turned every dash into mojibake and reported an up-to-date catalog as out of date. [windows]
-- The Windows app links the Flutter plugin registrar it uses to register its video channel, so `flutter build windows` produces a working executable again instead of failing at the link step with three unresolved registrar symbols. [windows]
+- The runtime configures and builds from a clean checkout without a shell step: it fetches the pinned libretro-common headers itself when they are not vendored. Its full native test suite now builds and passes on Windows, including the crash-containment host tests, and the play harness paces 4x fast-forward accurately there instead of rounding every wait up to the 15 ms system tick. [windows]
 - Windows audio now describes its playback buffers with the full 48-byte `WAVEHDR`, including the driver-owned `lpNext` and `reserved` fields. The short struct let the driver write past the allocation, which made buffer preparation fail and left the game silent with an audio error it never recovered from. [windows]
 - Stopping Windows audio now resets the device before closing it, so queued buffers no longer make the close fail and strand the handle. Sound also pauses and resumes repeatedly without running out of devices, and a chunk the device cannot take is dropped instead of stalling the frame timer. [windows]
 - The run thread returns a control slot to the free pool when its request finishes, so pausing, changing speed, saving, loading, resetting and setting cheats keep working past the first sixty-four requests in a session. A caller still receives the result of a request whose slot was reused. [ios, android, macos, linux, windows]

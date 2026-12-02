@@ -17,16 +17,31 @@
  *   3. If the app goes away (its end of the pipe closes) the host exits by
  *      itself instead of lingering as an orphan.
  *
- * POSIX-only (fork/exec/waitpid). Exit: 0 pass, 1 a check failed, 9 usage.
+ * The host is a separate process on every platform: POSIX forks and execs,
+ * Windows uses CreateProcess with two anonymous pipes. A Windows fault shows
+ * up as an exit code (0xC0000005, access violation) where POSIX reports
+ * WIFSIGNALED/SIGSEGV; child_death_kind() below is the one place that
+ * difference lives, so every assertion reads the same on both.
+ *
+ * Exit: 0 pass, 1 a check failed, 9 usage.
  */
 #include <errno.h>
-#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#include <windows.h>
+#include "test_env_util.h"
+#define ACCESS_VIOLATION 0xC0000005u
+#else
+#include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 
 #include "../host/ezcore_core_host_protocol.h"
 
@@ -41,14 +56,98 @@
   } while (0)
 
 typedef struct {
+#ifdef _WIN32
+  PROCESS_INFORMATION pi;
+  int has_pi;
+#else
   pid_t pid;
+#endif
   int to_host;   /* write end: the host's stdin */
   int from_host; /* read end: the host's protocol output */
 } host_t;
 
+#ifdef _WIN32
+
+/* Windows spawn: CreateProcessA with two anonymous pipes, wrapped so the
+ * caller sees file descriptors and talks to the host with read()/write(),
+ * exactly as the POSIX branch does. stdin/stdout are inherited into the
+ * child; the CRT in the child serves the fds whether or not it was built
+ * against the same CRT. */
+static int spawn_host(const char *host_path, const char *crash_after,
+                      host_t *h) {
+  SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, TRUE};
+  HANDLE in_r = NULL, in_w = NULL, out_r = NULL, out_w = NULL;
+  h->to_host = -1;
+  h->from_host = -1;
+  h->has_pi = 0;
+  if (!CreatePipe(&in_r, &in_w, &sa, 0)) return -1;
+  if (!CreatePipe(&out_r, &out_w, &sa, 0)) {
+    CloseHandle(in_r); CloseHandle(in_w);
+    return -1;
+  }
+  /* Only the child's ends are inherited; ours stay private. */
+  SetHandleInformation(in_w, HANDLE_FLAG_INHERIT, 0);
+  SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
+
+  STARTUPINFOA si;
+  PROCESS_INFORMATION pi;
+  memset(&si, 0, sizeof(si));
+  memset(&pi, 0, sizeof(pi));
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESTDHANDLES;
+  si.hStdInput = in_r;
+  si.hStdOutput = out_w;
+  si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+
+  /* CreateProcess wants a writable command line; quote the executable. */
+  char cmdline[1024];
+  snprintf(cmdline, sizeof(cmdline), "\"%s\"", host_path);
+
+  /* The environment is inherited, then edited through the test shim so the
+   * child alone carries (or lacks) EZCORE_CRASH_AFTER before it starts: it
+   * reads the trigger in retro_load_game. Undo the edit right after the
+   * spawn so later cases are not contaminated. */
+  char prev[256] = {0};
+  int restore_prev = 0;
+  const char *old = getenv("EZCORE_CRASH_AFTER");
+  if (old) { snprintf(prev, sizeof(prev), "%s", old); restore_prev = 1; }
+  if (crash_after) test_setenv("EZCORE_CRASH_AFTER", crash_after);
+  else test_unsetenv("EZCORE_CRASH_AFTER");
+
+  BOOL ok = CreateProcessA(NULL, cmdline, NULL, NULL, TRUE, 0, NULL, NULL,
+                           &si, &pi);
+  if (restore_prev) test_setenv("EZCORE_CRASH_AFTER", prev);
+  else test_unsetenv("EZCORE_CRASH_AFTER");
+
+  CloseHandle(in_r);
+  CloseHandle(out_w);
+  if (!ok) {
+    CloseHandle(in_w); CloseHandle(out_r);
+    return -1;
+  }
+  CloseHandle(pi.hThread);
+  h->pi = pi;
+  h->has_pi = 1;
+  /* _open_osfhandle takes ownership of the HANDLE; from here the pipe is a
+   * CRT fd and closes with close(). */
+  h->to_host = _open_osfhandle((intptr_t)in_w, _O_BINARY);
+  h->from_host = _open_osfhandle((intptr_t)out_r, _O_BINARY);
+  if (h->to_host == -1 || h->from_host == -1) {
+    TerminateProcess(pi.hProcess, 1);
+    CloseHandle(pi.hProcess);
+    h->has_pi = 0;
+    return -1;
+  }
+  return 0;
+}
+
+#else
+
 static int spawn_host(const char *host_path, const char *crash_after,
                       host_t *h) {
   int in[2], out[2];
+  h->to_host = -1;
+  h->from_host = -1;
   if (pipe(in) || pipe(out)) return -1;
   pid_t pid = fork();
   if (pid < 0) return -1;
@@ -68,6 +167,52 @@ static int spawn_host(const char *host_path, const char *crash_after,
   h->from_host = out[0];
   return 0;
 }
+
+#endif
+
+/* ---- waiting for the host ---- */
+
+/* How the host process ended, in the vocabulary both platforms share: a
+ * normal exit with its code, or a fault with the POSIX signal number /
+ * Windows exception code. WIFEXITED/WIFSIGNALED and GetExitCodeProcess say
+ * the same thing in different words; this is the only place that translates
+ * them, so the assertions below read identically everywhere. */
+typedef struct {
+  int exited;
+  int code;
+} host_end_t;
+
+#ifdef _WIN32
+static host_end_t host_reap(host_t *h) {
+  host_end_t end = {0, -1};
+  if (!h->has_pi) return end;
+  WaitForSingleObject(h->pi.hProcess, INFINITE);
+  DWORD code = 0;
+  if (GetExitCodeProcess(h->pi.hProcess, &code)) {
+    /* NTSTATUS-shaped codes (>= 0xC0000000) are exception terminations,
+     * which is what a faulting core turns into here. */
+    end.exited = code < 0xC0000000u;
+    end.code = (int)code;
+  }
+  CloseHandle(h->pi.hProcess);
+  h->has_pi = 0;
+  return end;
+}
+#else
+static host_end_t host_reap(host_t *h) {
+  host_end_t end = {0, -1};
+  int status = 0;
+  waitpid(h->pid, &status, 0);
+  if (WIFEXITED(status)) {
+    end.exited = 1;
+    end.code = WEXITSTATUS(status);
+  } else if (WIFSIGNALED(status)) {
+    end.exited = 0;
+    end.code = WTERMSIG(status);
+  }
+  return end;
+}
+#endif
 
 /* ---- tiny little-endian message builder / reader ---- */
 
@@ -90,7 +235,11 @@ static void put_str(msg_t *m, const char *s) {
 static int write_all(int fd, const void *p, size_t n) {
   const uint8_t *b = p;
   while (n) {
+#ifdef _WIN32
+    int w = _write(fd, b, (unsigned)(n > 1u << 20 ? 1u << 20 : n));
+#else
     ssize_t w = write(fd, b, n);
+#endif
     if (w < 0 && errno == EINTR) continue;
     if (w <= 0) return -1;
     b += w; n -= (size_t)w;
@@ -101,7 +250,11 @@ static int write_all(int fd, const void *p, size_t n) {
 static int read_all(int fd, void *p, size_t n) {
   uint8_t *b = p;
   while (n) {
+#ifdef _WIN32
+    int r = _read(fd, b, (unsigned)(n > 1u << 20 ? 1u << 20 : n));
+#else
     ssize_t r = read(fd, b, n);
+#endif
     if (r < 0 && errno == EINTR) continue;
     if (r <= 0) return -1; /* EOF: the host is gone */
     b += r; n -= (size_t)r;
@@ -218,9 +371,8 @@ static int test_good_core(const char *host, const char *synth) {
   put_u8(&m, EZH_OP_CLOSE);
   CHECK(call(&h, &m, &r, &n) == EZH_OK, "close acknowledged");
   free(r);
-  int status = 0;
-  waitpid(h.pid, &status, 0);
-  CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0, "host exits 0 on close");
+  host_end_t end = host_reap(&h);
+  CHECK(end.exited && end.code == 0, "host exits 0 on close");
   close(h.to_host);
   close(h.from_host);
   return 0;
@@ -244,10 +396,16 @@ static int test_crashing_core(const char *host, const char *crash) {
     free(r);
   }
   CHECK(died_at == 3, "host died on exactly the frame the core faults");
-  int status = 0;
-  waitpid(h.pid, &status, 0);
-  CHECK(WIFSIGNALED(status), "host death is a signal death");
-  CHECK(WTERMSIG(status) == SIGSEGV, "the signal is the core's SIGSEGV");
+  host_end_t end = host_reap(&h);
+  /* A fault is a signal death on POSIX and an exception exit code on
+   * Windows; both mean the host process died instead of carrying on. */
+  CHECK(!end.exited, "host death is not a clean exit");
+#ifdef _WIN32
+  CHECK(end.code == (int)ACCESS_VIOLATION,
+        "the exit code is the core's access violation");
+#else
+  CHECK(end.code == SIGSEGV, "the signal is the core's SIGSEGV");
+#endif
   printf("ok: this process is still running after the core crashed\n");
   close(h.to_host);
   close(h.from_host);
@@ -284,25 +442,24 @@ static int test_no_saves(const char *host, const char *core) {
   put_u8(&m, EZH_OP_CLOSE);
   CHECK(call(&h, &m, &r, &n) == EZH_OK, "close acknowledged");
   free(r);
-  int status = 0;
-  waitpid(h.pid, &status, 0);
-  CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+  host_end_t end = host_reap(&h);
+  CHECK(end.exited && end.code == 0,
         "host exits 0 after a no-save session");
   close(h.to_host);
   close(h.from_host);
   return 0;
 }
 
-static int test_parent_gone(const char *host, const char *synth) {  host_t h;
+static int test_parent_gone(const char *host, const char *synth) {
+  host_t h;
   CHECK(spawn_host(host, NULL, &h) == 0, "host spawned for orphan check");
   uint8_t *r = NULL;
   uint32_t n = 0;
   CHECK(open_core(&h, synth, &r, &n) == EZH_OK, "open before parent leaves");
   free(r);
   close(h.to_host); /* the app vanished */
-  int status = 0;
-  waitpid(h.pid, &status, 0);
-  CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+  host_end_t end = host_reap(&h);
+  CHECK(end.exited && end.code == 0,
         "host exits cleanly when its input closes");
   close(h.from_host);
   return 0;
@@ -315,7 +472,9 @@ int main(int argc, char **argv) {
             "<no-save_core>\n");
     return 9;
   }
+#ifndef _WIN32
   signal(SIGPIPE, SIG_IGN); /* a dead host must surface as EOF, not kill us */
+#endif
   if (test_good_core(argv[1], argv[2])) return 1;
   if (test_crashing_core(argv[1], argv[3])) return 1;
   if (test_no_saves(argv[1], argv[4])) return 1;

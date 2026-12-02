@@ -25,12 +25,19 @@ def build_dir() -> Path:
 
 
 def ezplay_bin() -> Path:
-    return build_dir() / "ezplay"
+    # The build drops a bare `ezplay` on POSIX and `ezplay.exe` on Windows.
+    return build_dir() / ("ezplay.exe" if os.name == "nt" else "ezplay")
+
+
+def lib_suffix() -> str:
+    """Shared-library suffix for the host, matching CMake's naming."""
+    return {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 
 
 def synth_core() -> Path:
     candidates = [
-        Path(os.environ.get("EZPLAY_CORE", build_dir() / "libsynth_libretro.so")),
+        Path(os.environ.get("EZPLAY_CORE",
+                            build_dir() / f"libsynth_libretro{lib_suffix()}")),
         APP / "native" / "cores-linux-x64" / "synth" / "synth_libretro.so",
     ]
     for c in candidates:
@@ -96,7 +103,7 @@ class EzplayTest(unittest.TestCase):
     def test_serialize_failure_keeps_frame_and_audio_evidence(self):
         """A failed snapshot is one check, not a reason to discard the session."""
         self.assertTrue(ezplay_bin().is_file(), f"build ezplay first: {ezplay_bin()}")
-        core = build_dir() / "libsynth_save_fail_libretro.so"
+        core = build_dir() / f"libsynth_save_fail_libretro{lib_suffix()}"
         self.assertTrue(core.is_file(), f"build the save-failing core: {core}")
         spec = {
             "system": "synth",
@@ -131,7 +138,7 @@ class EzplayTest(unittest.TestCase):
         self.assertEqual(result["verdict"], "FAIL")
 
     def _save_state_result(self, core_name, spec_frames=120):
-        core = build_dir() / f"lib{core_name}_libretro.so"
+        core = build_dir() / f"lib{core_name}_libretro{lib_suffix()}"
         self.assertTrue(core.is_file(), f"build the {core_name} core: {core}")
         spec = {
             "system": "synth",
@@ -198,7 +205,7 @@ class EzplayTest(unittest.TestCase):
     def test_audio_rms_uses_the_release_frame_window(self):
         """The spec measures RMS from the last event's release, not boot audio."""
         self.assertTrue(ezplay_bin().is_file(), f"build ezplay first: {ezplay_bin()}")
-        core = build_dir() / "libsynth_audio_head_libretro.so"
+        core = build_dir() / f"libsynth_audio_head_libretro{lib_suffix()}"
         self.assertTrue(core.is_file(), f"build the audio-window core: {core}")
         spec = {
             "system": "synth",
@@ -284,13 +291,13 @@ class EzplayTest(unittest.TestCase):
             self.assertIn(accepted, diagnostic)
 
     def _legacy_core(self, zero: bool = False, erased: bool = False) -> Path:
-        suffix = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
         name = ("synth_legacy_sram_erased" if erased else
                 "synth_legacy_sram_zero" if zero else "synth_legacy_sram")
-        return build_dir() / f"lib{name}_libretro{suffix}"
+        return build_dir() / f"lib{name}_libretro{lib_suffix()}"
 
     def _battery_spec(self, tmp: Path) -> Path:
-        spec = json.loads((RUNTIME / "test" / "ezplay_spec_synth.json").read_text())
+        spec = json.loads((RUNTIME / "test" / "ezplay_spec_synth.json")
+                          .read_text(encoding="utf-8"))
         spec["checks"]["battery_save_roundtrip"] = True
         path = tmp / "battery-spec.json"
         path.write_text(json.dumps(spec), encoding="utf-8")
@@ -309,10 +316,10 @@ class EzplayTest(unittest.TestCase):
     def test_directory_load_location_reaches_the_core(self):
         """A container's expanded location must be handed to the core."""
         self.assertTrue(ezplay_bin().is_file(), f"build ezplay first: {ezplay_bin()}")
-        core = build_dir() / ("libsynth_dir_libretro" +
-                              {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so"))
+        core = build_dir() / f"libsynth_dir_libretro{lib_suffix()}"
         self.assertTrue(core.is_file(), f"build the directory core first: {core}")
-        spec = json.loads((RUNTIME / "test" / "ezplay_spec_synth.json").read_text())
+        spec = json.loads((RUNTIME / "test" / "ezplay_spec_synth.json")
+                          .read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as d:
             tmp = Path(d)
             content = tmp / "fixture.synth"
@@ -386,8 +393,7 @@ class EzplayTest(unittest.TestCase):
         at frame 180. A battery check that stops at frame 120 cannot see it.
         """
         self.assertTrue(ezplay_bin().is_file(), f"build ezplay first: {ezplay_bin()}")
-        suffix = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
-        core = build_dir() / f"libsynth_input_sram_libretro{suffix}"
+        core = build_dir() / f"libsynth_input_sram_libretro{lib_suffix()}"
         self.assertTrue(core.is_file(), f"build the input-SRAM core first: {core}")
         spec = RUNTIME / "test" / "ezplay_spec_input_sram.json"
         self.assertTrue(spec.is_file(), "the input-SRAM spec fixture is missing")

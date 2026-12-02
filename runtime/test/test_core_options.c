@@ -30,6 +30,7 @@
 #include <libretro.h>
 
 #include "ezcore_runtime.h"
+#include "test_env_util.h"
 
 #define CHECK(cond, msg)                                                       \
   do {                                                                         \
@@ -222,7 +223,7 @@ int main(int argc, char **argv) {
    * many more): v2 definitions inside an INTL struct. The host used to have
    * no case for it, so the core was left with only its earlier v1 INTL set
    * (one option) and every v2 option was undefined. */
-  setenv("EZCORE_SYNTH_OPTIONS_V2_INTL", "1", 1);
+  test_setenv("EZCORE_SYNTH_OPTIONS_V2_INTL", "1");
   s = ezcore_load(core_path, err, sizeof(err));
   CHECK(s != NULL, "options core loads (V2_INTL)");
   CHECK(ezcore_get_core_option_count(s) == 2,
@@ -231,7 +232,7 @@ int main(int argc, char **argv) {
             strcmp(key, "test_frameskip") == 0,
         "V2_INTL: the v2-only option is defined");
   ezcore_unload(s);
-  unsetenv("EZCORE_SYNTH_OPTIONS_V2_INTL");
+  test_unsetenv("EZCORE_SYNTH_OPTIONS_V2_INTL");
 
   printf("\n✅ ALL CORE OPTIONS TESTS PASSED\n");
   return 0;
