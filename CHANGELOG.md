@@ -8,7 +8,7 @@ All notable changes to ezCORE are documented here. The format follows
 
 ### Fixed
 
-- Windows paths no longer lose their file name when a picker, typed path or package folder mixes `\` and `/`: game titles, watched-folder names, package ids, art-folder matching and imports copied into the managed ROMs folder now read the last segment on either separator, and the dev-checkout layout probe stops at the filesystem root instead of treating `//runtime/...` as a network share. [ios, android, macos, linux, windows]
+- The Windows app links the Flutter plugin registrar it uses to register its video channel, so `flutter build windows` produces a working executable again instead of failing at the link step with three unresolved registrar symbols. [windows]
 - Windows audio now describes its playback buffers with the full 48-byte `WAVEHDR`, including the driver-owned `lpNext` and `reserved` fields. The short struct let the driver write past the allocation, which made buffer preparation fail and left the game silent with an audio error it never recovered from. [windows]
 - Stopping Windows audio now resets the device before closing it, so queued buffers no longer make the close fail and strand the handle. Sound also pauses and resumes repeatedly without running out of devices, and a chunk the device cannot take is dropped instead of stalling the frame timer. [windows]
 - The run thread returns a control slot to the free pool when its request finishes, so pausing, changing speed, saving, loading, resetting and setting cheats keep working past the first sixty-four requests in a session. A caller still receives the result of a request whose slot was reused. [ios, android, macos, linux, windows]
