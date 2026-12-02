@@ -13,8 +13,15 @@ class RepoLayout {
         : File(executablePath).parent;
     for (var i = 0; i < 12; i++) {
       final candidate = '${dir.path}/$relative';
-      if (File(candidate).existsSync() || Directory(candidate).existsSync()) {
-        return candidate;
+      // Walking to the filesystem root can build a candidate the OS
+      // refuses to stat (on Windows, "//runtime/..." is read as a UNC
+      // share). That candidate is simply not a match, not a fatal error.
+      try {
+        if (File(candidate).existsSync() || Directory(candidate).existsSync()) {
+          return candidate;
+        }
+      } on FileSystemException {
+        // Unreachable path: keep walking (the root check below ends it).
       }
       final parent = dir.parent;
       if (parent.path == dir.path) break;

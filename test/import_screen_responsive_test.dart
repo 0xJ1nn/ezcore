@@ -64,14 +64,18 @@ void main() {
       final sourceError = tester.takeException();
       expect(sourceError, isNull);
 
-      await tester.runAsync(() async {
-        await tester.tap(find.byKey(const Key('import-source-watched')));
-        for (var i = 0; i < 100; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 20));
-          await tester.pump(const Duration(milliseconds: 100));
-          if (find.text('Add 1 game').evaluate().isNotEmpty) break;
-        }
-      });
+      await tester.tap(find.byKey(const Key('import-source-watched')));
+      await tester.pump();
+      // The scan reads the real folder, so give the event loop real time and
+      // advance the progress animation between checks instead of assuming a
+      // fixed number of pumps is enough on every host.
+      for (var i = 0; i < 250; i++) {
+        if (find.text('Add 1 game').evaluate().isNotEmpty) break;
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
 
       expect(find.text('Add 1 game'), findsOneWidget);
       expect(find.text('Ready'), findsOneWidget);
