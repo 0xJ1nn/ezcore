@@ -8,6 +8,7 @@ All notable changes to ezCORE are documented here. The format follows
 
 ### Fixed
 
+- The core catalog generator reads and writes manifests as UTF-8 on every host. On Windows it decoded them with the system code page, turned every dash into mojibake and reported an up-to-date catalog as out of date. [windows]
 - The Windows app links the Flutter plugin registrar it uses to register its video channel, so `flutter build windows` produces a working executable again instead of failing at the link step with three unresolved registrar symbols. [windows]
 - Windows audio now describes its playback buffers with the full 48-byte `WAVEHDR`, including the driver-owned `lpNext` and `reserved` fields. The short struct let the driver write past the allocation, which made buffer preparation fail and left the game silent with an audio error it never recovered from. [windows]
 - Stopping Windows audio now resets the device before closing it, so queued buffers no longer make the close fail and strand the handle. Sound also pauses and resumes repeatedly without running out of devices, and a chunk the device cannot take is dropped instead of stalling the frame timer. [windows]
