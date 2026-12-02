@@ -41,6 +41,7 @@ All notable changes to ezCORE are documented here. The format follows
 
 ### Added
 
+- A plain `flutter build windows --release` or `flutter build linux --release` now installs the C runtime, the crash-containment host and every core the platform promises to bundle beside the app executable, so the bundle runs without a separate copy step. [windows, linux]
 - A build recipe for a GPL-3 libretro core from a pinned upstream commit, with a Linux x64 artifact staged by the existing build script. No binary is published or pinned for download yet; the other release targets are untouched. [linux]
 - Android presents emulator video through a Flutter surface texture: the runtime writes each frame into the surface, and frame-time statistics are logged while the player runs. [android]
 - A declarative build recipe and pinned upstream commit for each shippable core, with one validation and packaging driver that checks the pins before delegating the build to the existing core script. [ios, android, macos, linux, windows]
