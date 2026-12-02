@@ -35,6 +35,10 @@ class CheckChangelogTest(unittest.TestCase):
         (self.root / "lib").mkdir()
         (self.root / "lib" / "app.dart").write_text("// base\n")
         self.git("init", "-q")
+        # A build host may have no global git identity; commits made here must
+        # not depend on one.
+        self.git("config", "user.name", "ezCORE test")
+        self.git("config", "user.email", "test@ezcore.invalid")
         self.git("add", ".")
         self.git("commit", "-q", "-m", "base")
         self.base = self.git("rev-parse", "HEAD").stdout.strip()

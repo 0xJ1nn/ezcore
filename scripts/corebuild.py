@@ -146,8 +146,7 @@ def checked(run, cmd, **kwargs):
 
 
 def verify_checkout_pin(src: Path, pin: str, run=run_cmd) -> None:
-    result = run(["git", "rev-parse", "HEAD"], cwd=str(src),
-                 capture_output=True, text=True)
+    result = run(["git", "rev-parse", "HEAD"], cwd=str(src))
     if result.returncode != 0:
         raise PinError(f"cannot read HEAD in {src}: {result.stderr.strip()[:200]}")
     head = result.stdout.strip()

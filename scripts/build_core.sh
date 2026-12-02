@@ -55,7 +55,31 @@ stage() { # id file [destname]
     macos|ios) strip -x "$OUT_DIR/$id/$dest" ;;
     linux) "${STRIP:-strip}" -g "$OUT_DIR/$id/$dest" ;;
     android) "${STRIP:?set by android_toolchain}" -g "$OUT_DIR/$id/$dest" ;;
-    windows) ;; # TODO: strip PE debug data when mingw strip is confirmed
+    windows)
+      # MinGW strip reads/writes PE; --strip-unneeded keeps the export table
+      # (retro_* / retro_get_*) and drops nothing dlopen needs. It also stamps
+      # the COFF header with the current time (and the checksum follows),
+      # which made two clean builds of one recipe differ. Zero both fields
+      # afterwards so a pinned sha256 describes the recipe, not the clock.
+      local before after
+      before=$(wc -c < "$OUT_DIR/$id/$dest")
+      "${STRIP:-strip}" --strip-unneeded "$OUT_DIR/$id/$dest"
+      "${PYTHON:-python3}" - "$OUT_DIR/$id/$dest" <<'PY'
+import struct
+import sys
+
+path = sys.argv[1]
+data = bytearray(open(path, "rb").read())
+pe = struct.unpack_from("<I", data, 0x3C)[0]
+if data[pe:pe + 4] == b"PE\0\0":
+    # COFF TimeDateStamp, then the optional header's CheckSum (offset 64).
+    struct.pack_into("<I", data, pe + 8, 0)
+    struct.pack_into("<I", data, pe + 24 + 64, 0)
+    open(path, "wb").write(data)
+PY
+      after=$(wc -c < "$OUT_DIR/$id/$dest")
+      echo "-- stripped $dest: $before -> $after bytes"
+      ;;
   esac
   ios_fix_min_version "$OUT_DIR/$id/$dest"
   # macOS: ad-hoc sign at stage time — the pins describe the signed bytes
@@ -141,6 +165,15 @@ core_reset() { # srcdir
 build_pocketbit() {
   clone https://github.com/LIJI32/SameBoy.git "$SRC_DIR/SameBoy"
   core_reset "$SRC_DIR/SameBoy"
+  # Windows portability: PE has no ELF symbol visibility, and upstream's
+  # -Werror rejects both the visibility attribute and the LP64 assumption in
+  # the save-state probe (negated size_t offset: long is 32-bit on LLP64).
+  local patch="$ROOT/patches/pocketbit/0001-windows-portability.patch"
+  if git -C "$SRC_DIR/SameBoy" apply --reverse --check "$patch" >/dev/null 2>&1; then
+    echo "-- patch already applied: $(basename "$patch")"
+  else
+    git -C "$SRC_DIR/SameBoy" apply "$patch"
+  fi
   # GNU make 4+ required: BootROM rules use $(realpath) (make 3.81 lacks it).
   # Serial build: the BootROM pb12 link step races under -j (triplicate
   # link jobs, missing order-only prerequisite upstream).
@@ -156,8 +189,23 @@ build_pocketbit() {
     exit 2
   fi
   # GNU make 4+ (realpath) + serial: BootROM pb12 link step races.
+  # NATIVE_CC: upstream picks `clang --target=x86_64-pc-windows` for MINGW
+  # hosts, and this machine's clang has no MSVC installation to link against.
+  # The host tool only has to run here, so build it with the pinned MinGW GCC.
+  # CC/CXX: upstream re-expands `CC=$(CC)` through the parent makefile, where
+  # a value containing a space (`bash <wrapper>`) is split into separate
+  # arguments and reaches the linker as file names. Hand this core the bare
+  # compiler and restate the wrapper's shared-link flags; the command-line
+  # LDFLAGS also replaces the clang/MSVC options the MINGW branch of the top
+  # makefile would leak into the libretro link (--target=,
+  # -Wl,/NODEFAULTLIB:, -fuse-ld=lld).
+  local wargs=()
+  if [ "$PLATFORM" = windows ]; then
+    wargs=(CC="$REAL_CC" CXX="$REAL_CXX" NATIVE_CC="$REAL_CC"
+           LDFLAGS="-static -Wl,--no-insert-timestamp")
+  fi
   MAKEBIN="$MAKEBIN" JOBS=1 \
-    core_make "$SRC_DIR/SameBoy" libretro
+    core_make "$SRC_DIR/SameBoy" libretro ${wargs[@]+"${wargs[@]}"}
   if [ "$PLATFORM" = ios ]; then
     stage pocketbit "$SRC_DIR/SameBoy/build/bin/sameboy_libretro_ios.dylib"
   else
@@ -168,6 +216,15 @@ build_pocketbit() {
 build_advancebit() {
   clone https://github.com/libretro/mgba.git "$SRC_DIR/mgba-libretro"
   core_reset "$SRC_DIR/mgba-libretro"
+  # The vendored zlib fallback is never linked into the libretro target
+  # upstream, so a host without a system zlib (Windows) fails at link on
+  # crc32/inflate. See patches/advancebit/.
+  local patch="$ROOT/patches/advancebit/0001-link-vendored-zlib.patch"
+  if git -C "$SRC_DIR/mgba-libretro" apply --reverse --check "$patch" >/dev/null 2>&1; then
+    echo "-- patch already applied: $(basename "$patch")"
+  else
+    git -C "$SRC_DIR/mgba-libretro" apply "$patch"
+  fi
   require_interpreter_ios advancebit
   if [ "$PLATFORM" = android ]; then
     android_toolchain
@@ -185,8 +242,22 @@ build_advancebit() {
     stage advancebit "$SRC_DIR/mgba-libretro/build-android/mgba_libretro.so"
     return
   fi
+  # Windows has no libepoxy probe here, and CMake refuses to configure unless
+  # the frontend library is skipped; the only target this recipe stages is the
+  # libretro core. The compiler is named explicitly because the Windows
+  # toolchain exports a wrapper (`bash <script>`) for make-based recipes, and
+  # CMake takes a compiler as one executable path. Other platforms keep their
+  # existing configure.
+  local winargs=()
+  if [ "$PLATFORM" = windows ]; then
+    # CMake needs a Windows path it can stat; the shell's is a MSYS one.
+    winargs=(-DSKIP_LIBRARY=ON -DBUILD_LTO=OFF
+             "-DCMAKE_C_COMPILER=$(cygpath -w "$REAL_CC")"
+             "-DCMAKE_CXX_COMPILER=$(cygpath -w "$REAL_CXX")"
+             "-DCMAKE_SHARED_LINKER_FLAGS=-static -Wl,--no-insert-timestamp")
+  fi
   cmake -S "$SRC_DIR/mgba-libretro" -B "$SRC_DIR/mgba-libretro/build-$PLATFORM-$ARCH" \
-    -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -G Ninja -DCMAKE_BUILD_TYPE=Release ${winargs[@]+"${winargs[@]}"} \
     -DBUILD_LIBRETRO=ON -DBUILD_QT=OFF -DBUILD_SDL=OFF -DBUILD_SUITE=OFF \
     -DBUILD_TEST=OFF -DBUILD_PYTHON=OFF -DBUILD_EXAMPLE=OFF \
     -DBUILD_PERF=OFF -DBUILD_CINEMA=OFF -DBUILD_HEADLESS=OFF
@@ -232,7 +303,24 @@ build_geometry1() {
   clone https://github.com/libretro/swanstation.git "$SRC_DIR/swanstation"
   core_reset "$SRC_DIR/swanstation"
   require_interpreter_ios geometry1
-  core_make "$SRC_DIR/swanstation" -f Makefile.libretro
+  # This makefile passes BUILD_DATE (a value with a space) through its own
+  # quote-heavy recipe. With the Windows wrapper as CC (`bash <script>`) the
+  # define reached the compiler malformed; the bare compiler is used here.
+  # LDFLAGS goes in the environment, not on the make command line: a
+  # command-line value would replace the makefile's own `-shared` and link an
+  # executable, while an environment value is only the starting point.
+  # BUILD_DATE defaults to `date`, so two builds of the same commit embedded
+  # different bytes; use the commit date instead so a pin describes the source.
+  if [ "$PLATFORM" = windows ]; then
+    local build_date
+    build_date="$(TZ=UTC git -C "$SRC_DIR/swanstation" log -1 \
+      --date=format-local:'%Y-%m-%d %H:%M:%S' --format=%cd)"
+    CC="$REAL_CC" CXX="$REAL_CXX" LDFLAGS="-static -Wl,--no-insert-timestamp" \
+      BUILD_DATE="$build_date" \
+      core_make "$SRC_DIR/swanstation" -f Makefile.libretro
+  else
+    core_make "$SRC_DIR/swanstation" -f Makefile.libretro
+  fi
   stage geometry1 "$SRC_DIR/swanstation/swanstation_libretro.$LIB_SUFFIX"
 }
 
@@ -348,9 +436,14 @@ PY
   stage_system_data portcomp "$SRC_DIR/ppsspp/assets" PPSSPP
 }
 
+NESBYTE_SHA=0102910c39ad1a62bc3f784466f3f67ca9eae335
 build_nesbyte() {
   clone https://github.com/libretro/Mesen.git "$SRC_DIR/Mesen"
   core_reset "$SRC_DIR/Mesen"
+  # Pin the checkout: the clone's HEAD moves, the recipe pin does not.
+  git -C "$SRC_DIR/Mesen" cat-file -e "$NESBYTE_SHA^{commit}" 2>/dev/null \
+    || git -C "$SRC_DIR/Mesen" fetch --depth 1 origin "$NESBYTE_SHA"
+  git -C "$SRC_DIR/Mesen" checkout -q --detach "$NESBYTE_SHA"
   core_make "$SRC_DIR/Mesen/Libretro"
   out="mesen_libretro.$LIB_SUFFIX"
   [ "$PLATFORM" = ios ] && out="mesen_libretro_ios.dylib"
@@ -360,7 +453,7 @@ build_nesbyte() {
 # The libretro melonDS source is mirrored under several retired names; this
 # repository builds from the live upstream and checks out the exact revision
 # the shipped core was built from.
-DUALSCREEN_SHA=66b5d2634cd0a79030562811e6e05f5532f800ba
+DUALSCREEN_SHA=4081e8358e66f1ea11879560be6b813dfeaab75a
 build_dualscreen() {
   clone https://github.com/libretro/melonDS.git "$SRC_DIR/melonDS"
   core_reset "$SRC_DIR/melonDS"
@@ -448,7 +541,21 @@ build_rcp64() {
   case "$PLATFORM" in
     linux|windows) sw=(HAVE_THR_AL=1 HAVE_PARALLEL_RSP=1 LLE=1) ;;
   esac
-  core_make "$SRC_DIR/mupen64plus-nx" SYSTEM_LIBPNG=1 SYSTEM_ZLIB=1 ${sw[@]+"${sw[@]}"}
+  # System libraries where the host provides them (Homebrew on macOS, dev
+  # packages on Linux). Windows has neither, so the vendored copies are used —
+  # SYSTEM_ZLIB=1 would only add an empty pkg-config result and leave zlib.h
+  # missing from the GLideN64 translation units.
+  # MSYSTEM: upstream only recognises MINGW64/MINGW32 as the 64-bit Windows
+  # host. This machine's Git Bash reports UCRT64, so the x64 dynarec block was
+  # skipped (empty ASFLAGS: nasm defaulted to raw binary and rejected every
+  # external reference). CC/CXX are already set, so the block's ?= defaults
+  # do not replace the pinned MinGW compiler.
+  local sys=()
+  [ "$PLATFORM" = windows ] && export MSYSTEM=MINGW64
+  case "$PLATFORM" in
+    macos|linux|ios) sys=(SYSTEM_LIBPNG=1 SYSTEM_ZLIB=1) ;;
+  esac
+  core_make "$SRC_DIR/mupen64plus-nx" ${sys[@]+"${sys[@]}"} ${sw[@]+"${sw[@]}"}
   echo "$flags_want" > "$flags_mark"
   stage rcp64 "$SRC_DIR/mupen64plus-nx/mupen64plus_next_libretro.$LIB_SUFFIX"
 }
@@ -764,6 +871,7 @@ cmd="${1:-}"
 case "$PLATFORM" in
   android) android_toolchain ;;
   ios) ios_toolchain ;;
+  windows) windows_toolchain ;;
 esac
 case "$cmd" in
   --fetch-headers) fetch_headers ;;

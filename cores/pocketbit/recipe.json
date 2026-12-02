@@ -24,13 +24,19 @@
     "macos-arm64": "sameboy_libretro.dylib",
     "windows-x64": "sameboy_libretro.dll"
   },
-  "patches": [],
+  "patches": [
+    {
+      "path": "patches/pocketbit/0001-windows-portability.patch",
+      "repo": "."
+    }
+  ],
   "pin": "ea667ad79aa28409f034b1fd6da7304e1844750d",
   "pin_verified": false,
   "pinned_targets": [
     "android-arm64",
     "linux-x64",
-    "macos-arm64"
+    "macos-arm64",
+    "windows-x64"
   ],
   "platforms": [
     "macos-arm64",

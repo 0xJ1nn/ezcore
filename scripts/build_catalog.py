@@ -257,9 +257,9 @@ def main() -> None:
             fail(f"{RELEASE} is out of date (run scripts/build_catalog.py)")
         print("build_catalog: checked catalog and release map")
         return
-    CATALOG.write_text(catalog_text, encoding="utf-8")
+    CATALOG.write_text(catalog_text, encoding="utf-8", newline="\n")
     print(f"build_catalog: wrote {CATALOG} ({len(ordered)} cores)")
-    RELEASE.write_text(release_text, encoding="utf-8")
+    RELEASE.write_text(release_text, encoding="utf-8", newline="\n")
     n_assets = sum(len(v) for v in release["assets"].values())
     n_absent = len(release["unavailablePlatforms"])
     print(
