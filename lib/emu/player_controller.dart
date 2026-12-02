@@ -55,6 +55,12 @@ class PlayerController extends ChangeNotifier {
   bool _usingNativeLoop = false;
 
   bool get usingNativeLoop => _usingNativeLoop;
+
+  /// Pushes the player's volume and mute preference to the device the loop
+  /// owns. Crosses an atomic, so it is safe while the loop runs.
+  void _applyLoopAudio() {
+    _loop?.setAudio(volume: _volume, muted: _muted);
+  }
   NativeLoopStats? get loopStats => _loop?.lastStats;
   Stream<NativeLoopStats> get loopStatsStream =>
       _loop?.statsStream ?? const Stream<NativeLoopStats>.empty();
@@ -113,11 +119,29 @@ class PlayerController extends ChangeNotifier {
   bool canSaveStates = true;
 
   /// Session-start audio/image pacing prefs (set by the player before `open`
-  /// returns frames): [muted] drops PCM, [volume] scales s16 samples 0-100,
+  /// returns frames): [muted] silences sound, [volume] is a 0-100 gain,
   /// [ffFrames] is the frames-per-tick fast-forward speed (worker allows 1-8).
-  bool muted = false;
-  int volume = 80;
+  /// With the runtime loop these reach the device through `ezcore_loop_set_audio`
+  /// instead of scaling PCM in Dart.
+  bool get muted => _muted;
+  set muted(bool value) {
+    if (_muted == value) return;
+    _muted = value;
+    _applyLoopAudio();
+  }
+
+  int get volume => _volume;
+  set volume(int value) {
+    final clamped = value.clamp(0, 100);
+    if (_volume == clamped) return;
+    _volume = clamped;
+    _applyLoopAudio();
+  }
+
   int ffFrames = 4;
+
+  bool _muted = false;
+  int _volume = 80;
   bool _closed = false, _disposed = false, _audioReady = false;
   double _fps = 60, _rate = 44100;
   Timer? _timer;
@@ -158,10 +182,11 @@ class PlayerController extends ChangeNotifier {
     final address = info['sessionAddress'] as int? ?? 0;
     if (address != 0) await videoTexture.open(address);
 
-    // The runtime-owned run thread is opt-in. It paces frames itself and
-    // publishes into its own frame and audio rings, and the player has no
-    // consumer for either on a release build, so an unasked-for session stays
-    // on the per-frame timer where the picture and the sound come from.
+    // Linux and Windows run on the runtime-owned thread by default: it paces
+    // itself, publishes through the desktop texture bridge, and owns the audio
+    // device, so the player neither reads frames per tick nor plays PCM. The
+    // explicit `timer` setting keeps the per-frame timer as an escape hatch;
+    // the other targets never take this branch.
     if (nativeFrameLoopRequested(_settings)) {
       NativeLoopSession? candidate;
       try {
@@ -182,6 +207,7 @@ class PlayerController extends ChangeNotifier {
           _usingNativeLoop = true;
           _loopStatsSub = candidate.statsStream.listen((_) => _notify());
           if (_fastForward) candidate.fastForward(ffFrames);
+          _applyLoopAudio();
         } on Object {
           // A loop that cannot start is not a failed game: keep the timer.
           candidate.dispose();
@@ -189,9 +215,21 @@ class PlayerController extends ChangeNotifier {
       }
     }
 
+    // A loop-driven desktop session shows the runtime's texture; the stage
+    // still needs an image for layout, so a black frame at the core's geometry
+    // stands in and the texture supplies every visible pixel.
+    if (_usingNativeLoop && videoTexture.textureId != null && frame == null) {
+      await _setTexturePlaceholder(
+        (info['width'] as num?)?.toInt() ?? 0,
+        (info['height'] as num?)?.toInt() ?? 0,
+      );
+    }
+
     // Video is attached once above. A loop-driven session is nudged by the
     // video pump rather than by the frame timer, which is not running.
 
+    // The loop's device is the only sink for this session; starting the Dart
+    // PCM sink as well would play every sample twice.
     await _startAudio();
     running = true;
     // Frame times start at session start, so the first presented frame is
@@ -216,21 +254,43 @@ class PlayerController extends ChangeNotifier {
       await video.release();
       return;
     }
-    // The stage still needs a frame object for layout. A one-pixel stand-in
-    // keeps that path intact; the visible picture is the surface itself.
-    final placeholder = Completer<ui.Image>();
-    ui.decodeImageFromPixels(
-      Uint8List.fromList(const [0, 0, 0, 255]),
-      1,
-      1,
-      ui.PixelFormat.rgba8888,
-      placeholder.complete,
-    );
-    if (!_closed) frame = await placeholder.future;
+    // The stage still needs a frame object for layout; the visible picture is
+    // the surface itself.
+    await _setTexturePlaceholder(width, height);
+  }
 
+  /// A black image at the core's geometry. The stage needs a frame for layout;
+  /// the platform texture supplies the visible pixels.
+  Future<void> _setTexturePlaceholder(int width, int height) async {
+    if (frame != null || width <= 0 || height <= 0) return;
+    final pixels = Uint8List(width * height * 4);
+    for (var i = 3; i < pixels.length; i += 4) {
+      pixels[i] = 255;
+    }
+    final completer = Completer<ui.Image>();
+    ui.decodeImageFromPixels(
+      pixels,
+      width,
+      height,
+      ui.PixelFormat.rgba8888,
+      completer.complete,
+    );
+    final placeholder = await completer.future;
+    if (_closed) {
+      placeholder.dispose();
+      return;
+    }
+    frame = placeholder;
   }
 
   Future<void> _startAudio() async {
+    // The runtime's own device plays this session; a second sink in Dart would
+    // duplicate every sample.
+    if (_usingNativeLoop) {
+      _audioReady = false;
+      audioError = null;
+      return;
+    }
     try {
       await audio.start(_rate);
       _audioReady = true;
@@ -397,17 +457,22 @@ class PlayerController extends ChangeNotifier {
     if (_live) await worker.pointer(x, y, pressed);
   }
 
-  /// Serialisation and cheat hooks are not thread-safe with the run loop, so
-  /// they run while it is paused and resume it afterwards.
-  Future<T> _whileLoopPaused<T>(Future<T> Function() operation) async {
-    final loop = _usingNativeLoop ? _loop : null;
-    if (loop == null || paused) return operation();
-    loop.pause(true);
-    try {
-      return await operation();
-    } finally {
-      loop.pause(false);
+  /// Serialisation goes through the loop's control queue when it runs, so the
+  /// core is only ever entered by its own thread.
+  Future<void> save(SaveSyncProvider saves, String game, String slot) async {
+    final bytes = _usingNativeLoop ? _loop!.saveState() : await worker.save();
+    if (bytes == null) throw StateError('This core has no save states');
+    await saves.upload(game, slot, bytes);
+  }
+
+  Future<void> restore(SaveSyncProvider saves, String game, String slot) async {
+    final bytes = await saves.download(game, slot);
+    if (bytes == null) throw StateError('No state in this slot');
+    if (_usingNativeLoop) {
+      if (!_loop!.loadState(bytes)) throw StateError('Could not load the state');
+      return;
     }
+    await worker.restore(bytes);
   }
 
   /// Applies [entries] to the live session (reset-first). Returns the
@@ -415,11 +480,22 @@ class PlayerController extends ChangeNotifier {
   /// session is running.
   Future<List<int>> applyCheats(List<CheatEntry> entries) async {
     if (!running || _closed) return [];
-    return _whileLoopPaused(
-      () => worker.applyCheats([
-        for (final e in entries) [e.index, e.enabled, joinCheatCode(e.code)],
-      ]),
-    );
+    final payload = [
+      for (final e in entries) [e.index, e.enabled, joinCheatCode(e.code)],
+    ];
+    if (_usingNativeLoop) return _loop!.applyCheats(payload);
+    return worker.applyCheats(payload);
+  }
+
+  /// Soft-resets the running core. The loop applies it between frames, so the
+  /// session never runs a reset concurrently with a frame.
+  Future<void> reset() async {
+    if (!running || _closed) return;
+    if (_usingNativeLoop) {
+      if (!_loop!.reset()) throw StateError('Could not reset the core');
+      return;
+    }
+    await worker.reset();
   }
 
   /// Scales stereo s16 [pcm] by [volume] (0-100). 100+ passes through.
@@ -436,17 +512,6 @@ class PlayerController extends ChangeNotifier {
       dst.setInt16(i, (s * g).round().clamp(-32768, 32767), Endian.little);
     }
     return out;
-  }
-
-  Future<void> save(SaveSyncProvider saves, String game, String slot) =>
-      _whileLoopPaused(() async {
-        await saves.upload(game, slot, await worker.save());
-      });
-
-  Future<void> restore(SaveSyncProvider saves, String game, String slot) async {
-    final bytes = await saves.download(game, slot);
-    if (bytes == null) throw StateError('No state in this slot');
-    await _whileLoopPaused(() => worker.restore(bytes));
   }
 
   Future<void> close() => _closeFuture ??= _close();

@@ -186,6 +186,11 @@ ezcore_audio *ezcore_audio_open(const ezcore_audio_config *config, char *err,
       snprintf(err, err_len, "audio config needs two channels and non-zero rates");
     return NULL;
   }
+  if (config->backend == EZCORE_AUDIO_BACKEND_NONE) {
+    if (err && err_len)
+      snprintf(err, err_len, "audio backend NONE only applies to the run loop");
+    return NULL;
+  }
 
   ezcore_audio *a = (ezcore_audio *)calloc(1, sizeof(*a));
   if (!a) {

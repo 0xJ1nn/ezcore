@@ -66,7 +66,8 @@ An opaque handle to the process-wide playback device. Created by
 ring capacity, initial gain and mute state, and the backend choice.
 `ezcore_audio_statistics` carries the frame counters, ring fill, resample ratio
 and device state. `ezcore_audio_backend` is either `EZCORE_AUDIO_BACKEND_AUTO` for
-the platform device or `EZCORE_AUDIO_BACKEND_NULL` for the test device.
+the platform device or `EZCORE_AUDIO_BACKEND_NULL` for the test device; the run
+loop also accepts `EZCORE_AUDIO_BACKEND_NONE` to run without opening one.
 
 ### Native Run Loop
 
@@ -732,6 +733,15 @@ Starts one run thread for a loaded session. `config` may be `NULL` for defaults
 (60 Hz pacing, 64 histogram buckets over 40 ms); a `target_fps` of zero uses the
 core's reported rate. A session can have only one run loop at a time.
 
+When no audio device is open yet, the loop opens the runtime's own device at the
+core's sample rate and the host target rate, keeps it for the session, and
+closes it when the loop stops. That device consumes the core's audio callbacks
+and its clock paces the frames. `config->audio_backend` selects the platform
+device (`EZCORE_AUDIO_BACKEND_AUTO`), the silent device for tests
+(`EZCORE_AUDIO_BACKEND_NULL`) or no device at all
+(`EZCORE_AUDIO_BACKEND_NONE`, which keeps pacing on the wall clock). A device
+another caller opened first is reused and left open.
+
 **Returns:** the loop handle, or `NULL` with a message in `err`.
 
 #### `ezcore_loop_stop`
@@ -793,6 +803,19 @@ void ezcore_loop_set_analog(ezcore_loop *loop, unsigned port, unsigned stick,
 
 Writes one analog axis into an atomic slot. `stick` is 0 (left) or 1 (right),
 `axis` is 0 (x) or 1 (y), and `value` is -32768 to 32767.
+
+#### `ezcore_loop_set_audio`
+
+```c
+void ezcore_loop_set_audio(ezcore_loop *loop, float volume, bool muted);
+```
+
+Sets the linear gain (0 to 1, clamped) and the mute flag for the device the loop
+drives. The change reaches the open device at once and is re-applied before every
+frame, so fast-forward muting is transient and never outlives normal speed. A
+loop with no device ignores it.
+
+**Thread safety:** Safe to call from any thread while the loop runs.
 
 #### `ezcore_loop_control_pause`
 
@@ -885,9 +908,12 @@ bool ezcore_loop_stats(ezcore_loop *loop, ezcore_loop_statistics *out);
 
 Copies a consistent statistics snapshot: frames run, frames dropped when every
 buffer slot was ready, controls applied and pending, device underruns, the last,
-mean, median, 95th and 99th percentile and maximum frame times, and the frame
-histogram. Returns `false` when either argument is `NULL`. Safe to poll at any
-rate.
+mean, median, 95th and 99th percentile and maximum frame times, the frame
+histogram, and the core's serialized state size in bytes together with whether
+an audio device is open. The state size is queried on the loop thread, so a
+host can size a save-state buffer before queueing `ezcore_loop_control_save`
+without racing `retro_run`. Returns `false` when either argument is `NULL`.
+Safe to poll at any rate.
 
 ---
 

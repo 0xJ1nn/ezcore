@@ -38,6 +38,10 @@ All notable changes to ezCORE are documented here. The format follows
 - The play harness accepts `.sv` Supervision cartridges for Watara, matching the extensions published in the core manifest. Other file types remain refused. [ios, android, macos, linux, windows]
 - Battery-save detection no longer treats an erased or otherwise uniform save-memory region as a gameplay write. A save must contain at least two distinct byte values to pass the round trip. [ios, android, macos, linux, windows]
 
+### Changed
+
+- The player runs on the runtime's own run thread by default on Linux and Windows: the thread is paced by the audio device's clock, the runtime opens and owns the sound device, and neither a frame round trip nor a per-frame PCM packet crosses into Dart; the hidden `player.frameLoop` setting still selects the per-frame timer for one release. [linux, windows]
+
 ### Removed
 
 - Removed four catalog cores that were build recipes only: three used

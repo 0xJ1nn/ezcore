@@ -184,7 +184,6 @@ static struct {
 
 static ezcore_session *g_session;
 static ezcore_loop *g_loop;
-static ezcore_audio *g_audio;
 static bool g_paused;
 static int g_ff = 1;
 
@@ -1562,41 +1561,26 @@ static int run(void) {
   snprintf(g_core_version, sizeof(g_core_version), "%s",
            ezcore_core_version(g_session));
 
-  /* The native device: one process-wide playback device fed by the core's
-   * libretro audio callbacks. It also gives the loop its pacing clock, so it
-   * is opened before the loop starts and closed after it stops. Headless runs
-   * without it and the loop falls back to a monotonic clock. */
-  if (!g_cli.headless) {
-    ezcore_audio_config acfg;
-    memset(&acfg, 0, sizeof(acfg));
-    double rate = ezcore_sample_rate(g_session);
-    acfg.input_sample_rate = rate > 0.0 ? (uint32_t)(rate + 0.5) : 44100u;
-    acfg.output_sample_rate = ezcore_target_sample_rate();
-    acfg.channels = 2;
-    acfg.ring_frames = 8192;
-    acfg.volume = 1.0f;
-    acfg.muted = g_cli.mute;
-    acfg.backend = EZCORE_AUDIO_BACKEND_AUTO;
-    g_audio = ezcore_audio_open(&acfg, err, sizeof(err));
-    if (!g_audio)
-      record_error("audio device: %s (continuing without sound)", err);
-    else
-      app_log(1, "ezview: audio %u Hz -> %u Hz", acfg.input_sample_rate,
-              acfg.output_sample_rate);
-  }
-
+  /* The loop owns the sound: it opens the process-wide device itself (and
+   * closes it when the loop stops), so the core's audio callback has a
+   * consumer and the thread gets its pacing clock. Headless runs ask for no
+   * device and the loop falls back to a monotonic clock. A caller that already
+   * opened a device keeps it; the loop then reuses it. */
   ezcore_loop_config lcfg;
   memset(&lcfg, 0, sizeof(lcfg));
   unsigned w = 0, h = 0;
   double fps = 0.0;
   ezcore_system_geometry(g_session, &w, &h, &fps);
   lcfg.target_fps = fps > 0.0 ? (uint32_t)(fps + 0.5) : 60u;
+  lcfg.audio_backend = g_cli.headless ? EZCORE_AUDIO_BACKEND_NONE
+                                      : EZCORE_AUDIO_BACKEND_AUTO;
   g_loop = ezcore_loop_start(g_session, &lcfg, err, sizeof(err));
   if (!g_loop) {
     record_error("ezcore_loop_start: %s", err);
     g_exit_code = 1;
     goto teardown;
   }
+  ezcore_loop_set_audio(g_loop, 1.0f, g_cli.mute);
   g_loop_start_ms = now_ms();
   app_log(1, "ezview: loop started at %u Hz", lcfg.target_fps);
 
@@ -1669,10 +1653,6 @@ teardown:
     refresh_stats();
     ezcore_loop_stop(g_loop);
     g_loop = NULL;
-  }
-  if (g_audio) {
-    ezcore_audio_close(g_audio);
-    g_audio = NULL;
   }
   if (g_session) {
     ezcore_unload(g_session);
