@@ -45,6 +45,20 @@ void ezcore_run_frame(ezcore_session *s);
 /* Soft-reset the currently loaded game. Safe only after load_game. */
 void ezcore_reset(ezcore_session *s);
 
+/* Host log observation. Every line the runtime and the loaded core emit -- the
+ * libretro log interface, SET_MESSAGE, and the runtime's own diagnostics --
+ * is offered to this callback when one is installed. `level` is the libretro
+ * `retro_log_level`: 0 debug, 1 info, 2 warn, 3 error. The message is a
+ * NUL-terminated line, owned by the runtime and valid only for the duration of
+ * the call. The callback may run on any thread, including the run loop's, so it
+ * must be safe to call concurrently and must not call back into the session.
+ *
+ * Passing NULL restores the previous behaviour: the lines still reach stderr,
+ * exactly as before this function existed. A caller that only wants the
+ * callback still gets stderr output, so nothing goes quiet by surprise. */
+void ezcore_set_log_callback(void (*cb)(int level, const char *msg, void *user),
+                             void *user);
+
 /* Introspection (geometry requires a successfully loaded game — several
  * cores crash on pre-load AV queries; the runtime returns zeros before). */
 const char *ezcore_core_name(ezcore_session *s);

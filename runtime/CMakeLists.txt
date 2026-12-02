@@ -866,3 +866,11 @@ if(PYTHON3_EXECUTABLE AND
             "${CMAKE_SOURCE_DIR}/../native/test-roms/ezcore_nes_minimal.nes"
             ${CMAKE_CURRENT_BINARY_DIR}/frame-evidence)
 endif()
+
+# Debug player (runtime/tools/ezview): one core in a window or headless, driven
+# over stdin. Default OFF, so app and CI builds fetch nothing and link nothing
+# new; turning it on fetches SDL3 at configure time.
+option(EZCORE_BUILD_EZVIEW "Build the ezview debug player (fetches SDL3)" OFF)
+if(EZCORE_BUILD_EZVIEW)
+  add_subdirectory(tools/ezview)
+endif()

@@ -141,6 +141,27 @@ unchanged — the value is rejected, never clamped, because a caller passing `0`
 
 ---
 
+#### `ezcore_set_log_callback`
+
+```c
+void ezcore_set_log_callback(void (*cb)(int level, const char *msg, void *user),
+                             void *user);
+```
+
+Installs one observer for every line the runtime and the loaded core emit: the libretro log interface, `RETRO_ENVIRONMENT_SET_MESSAGE`, and the runtime's own diagnostics (a refused hardware-render context, a battery save of the wrong size). Frontends that render a log pane, or a harness that writes a log file, read them here instead of parsing stderr — which a windowed process on Windows does not have at all.
+
+`level` is the libretro `retro_log_level`: `0` debug, `1` info, `2` warn, `3` error. `msg` is a NUL-terminated line owned by the runtime and valid only during the call; copy it if you keep it. `user` is passed through unchanged.
+
+The hook always observes, never replaces: the same lines still reach stderr whatever is installed. Passing `NULL` restores the previous behaviour exactly.
+
+**Parameters:**
+- `cb` — callback, or `NULL` to remove it
+- `user` — opaque pointer handed to every call
+
+**Thread safety:** Not thread-safe to install. The callback itself may run on any thread, including the run loop's, so it must tolerate concurrent calls and must not call back into the session (logging from inside a log callback recurses).
+
+---
+
 #### `ezcore_target_sample_rate`
 
 ```c
@@ -1169,6 +1190,7 @@ The Flutter layer checks all return values and surfaces errors to the user.
 | `ezcore_set_dirs` | Not thread-safe (call once at startup) |
 | `ezcore_set_target_sample_rate` | Not thread-safe (call before `ezcore_load_game`) |
 | `ezcore_target_sample_rate` | Not thread-safe |
+| `ezcore_set_log_callback` | Not thread-safe to install (the callback may run on any thread) |
 | `ezcore_load` | Not thread-safe |
 | `ezcore_unload` | Not thread-safe |
 | `ezcore_init` | Not thread-safe |

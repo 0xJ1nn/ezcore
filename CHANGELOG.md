@@ -6,6 +6,11 @@ All notable changes to ezCORE are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `ezview`, a debug player for cores built on the same runtime and run thread as the app. It shows the picture, plays the sound, takes keyboard and gamepad input, and overlays frame times, audio underruns and the core's log. A line-based control channel on standard input presses buttons, runs frames, takes PNG screenshots, saves and loads states, and reports statistics, so a core can be checked without the app. It is built only when `EZCORE_BUILD_EZVIEW` is on. [macos, linux, windows]
+- `ezcore_set_log_callback` lets a host receive the runtime's and the core's log lines as they are written. [ios, android, macos, linux, windows]
+
 ### Fixed
 
 - The runtime configures and builds from a clean checkout without a shell step: it fetches the pinned libretro-common headers itself when they are not vendored. Its full native test suite now builds and passes on Windows, including the crash-containment host tests, and the play harness paces 4x fast-forward accurately there instead of rounding every wait up to the 15 ms system tick. [windows]
