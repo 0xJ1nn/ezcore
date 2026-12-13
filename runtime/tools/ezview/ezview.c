@@ -58,6 +58,8 @@
 #define MAX_ERRORS 32
 #define ERROR_TEXT 240
 #define OVERLAY_LOG_LINES 12
+#define PANE_LOG_LINES 16
+#define PANE_LINE_H 10
 #define MAX_OPTIONS 64
 
 /* ------------------------------------------------------------------ */
@@ -180,6 +182,8 @@ static struct {
   int ff;
   cli_option options[MAX_OPTIONS];
   int noptions;
+  int log_pane;        /* log lines shown below the picture; 0 = none */
+  const char *label;   /* status text for the pane header, e.g. a sweep step */
 } g_cli;
 
 static ezcore_session *g_session;
@@ -193,6 +197,9 @@ static SDL_Texture *g_texture;
 static unsigned g_tex_w, g_tex_h;
 static unsigned g_frame_w, g_frame_h;   /* newest geometry seen, for the overlay */
 static bool g_overlay_on = true;
+static bool g_pane_on;          /* log pane below the picture (--log-pane) */
+static const char *g_capture_path;   /* set while present_frame should read the window back */
+static bool g_capture_ok;
 static bool g_overlay_dirty = true;
 static uint64_t g_last_presented;
 static SDL_Gamepad *g_gamepad;
@@ -590,7 +597,7 @@ static void draw_overlay(void) {
   /* Last log lines, newest last, so the newest is the one nearest the picture. */
   char logs[OVERLAY_LOG_LINES][LOG_TEXT];
   unsigned n = 0;
-  if (g_log_lock) {
+  if (g_log_lock && !g_pane_on) {
     SDL_LockMutex(g_log_lock);
     unsigned have = g_log_count < LOG_RING ? g_log_count : LOG_RING;
     n = have < OVERLAY_LOG_LINES ? have : OVERLAY_LOG_LINES;
@@ -628,6 +635,71 @@ static void draw_overlay(void) {
   }
 }
 
+/* The log pane: a strip below the picture with a status line and the newest
+ * log lines, coloured by level, so a run can be watched and read at once. */
+static int pane_height(void) {
+  return g_pane_on ? 8 + (g_cli.log_pane + 1) * PANE_LINE_H : 0;
+}
+
+static void draw_pane(int top, int dw, int dh) {
+  if (!g_pane_on || top >= dh) return;
+  SDL_SetRenderDrawBlendMode(g_renderer, SDL_BLENDMODE_NONE);
+  SDL_SetRenderDrawColor(g_renderer, 16, 18, 24, 255);
+  SDL_FRect bg = {0.0f, (float)top, (float)dw, (float)(dh - top)};
+  SDL_RenderFillRect(g_renderer, &bg);
+  SDL_SetRenderDrawColor(g_renderer, 70, 76, 92, 255);
+  SDL_RenderLine(g_renderer, 0.0f, (float)top, (float)dw, (float)top);
+
+  int cols = (dw - 16) / 8;
+  if (cols < 8) return;
+  if (cols > LOG_TEXT - 1) cols = LOG_TEXT - 1;
+
+  double fps = 0.0;
+  if (g_stats_valid && g_loop_start_ms && now_ms() > g_loop_start_ms)
+    fps = (double)g_stats.frames_run * 1000.0 / (double)(now_ms() - g_loop_start_ms);
+  char status[LOG_TEXT];
+  snprintf(status, sizeof(status), "%s | %s | %ux%u | fps %.1f | frames %llu | errors %d%s",
+           g_cli.label && g_cli.label[0] ? g_cli.label
+                                         : (g_core_name[0] ? g_core_name : "core"),
+           g_content_base, g_frame_w, g_frame_h, fps,
+           (unsigned long long)(g_stats_valid ? g_stats.frames_run : 0), g_errors_count,
+           g_paused ? " | PAUSED" : "");
+  status[cols] = '\0';
+  float y = (float)top + 4.0f;
+  SDL_SetRenderDrawColor(g_renderer, 140, 200, 255, 255);
+  SDL_RenderDebugText(g_renderer, 8.0f, y, status);
+  y += (float)PANE_LINE_H;
+
+  int want = g_cli.log_pane;
+  if (want > PANE_LOG_LINES * 4) want = PANE_LOG_LINES * 4;
+  log_entry copy[PANE_LOG_LINES * 4];
+  unsigned n = 0;
+  if (g_log_lock) {
+    SDL_LockMutex(g_log_lock);
+    unsigned have = g_log_count < LOG_RING ? g_log_count : LOG_RING;
+    n = have < (unsigned)want ? have : (unsigned)want;
+    for (unsigned i = 0; i < n; i++)
+      copy[i] = g_log_ring[(g_log_count - n + i) % LOG_RING];
+    SDL_UnlockMutex(g_log_lock);
+  }
+  for (unsigned i = 0; i < n && y < (float)(dh - PANE_LINE_H + 2); i++) {
+    char text[LOG_TEXT];
+    snprintf(text, sizeof(text), "%6llu %-5s %s", (unsigned long long)copy[i].ms,
+             level_name(copy[i].level), copy[i].text);
+    size_t len = strlen(text);
+    while (len && (text[len - 1] == '\n' || text[len - 1] == '\r')) text[--len] = '\0';
+    text[cols] = '\0';
+    switch (copy[i].level) {
+      case 3: SDL_SetRenderDrawColor(g_renderer, 255, 110, 110, 255); break;
+      case 2: SDL_SetRenderDrawColor(g_renderer, 255, 210, 100, 255); break;
+      case 0: SDL_SetRenderDrawColor(g_renderer, 150, 150, 160, 255); break;
+      default: SDL_SetRenderDrawColor(g_renderer, 225, 225, 230, 255); break;
+    }
+    SDL_RenderDebugText(g_renderer, 8.0f, y, text);
+    y += (float)PANE_LINE_H;
+  }
+}
+
 static void present_frame(void) {
   if (!g_renderer || !g_texture) return;
   unsigned w = 0, h = 0;
@@ -644,6 +716,9 @@ static void present_frame(void) {
   SDL_GetRenderOutputSize(g_renderer, &dw, &dh);
   SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);
   SDL_RenderClear(g_renderer);
+  int full_h = dh;
+  dh -= pane_height();   /* the picture fills what the log pane leaves */
+  if (dh < 1) dh = 1;
 
   /* Integer scale when the window allows one, aspect-fit otherwise. */
   int scale = dw / (int)g_tex_w;
@@ -666,6 +741,29 @@ static void present_frame(void) {
     g_overlay_dirty = false;
   }
   draw_overlay();
+  draw_pane(dh, dw, full_h);
+  if (g_capture_path) {
+    /* The whole debug window as a person sees it: picture, overlay and pane. */
+    SDL_Surface *shot = SDL_RenderReadPixels(g_renderer, NULL);
+    SDL_Surface *rgba = shot ? SDL_ConvertSurface(shot, SDL_PIXELFORMAT_RGBA32) : NULL;
+    g_capture_ok = false;
+    if (rgba && SDL_LockSurface(rgba)) {
+      unsigned char *packed = (unsigned char *)malloc((size_t)rgba->w * rgba->h * 4);
+      if (packed) {
+        for (int y = 0; y < rgba->h; y++)
+          memcpy(packed + (size_t)y * rgba->w * 4,
+                 (const unsigned char *)rgba->pixels + (size_t)y * rgba->pitch,
+                 (size_t)rgba->w * 4);
+        g_capture_ok = ezview_png_write_rgba(g_capture_path, packed,
+                                             (unsigned)rgba->w, (unsigned)rgba->h);
+        free(packed);
+      }
+      SDL_UnlockSurface(rgba);
+    }
+    if (rgba) SDL_DestroySurface(rgba);
+    if (shot) SDL_DestroySurface(shot);
+    g_capture_path = NULL;
+  }
   SDL_RenderPresent(g_renderer);
 }
 
@@ -1150,6 +1248,34 @@ static void handle_command(char *line) {
     return;
   }
 
+  if (strcmp(cmd, "capture") == 0) {
+    if (n < 2 || !valid_shot_name(tokens[1])) {
+      reply_error("capture needs a name");
+      return;
+    }
+    if (!g_renderer) {
+      reply_error("capture needs a window (not --headless)");
+      return;
+    }
+    char path[600];
+    size_t len = strlen(tokens[1]);
+    snprintf(path, sizeof(path), "%s/%s%s", g_cli.out_dir, tokens[1],
+             len >= 4 && strcmp(tokens[1] + len - 4, ".png") == 0 ? "" : ".png");
+    g_capture_path = path;
+    present_frame();
+    g_capture_path = NULL;
+    if (!g_capture_ok) {
+      reply_error("could not capture the window: %s", SDL_GetError());
+      return;
+    }
+    app_log(1, "ezview: captured the window to %s", path);
+    reply_begin();
+    printf(",\"path\":");
+    json_string(stdout, path);
+    reply_end();
+    return;
+  }
+
   if (strcmp(cmd, "screenshot") == 0) {
     if (n < 2) {
       reply_error("screenshot needs a name");
@@ -1406,6 +1532,12 @@ static void handle_shortcut(SDL_Keycode key, bool down) {
         g_overlay_dirty = true;
       }
       break;
+    case SDLK_F2:
+      if (down && g_cli.log_pane > 0) {
+        g_pane_on = !g_pane_on;
+        g_overlay_dirty = true;
+      }
+      break;
     case SDLK_F5:
       if (down) {
         char err[ERROR_TEXT] = {0};
@@ -1495,7 +1627,10 @@ static void usage(void) {
           "  --frames N       quit after N frames\n"
           "  --option k=v     set a core option before load_game (repeatable)\n"
           "  --ff N           start at fast-forward factor N\n"
-          "  --mute           start muted (the device still paces the loop)\n");
+          "  --mute           start muted (the device still paces the loop)\n"
+          "  --log-pane N     show the newest N log lines below the picture\n"
+          "                   (default 16 in a window, 0 hides the pane; F2 toggles)\n"
+          "  --label TEXT     text for the pane's status line\n");
 }
 
 /* ------------------------------------------------------------------ */
@@ -1606,7 +1741,11 @@ static int run(void) {
     char title[256];
     snprintf(title, sizeof(title), "ezview - %s - %s",
              g_core_name[0] ? g_core_name : "core", g_content_base);
-    g_window = SDL_CreateWindow(title, (int)w * g_cli.scale, (int)h * g_cli.scale,
+    g_pane_on = g_cli.log_pane > 0;
+    int pane_px = pane_height();
+    int win_w = (int)w * g_cli.scale;
+    if (g_pane_on && win_w < 8 * 100 + 16) win_w = 8 * 100 + 16;   /* room for log text */
+    g_window = SDL_CreateWindow(title, win_w, (int)h * g_cli.scale + pane_px,
                                 SDL_WINDOW_RESIZABLE);
     if (!g_window) {
       record_error("SDL_CreateWindow: %s", SDL_GetError());
@@ -1667,6 +1806,7 @@ int main(int argc, char **argv) {
   g_cli.out_dir = "./ezview-out";
   g_cli.scale = 3;
   g_cli.ff = 1;
+  g_cli.log_pane = PANE_LOG_LINES;
 
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--core") && i + 1 < argc) g_cli.core_path = argv[++i];
@@ -1706,6 +1846,15 @@ int main(int argc, char **argv) {
         return 10;
       }
       g_cli.ff = (int)v;
+    } else if (!strcmp(argv[i], "--log-pane") && i + 1 < argc) {
+      uint64_t v = 0;
+      if (!parse_u64(argv[++i], &v) || v > PANE_LOG_LINES * 4) {
+        fprintf(stderr, "ezview: --log-pane must be 0..%d\n", PANE_LOG_LINES * 4);
+        return 10;
+      }
+      g_cli.log_pane = (int)v;
+    } else if (!strcmp(argv[i], "--label") && i + 1 < argc) {
+      g_cli.label = argv[++i];
     } else if (!strcmp(argv[i], "--mute")) {
       g_cli.mute = true;
     } else if (!strcmp(argv[i], "--option") && i + 1 < argc) {

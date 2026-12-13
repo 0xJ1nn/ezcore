@@ -9,6 +9,8 @@ All notable changes to ezCORE are documented here. The format follows
 ### Added
 
 - `ezview`, a debug player for cores built on the same runtime and run thread as the app. It shows the picture, plays the sound, takes keyboard and gamepad input, and overlays frame times, audio underruns and the core's log. A line-based control channel on standard input presses buttons, runs frames, takes PNG screenshots, saves and loads states, and reports statistics, so a core can be checked without the app. It is built only when `EZCORE_BUILD_EZVIEW` is on. [macos, linux, windows]
+- ezview shows a log pane below the picture: a status line with the core, the content, the frame size, the speed, the frames run and the error count, then the newest log lines, with errors in red and warnings in yellow. `--log-pane N` sets how many lines it shows, `--label` sets the status text, and F2 hides or shows it. The `capture` command saves the whole window, picture, overlay and log pane together, so a scripted run leaves a picture of exactly what a person would have seen. [macos, linux, windows]
+- `scripts/core_sweep.py` checks every built core against local test content in one run. For each core it finds files the manifest accepts, opens them in ezview, plays a short scripted session, takes screenshots, round-trips a save state and grades the run (renders, blank, no frames, load failure, crash, no content, no core). It writes a Markdown and a JSON report and keeps each run's screenshots, captured window and log. Test content stays outside the repository. [macos, linux, windows]
 - `ezcore_set_log_callback` lets a host receive the runtime's and the core's log lines as they are written. [ios, android, macos, linux, windows]
 
 ### Fixed
