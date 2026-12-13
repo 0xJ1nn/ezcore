@@ -212,6 +212,17 @@ void retro_set_environment(retro_environment_t cb) {
    enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
    g_env_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt);
 
+   /* Two frontend features the host does not offer (yet), each asked for
+    * twice: the host must decline and say so once per feature. */
+   if (getenv("EZCORE_SYNTH_UNSUPPORTED")) {
+      unsigned rotation = 0;
+      struct retro_rumble_interface rumble;
+      g_env_cb(RETRO_ENVIRONMENT_SET_ROTATION, &rotation);
+      g_env_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble);
+      g_env_cb(RETRO_ENVIRONMENT_SET_ROTATION, &rotation);
+      g_env_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble);
+   }
+
    /* Version round-trip: ask the host what core-options API version
     * it supports.  If the env call is unavailable (returns false) the
     * version stays 0 and V2 is skipped -- the test detects this. */

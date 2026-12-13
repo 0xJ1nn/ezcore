@@ -42,6 +42,13 @@
     }                                                                          \
   } while (0)
 
+static int g_rotation_lines, g_rumble_lines;
+static void count_log(int level, const char *msg, void *user) {
+  (void)level; (void)user;
+  if (strstr(msg, "unsupported") && strstr(msg, "SET_ROTATION")) g_rotation_lines++;
+  if (strstr(msg, "unsupported") && strstr(msg, "GET_RUMBLE_INTERFACE")) g_rumble_lines++;
+}
+
 int main(int argc, char **argv) {
   if (argc < 2) {
     fprintf(stderr, "usage: test_core_options <synth_options_core>\n");
@@ -233,6 +240,23 @@ int main(int argc, char **argv) {
         "V2_INTL: the v2-only option is defined");
   ezcore_unload(s);
   test_unsetenv("EZCORE_SYNTH_OPTIONS_V2_INTL");
+
+  /* === Unsupported frontend features are named in the log, once each ===
+   * A core that asks for rotation or rumble must learn the host declined, and
+   * whoever reads the log must see which feature the core wanted. */
+  test_setenv("EZCORE_SYNTH_UNSUPPORTED", "1");
+  ezcore_set_log_callback(count_log, NULL);
+  s = ezcore_load(core_path, err, sizeof(err));
+  CHECK(s != NULL, "options core loads (unsupported features)");
+  CHECK(g_rotation_lines == 1, "SET_ROTATION is logged exactly once");
+  CHECK(g_rumble_lines == 1, "GET_RUMBLE_INTERFACE is logged exactly once");
+  ezcore_unload(s);
+  g_rotation_lines = g_rumble_lines = 0;
+  s = ezcore_load(core_path, err, sizeof(err));
+  CHECK(s != NULL && g_rotation_lines == 1, "a new session logs the feature again");
+  ezcore_unload(s);
+  ezcore_set_log_callback(NULL, NULL);
+  test_unsetenv("EZCORE_SYNTH_UNSUPPORTED");
 
   printf("\n✅ ALL CORE OPTIONS TESTS PASSED\n");
   return 0;
