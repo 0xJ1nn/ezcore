@@ -37,8 +37,13 @@ Resolved by `PlatformLocalDataDirProvider`. Tests inject a temp directory via `L
 ├── sram/<gameId>/              # Per-game battery-save handoff
 ├── system/                     # User-provided BIOS/firmware
 ├── screenshots/                # Captured PNG frames
-└── art/<gameId>.png            # Optional pinned cover art
+├── art/<gameId>.png            # Optional pinned cover art
+└── cheats/<name>.cht           # The player's own cheat files (CheatLibrary)
 ```
+
+`cheats/` holds files only: a `.cht` exported or imported from this device, with
+the community flat-key format. Nothing is downloaded and no cheat data ships
+with the app. The folder is the list the cheats screen offers when importing.
 
 ---
 

@@ -12,7 +12,9 @@ abstract final class CheatValidators {
     'gb_gamegenie': [RegExp(r'^[0-9A-Fa-f]{3}-[0-9A-Fa-f]{3}(-[0-9A-Fa-f]{3})?$')],
     // Game Boy Advance
     'gba_actionreplay': [RegExp(r'^[0-9A-Fa-f]{16}$')],
-    'gba_codebreaker': [RegExp(r'^[0-9A-Fa-f]{13}$')],
+    // Eight-digit address plus a 16-bit value, with the space CodeBreaker
+    // writers put between them (accepted with or without it).
+    'gba_codebreaker': [RegExp(r'^[0-9A-Fa-f]{8}\s?[0-9A-Fa-f]{4}$')],
     'gba_gameshark': [RegExp(r'^[0-9A-Fa-f]{16}$')],
     // SNES
     'snes_gamegenie': [

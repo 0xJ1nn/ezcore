@@ -54,6 +54,11 @@ String? synthOptionsLib() =>
 String? synthNoSaveLib() =>
     _join(runtimeBuildDir(), 'libsynth_no_save_libretro.$hostLibExt');
 
+/// Path to the synthetic core that publishes a writable memory map and
+/// applies plain address/value cheat codes, if present.
+String? synthMemoryLib() =>
+    _join(runtimeBuildDir(), 'libsynth_memory_libretro.$hostLibExt');
+
 /// Staged core artifact for [id] (dev checkout or platform matrix output).
 String? stagedCoreLib(String id) {
   final roots = <String>['native/cores'];

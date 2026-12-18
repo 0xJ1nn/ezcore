@@ -11,6 +11,7 @@ import 'package:ezcore/emu/native_loop_session.dart';
 import 'package:ezcore/emu/pcm_output.dart';
 import 'package:ezcore/emu/player_controller.dart';
 import 'package:ezcore/models/cheat.dart';
+import 'package:ezcore/models/memory_region.dart';
 import 'package:ezcore/state/save_sync.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -93,6 +94,9 @@ class _FakeBackend implements CoreSessionBackend {
   Future<void> restore(Uint8List bytes) async {}
   @override
   Future<List<int>> applyCheats(List<List<Object>> cheats) async => const [];
+  @override
+  Future<List<MemoryRegion>?> memoryRegions() async => const [];
+
   @override
   Future<void> reset() async {}
   @override

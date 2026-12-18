@@ -42,6 +42,7 @@ import '../widgets/orbit_overlays.dart';
 import '../widgets/orbit_widgets.dart';
 import '../widgets/pad_navigator.dart';
 import 'cheats_screen.dart';
+import 'memory_search_screen.dart';
 
 /// The autosave slot's id (see `launch.dart`; repeated here so this screen
 /// does not import the launcher that opens it).
@@ -1641,6 +1642,15 @@ class _PlayerScreenState extends State<PlayerScreen>
               gameId: widget.gameId,
               state: widget.state,
               onCheatsChanged: _applyCheats,
+              // The search reads the running core's memory; it is offered
+              // only while a session is live.
+              memorySearch: player.running
+                  ? MemorySearchHost(
+                      capture: player.captureMemory,
+                      setPaused: player.setPaused,
+                      isPaused: () => player.paused,
+                    )
+                  : null,
             ),
           ),
         );

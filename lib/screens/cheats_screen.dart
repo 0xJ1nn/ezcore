@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -7,12 +10,14 @@ import '../cores/cheat_validators.dart';
 import '../models/cheat.dart';
 import '../models/core_manifest.dart';
 import '../models/game_entry.dart';
+import '../services/cheat_library.dart';
 import '../services/system_labels.dart';
 import '../state/app_state.dart';
 import '../theme/layout.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
 import '../widgets/orbit_widgets.dart';
+import 'memory_search_screen.dart';
 
 /// Cheats — Orbit §8.8.
 ///
@@ -32,11 +37,20 @@ class CheatsScreen extends StatefulWidget {
     required this.gameId,
     required this.state,
     this.onCheatsChanged,
+    this.memorySearch,
+    this.cheatLibrary,
   });
 
   final String gameId;
   final AppState state;
   final Future<void> Function()? onCheatsChanged;
+
+  /// Present only while a game is running: the search reads the live core's
+  /// memory. Without it the screen offers typed codes and .cht files only.
+  final MemorySearchHost? memorySearch;
+
+  /// The player's own .cht files; tests point it at a temporary folder.
+  final CheatLibrary? cheatLibrary;
 
   @override
   State<CheatsScreen> createState() => _CheatsScreenState();
@@ -48,6 +62,8 @@ class _CheatsScreenState extends State<CheatsScreen> {
   int _focused = 0;
 
   AppState get state => widget.state;
+
+  late final CheatLibrary _library = widget.cheatLibrary ?? CheatLibrary();
 
   @override
   Widget build(BuildContext context) {
@@ -295,10 +311,7 @@ class _CheatsScreenState extends State<CheatsScreen> {
         borderRadius: BorderRadius.circular(9),
         border: Border.all(color: Tokens.line),
       ),
-      child: Text(
-        text,
-        style: Tokens.body(size: 12, color: Tokens.accent),
-      ),
+      child: Text(text, style: Tokens.body(size: 12, color: Tokens.accent)),
     );
   }
 
@@ -323,6 +336,13 @@ class _CheatsScreenState extends State<CheatsScreen> {
           scale: scale,
           onPressed: () => _addSheet(context, families),
         ),
+        if (widget.memorySearch != null)
+          _CheatButton(
+            label: 'Find a code',
+            icon: Symbols.search,
+            scale: scale,
+            onPressed: () => _openMemorySearch(families),
+          ),
         _CheatButton(
           label: 'Export',
           icon: Symbols.iosShare,
@@ -335,10 +355,7 @@ class _CheatsScreenState extends State<CheatsScreen> {
     );
   }
 
-  Widget _emptyCard({
-    required List<String> families,
-    required double scale,
-  }) {
+  Widget _emptyCard({required List<String> families, required double scale}) {
     return _DashedBox(
       child: Padding(
         padding: EdgeInsets.symmetric(
@@ -390,6 +407,13 @@ class _CheatsScreenState extends State<CheatsScreen> {
                   scale: scale,
                   onPressed: () => _addSheet(context, families),
                 ),
+                if (widget.memorySearch != null)
+                  _CheatButton(
+                    label: 'Find a code',
+                    icon: Symbols.search,
+                    scale: scale,
+                    onPressed: () => _openMemorySearch(families),
+                  ),
               ],
             ),
           ],
@@ -444,6 +468,39 @@ class _CheatsScreenState extends State<CheatsScreen> {
     );
     if (ok != true) return;
     widget.state.deleteCheat(widget.gameId, cheat.index);
+    await widget.onCheatsChanged?.call();
+  }
+
+  /// Next free index in this game's list, so a code found by any route
+  /// (memory search, file, typed) keeps its own slot.
+  int _nextIndex() {
+    final existing = state.cheatsFor(widget.gameId);
+    if (existing.isEmpty) return 0;
+    return existing.map((c) => c.index).reduce((a, b) => a > b ? a : b) + 1;
+  }
+
+  Future<void> _openMemorySearch(List<String> families) async {
+    final host = widget.memorySearch;
+    final game = state.games.where((g) => g.id == widget.gameId).firstOrNull;
+    if (host == null || game == null) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => MemorySearchScreen(
+          host: host,
+          gameTitle: game.title,
+          families: families,
+          onSave: _saveFoundCode,
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _saveFoundCode(String code, String label) async {
+    state.addCheat(
+      widget.gameId,
+      CheatEntry(index: _nextIndex(), desc: label, code: code, enabled: true),
+    );
     await widget.onCheatsChanged?.call();
   }
 
@@ -525,13 +582,7 @@ class _CheatsScreenState extends State<CheatsScreen> {
                     setSheet(() => error = problem);
                     return;
                   }
-                  final existing = widget.state.cheatsFor(widget.gameId);
-                  final nextIndex = existing.isEmpty
-                      ? 0
-                      : existing
-                                .map((c) => c.index)
-                                .reduce((a, b) => a > b ? a : b) +
-                            1;
+                  final nextIndex = _nextIndex();
                   widget.state.addCheat(
                     widget.gameId,
                     CheatEntry(
@@ -554,8 +605,39 @@ class _CheatsScreenState extends State<CheatsScreen> {
     );
   }
 
+  /// Parses [text] and replaces this game's codes with it. Returns false
+  /// when the text holds no codes, so the caller can say so under the field.
+  Future<bool> _importText(String text) async {
+    if (parseCht(text).isEmpty) return false;
+    state.importCheats(widget.gameId, text);
+    await widget.onCheatsChanged?.call();
+    return true;
+  }
+
+  /// Reads one .cht file the player picks. Null when they cancel or the file
+  /// cannot be read; the sheet reports the difference.
+  Future<String?> _pickChtFile() async {
+    XFile? picked;
+    try {
+      picked = await openFile(
+        acceptedTypeGroups: const [
+          XTypeGroup(label: 'Cheat files', extensions: ['cht', 'txt']),
+        ],
+      );
+    } on Object {
+      picked = null;
+    }
+    if (picked == null) return null;
+    try {
+      return await picked.readAsString();
+    } on Object {
+      return null;
+    }
+  }
+
   void _importSheet(BuildContext context) {
     final pasted = TextEditingController();
+    String? error;
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Tokens.panel,
@@ -564,94 +646,275 @@ class _CheatsScreenState extends State<CheatsScreen> {
         borderRadius: BorderRadius.circular(Tokens.radiusDialog),
         side: const BorderSide(color: Tokens.line),
       ),
-      builder: (context) => Padding(
-        padding: EdgeInsets.only(
-          left: 24,
-          right: 24,
-          top: 24,
-          bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Paste .cht text to import',
-              style: Tokens.display(
-                size: 18,
-                weight: FontWeight.w500,
-                ls: -0.4,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setSheet) => Padding(
+          padding: EdgeInsets.only(
+            left: 24,
+            right: 24,
+            top: 24,
+            bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Import .cht',
+                style: Tokens.display(
+                  size: 18,
+                  weight: FontWeight.w500,
+                  ls: -0.4,
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: pasted,
-              maxLines: 8,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-            ),
-            const SizedBox(height: 8),
-            OrbitPrimary(
-              label: 'Import',
-              icon: Symbols.upload,
-              expanded: true,
-              onPressed: () async {
-                widget.state.importCheats(widget.gameId, pasted.text);
-                await widget.onCheatsChanged?.call();
-                if (context.mounted) Navigator.of(context).pop();
-              },
-            ),
-          ],
+              const SizedBox(height: 6),
+              Text(
+                'Choose a file, pick one of your saved cheat files, or '
+                'paste the text.',
+                style: Tokens.body(size: 12, color: Tokens.muted, height: 1.5),
+              ),
+              const SizedBox(height: 12),
+              OrbitPrimary(
+                label: 'Choose a .cht file',
+                icon: Symbols.uploadFile,
+                expanded: true,
+                minHeight: 48,
+                onPressed: () async {
+                  final text = await _pickChtFile();
+                  if (text == null) {
+                    setSheet(() => error = 'That file could not be read.');
+                    return;
+                  }
+                  final imported = await _importText(text);
+                  if (!context.mounted) return;
+                  if (!imported) {
+                    setSheet(() => error = 'No cheats found in that file.');
+                    return;
+                  }
+                  Navigator.of(context).pop();
+                },
+              ),
+              const SizedBox(height: 12),
+              FutureBuilder<List<String>>(
+                future: _library.list(),
+                builder: (context, snapshot) {
+                  final names = snapshot.data ?? const <String>[];
+                  if (names.isEmpty) return const SizedBox.shrink();
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Your cheat files',
+                        style: Tokens.body(
+                          size: 12,
+                          color: Tokens.muted,
+                          weight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final name in names)
+                            ActionChip(
+                              label: Text(name, style: Tokens.body(size: 12)),
+                              backgroundColor: Tokens.bg,
+                              side: const BorderSide(color: Tokens.line),
+                              onPressed: () async {
+                                final text = await _library.read(name);
+                                final imported =
+                                    text != null && await _importText(text);
+                                if (!context.mounted) return;
+                                if (!imported) {
+                                  setSheet(
+                                    () => error = 'That file holds no codes.',
+                                  );
+                                  return;
+                                }
+                                Navigator.of(context).pop();
+                              },
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                  );
+                },
+              ),
+              TextField(
+                controller: pasted,
+                maxLines: 6,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                decoration: const InputDecoration(hintText: 'Paste .cht text'),
+              ),
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    error!,
+                    style: Tokens.body(size: 12, color: Tokens.danger),
+                  ),
+                ),
+              const SizedBox(height: 8),
+              OrbitPrimary(
+                label: 'Import pasted text',
+                icon: Symbols.upload,
+                expanded: true,
+                minHeight: 48,
+                onPressed: () async {
+                  final imported = await _importText(pasted.text);
+                  if (!context.mounted) return;
+                  if (!imported) {
+                    setSheet(() => error = 'No cheats in the pasted text.');
+                    return;
+                  }
+                  Navigator.of(context).pop();
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
+  /// Writes [cheats] to a file the player chooses. Returns the path, or null
+  /// when the platform has no save dialog or the write failed.
+  Future<String?> _saveChtFile(List<CheatEntry> cheats) async {
+    final text = serializeCht(cheats);
+    final suggested = _libraryName(cheats);
+    FileSaveLocation? location;
+    try {
+      location = await getSaveLocation(
+        suggestedName: suggested,
+        acceptedTypeGroups: const [
+          XTypeGroup(label: 'Cheat files', extensions: ['cht']),
+        ],
+      );
+    } on Object {
+      return null;
+    }
+    if (location == null) return null;
+    try {
+      await File(location.path).writeAsString(text, flush: true);
+      return location.path;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  String _libraryName(List<CheatEntry> cheats) {
+    final game = state.games.where((g) => g.id == widget.gameId).firstOrNull;
+    final stem = CheatLibrary.fileName(
+      game?.title ?? 'cheats',
+    ).replaceAll('.cht', '');
+    return '${stem.isEmpty ? 'cheats' : stem}.cht';
+  }
+
   void _exportSheet(BuildContext context, List<CheatEntry> cheats) {
     final text = serializeCht(cheats);
+    String? note;
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Tokens.panel,
+      isScrollControlled: true,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(Tokens.radiusDialog),
         side: const BorderSide(color: Tokens.line),
       ),
-      builder: (context) => Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              '.cht export (copy it somewhere safe)',
-              style: Tokens.display(
-                size: 16,
-                weight: FontWeight.w500,
-                ls: -0.4,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setSheet) => Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Export .cht',
+                style: Tokens.display(
+                  size: 16,
+                  weight: FontWeight.w500,
+                  ls: -0.4,
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Colors.black,
-                borderRadius: BorderRadius.circular(Tokens.radiusSm),
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: Colors.black,
+                  borderRadius: BorderRadius.circular(Tokens.radiusSm),
+                ),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 160),
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      text,
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ),
               ),
-              child: SelectableText(
-                text,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+              if (note != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    note!,
+                    style: Tokens.body(size: 12, color: Tokens.accent),
+                  ),
+                ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OrbitPrimary(
+                    label: 'Save .cht file',
+                    icon: Symbols.save,
+                    minHeight: 44,
+                    onPressed: () async {
+                      final path = await _saveChtFile(cheats);
+                      if (!context.mounted) return;
+                      if (path == null) {
+                        setSheet(
+                          () => note =
+                              'This device has no save dialog. Save to your '
+                              'cheat files or copy the text instead.',
+                        );
+                        return;
+                      }
+                      Navigator.of(context).pop();
+                      if (!mounted) return;
+                      orbitToast(this.context, 'Saved $path');
+                    },
+                  ),
+                  OrbitPrimary(
+                    label: 'Save to cheat files',
+                    icon: Symbols.folderOpen,
+                    minHeight: 44,
+                    onPressed: () async {
+                      await _library.write(_libraryName(cheats), text);
+                      if (!context.mounted) return;
+                      Navigator.of(context).pop();
+                      if (!mounted) return;
+                      orbitToast(this.context, 'Saved to your cheat files');
+                    },
+                  ),
+                  OrbitPrimary(
+                    label: 'Copy',
+                    icon: Symbols.contentCopy,
+                    minHeight: 44,
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: text));
+                      Navigator.of(context).pop();
+                    },
+                  ),
+                ],
               ),
-            ),
-            const SizedBox(height: 8),
-            OrbitPrimary(
-              label: 'Copy',
-              icon: Symbols.contentCopy,
-              expanded: true,
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: text));
-                Navigator.of(context).pop();
-              },
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

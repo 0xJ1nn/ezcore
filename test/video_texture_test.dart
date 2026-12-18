@@ -7,6 +7,7 @@ import 'package:ezcore/emu/core_session_backend.dart';
 import 'package:ezcore/emu/pcm_output.dart';
 import 'package:ezcore/emu/player_controller.dart';
 import 'package:ezcore/emu/video_texture.dart';
+import 'package:ezcore/models/memory_region.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -209,6 +210,9 @@ class _PresentingBackend implements CoreSessionBackend {
   Future<void> restore(Uint8List bytes) async {}
   @override
   Future<List<int>> applyCheats(List<List<Object>> cheats) async => const [];
+  @override
+  Future<List<MemoryRegion>?> memoryRegions() async => const [];
+
   @override
   Future<void> reset() async {}
   @override

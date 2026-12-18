@@ -199,6 +199,20 @@ if(APPLE)
   set_target_properties(synth_dir_libretro PROPERTIES SUFFIX ".dylib")
 endif()
 
+# A core that publishes a writable memory map and applies plain
+# address/value cheat codes to it. The app's cheat search reads a value here,
+# builds a code for the address, and proves the write through the runtime's
+# cheat entry point.
+add_library(synth_memory_libretro SHARED
+  test/synth_core/synth_memory_core.c
+)
+target_include_directories(synth_memory_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_memory_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
 # A core with no save states at all (retro_serialize_size returns 0), like the
 # LCD-handheld core. The app must learn this from OPEN, so the snapshot
 # affordance can be withheld instead of failing after a tap.

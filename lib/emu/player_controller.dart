@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import '../models/cheat.dart';
+import '../models/memory_region.dart';
 import '../state/save_sync.dart';
 import 'core_session_backend.dart';
 import 'emulation_worker.dart';
@@ -485,6 +486,16 @@ class PlayerController extends ChangeNotifier {
     ];
     if (_usingNativeLoop) return _loop!.applyCheats(payload);
     return worker.applyCheats(payload);
+  }
+
+  /// A snapshot of the running core's writable memory maps for a cheat
+  /// search. Null when this session cannot read them (crash containment runs
+  /// the core in its own process); empty when the core publishes no map.
+  /// Call with the session paused: a search compares snapshots taken between
+  /// frames, never during one.
+  Future<List<MemoryRegion>?> captureMemory() async {
+    if (!running || _closed) return null;
+    return worker.memoryRegions();
   }
 
   /// Soft-resets the running core. The loop applies it between frames, so the
