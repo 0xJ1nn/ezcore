@@ -15,6 +15,9 @@
         "-DBUILD_PERF=OFF",
         "-DBUILD_CINEMA=OFF",
         "-DBUILD_HEADLESS=OFF"
+      ],
+      "windows-x64": [
+        "-DSKIP_LIBRARY=ON"
       ]
     },
     "cmake_build_dir": "build-{target}",
@@ -34,13 +37,19 @@
     "macos-arm64": "build-macos-arm64/mgba_libretro.dylib",
     "windows-x64": "build-windows-x64/mgba_libretro.dll"
   },
-  "patches": [],
+  "patches": [
+    {
+      "path": "patches/advancebit/0001-link-vendored-zlib.patch",
+      "repo": "."
+    }
+  ],
   "pin": "7a12d6d4b9acb14c0ae62c9166b6a2f3d08007f6",
   "pin_verified": false,
   "pinned_targets": [
     "android-arm64",
     "linux-x64",
-    "macos-arm64"
+    "macos-arm64",
+    "windows-x64"
   ],
   "platforms": [
     "macos-arm64",

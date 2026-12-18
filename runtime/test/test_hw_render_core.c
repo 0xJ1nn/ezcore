@@ -14,9 +14,12 @@
  */
 #include "ezcore_runtime.h"
 
-#include <dlfcn.h>
 #include <stdio.h>
 #include <string.h>
+
+/* The probe symbols live in the core library; dlopen/LoadLibrary differ, so
+ * both go through the runtime's loader seam (src/dynload.h). */
+#include "../src/dynload.h"
 
 static int g_failures;
 static void ok(const char *what) { printf("  ok   %s\n", what); }
@@ -51,10 +54,12 @@ int main(int argc, char **argv) {
   bool loaded = ezcore_load_game(s, NULL, NULL, 0);
   if (!loaded) {
     /* Distinguish "no GPU here" from "the wiring is broken". */
-    void *h = dlopen(core, RTLD_NOW);
+    char dl_err[256] = {0};
+    void *h = ez_dyn_open(core, dl_err, sizeof(dl_err));
     int set_result = -1;
     if (h) {
-      int (*probe)(void) = (int (*)(void))dlsym(h, "probe_set_hw_render_result");
+      int (*probe)(void) =
+          (int (*)(void))ez_dyn_sym(h, "probe_set_hw_render_result");
       if (probe) set_result = probe();
     }
     if (set_result == 0) {
@@ -65,24 +70,26 @@ int main(int argc, char **argv) {
       bad("core-driven negotiation",
           "the core refused to load but never even got a SET_HW_RENDER answer");
     }
+    ez_dyn_close(h);
     ezcore_unload(s);
     printf("\n%s\n", g_failures ? "FAILURES PRESENT" : "no GPU; host declined cleanly");
     return g_failures ? 1 : 0;
   }
   ok("core loaded the game, so SET_HW_RENDER was accepted");
 
-  void *h = dlopen(core, RTLD_NOW);
+  char dl_err[256] = {0};
+  void *h = ez_dyn_open(core, dl_err, sizeof(dl_err));
   if (!h) {
-    bad("probe symbols reachable", dlerror());
+    bad("probe symbols reachable", dl_err[0] ? dl_err : "the core did not load");
     ezcore_unload(s);
     return 1;
   }
-  int (*p_set)(void) = (int (*)(void))dlsym(h, "probe_set_hw_render_result");
-  int (*p_ctx)(void) = (int (*)(void))dlsym(h, "probe_have_context");
-  int (*p_neg)(void) = (int (*)(void))dlsym(h, "probe_negotiated");
-  unsigned (*p_fb)(void) = (unsigned (*)(void))dlsym(h, "probe_framebuffer");
-  int (*p_proc)(void) = (int (*)(void))dlsym(h, "probe_proc_address_ok");
-  int (*p_frames)(void) = (int (*)(void))dlsym(h, "probe_frames_drawn");
+  int (*p_set)(void) = (int (*)(void))ez_dyn_sym(h, "probe_set_hw_render_result");
+  int (*p_ctx)(void) = (int (*)(void))ez_dyn_sym(h, "probe_have_context");
+  int (*p_neg)(void) = (int (*)(void))ez_dyn_sym(h, "probe_negotiated");
+  unsigned (*p_fb)(void) = (unsigned (*)(void))ez_dyn_sym(h, "probe_framebuffer");
+  int (*p_proc)(void) = (int (*)(void))ez_dyn_sym(h, "probe_proc_address_ok");
+  int (*p_frames)(void) = (int (*)(void))ez_dyn_sym(h, "probe_frames_drawn");
 
   check(p_set && p_ctx && p_neg && p_fb && p_proc && p_frames,
         "the core exposes every negotiation step", "a probe symbol is missing");

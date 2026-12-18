@@ -8,6 +8,7 @@ import 'package:ezcore/emu/core_session_backend.dart';
 import 'package:ezcore/emu/player_controller.dart';
 import 'package:ezcore/emu/pcm_output.dart';
 import 'package:ezcore/emu/video_texture.dart';
+import 'package:ezcore/models/memory_region.dart';
 import 'package:ezcore/main.dart';
 import 'package:ezcore/state/app_state.dart';
 
@@ -70,7 +71,9 @@ void main() {
     ) {
       await tester.pump(const Duration(milliseconds: 100));
     }
-    if (Platform.isAndroid) {
+    if (Platform.isAndroid || Platform.isLinux || Platform.isWindows) {
+      // Android presents into a surface; Linux and Windows run on the runtime
+      // loop by default, whose frames the desktop texture bridge shows.
       expect(find.byType(Texture), findsOneWidget);
     } else {
       expect(find.byType(RawImage), findsOneWidget);
@@ -230,6 +233,8 @@ class _SyntheticBackend implements CoreSessionBackend {
   Future<void> restore(Uint8List bytes) async {}
   @override
   Future<List<int>> applyCheats(List<List<Object>> cheats) async => const [];
+  @override
+  Future<List<MemoryRegion>?> memoryRegions() async => const [];
   @override
   Future<void> reset() async {}
   @override

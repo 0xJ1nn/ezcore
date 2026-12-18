@@ -1,0 +1,16 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 9d528e7..52c2ae6 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -604,7 +604,10 @@ if(USE_ZLIB)
+ 	list(APPEND DEPENDENCY_LIB ${ZLIB_LIBRARIES})
+ 	set(CPACK_DEBIAN_PACKAGE_DEPENDS "${CPACK_DEBIAN_PACKAGE_DEPENDS},zlib1g")
+ 	set(HAVE_CRC32 ON)
+-	list(APPEND OS_LIB ${ZLIB_LIBRARIES})
++	# The vendored fallback sets ZLIB_LIBRARY=zlibstatic and leaves
++	# ZLIB_LIBRARIES empty, so hosts without a system zlib (Windows)
++	# linked the libretro core without crc32/inflate. Keep both forms.
++	list(APPEND OS_LIB ${ZLIB_LIBRARIES} ${ZLIB_LIBRARY})
+ else()
+ 	# zlib pulls in crc32; probe via the header so a linkable symbol without
+ 	# reachable zlib headers doesn't false-positive

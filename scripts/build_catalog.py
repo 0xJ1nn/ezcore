@@ -73,7 +73,7 @@ def fail(msg: str) -> "NoReturn":
 
 
 def pubspec_version() -> str:
-    text = (ROOT / "pubspec.yaml").read_text()
+    text = (ROOT / "pubspec.yaml").read_text(encoding="utf-8")
     m = re.search(r"^version:\s*(\S+)", text, re.M)
     if not m:
         fail("pubspec.yaml: no version: line")
@@ -94,7 +94,7 @@ def read_published() -> "tuple[str, dict[str, str]]":
         fail(f"{PUBLISHED} is missing; it records what the release host serves")
     tag = ""
     sums: dict[str, str] = {}
-    for line in PUBLISHED.read_text().splitlines():
+    for line in PUBLISHED.read_text(encoding="utf-8").splitlines():
         stripped = line.strip()
         if stripped.startswith("#"):
             if not tag and stripped[1:].strip().startswith("v"):
@@ -231,7 +231,7 @@ def main() -> None:
     catalog: dict[str, dict] = {}
     for path in manifests:
         try:
-            data = json.loads(path.read_text())
+            data = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as e:
             fail(f"{path}: invalid JSON: {e}")
         for key in REQUIRED:
@@ -251,15 +251,15 @@ def main() -> None:
     catalog_text = json.dumps(ordered, indent=2, sort_keys=True) + "\n"
     release_text = json.dumps(release, indent=2, sort_keys=True) + "\n"
     if check:
-        if CATALOG.read_text() != catalog_text:
+        if CATALOG.read_text(encoding="utf-8") != catalog_text:
             fail(f"{CATALOG} is out of date (run scripts/build_catalog.py)")
-        if RELEASE.read_text() != release_text:
+        if RELEASE.read_text(encoding="utf-8") != release_text:
             fail(f"{RELEASE} is out of date (run scripts/build_catalog.py)")
         print("build_catalog: checked catalog and release map")
         return
-    CATALOG.write_text(catalog_text)
+    CATALOG.write_text(catalog_text, encoding="utf-8", newline="\n")
     print(f"build_catalog: wrote {CATALOG} ({len(ordered)} cores)")
-    RELEASE.write_text(release_text)
+    RELEASE.write_text(release_text, encoding="utf-8", newline="\n")
     n_assets = sum(len(v) for v in release["assets"].values())
     n_absent = len(release["unavailablePlatforms"])
     print(

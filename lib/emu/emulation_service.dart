@@ -3,7 +3,16 @@
 import 'dart:ffi';
 import 'dart:typed_data';
 
+import '../models/memory_region.dart';
 import '../runtime/ezcore_runtime.dart';
+
+/// RETRO_MEMDESC_CONST: the region is read-only. A memory search looks for
+/// values it can change, and no cheat code can write there.
+const int _kMemoryDescriptorConst = 1 << 0;
+
+/// Largest region a snapshot keeps. Matches the runtime's own ceiling for
+/// believable save memory; a core that announces more is not trusted.
+const int kMaxMemoryRegionBytes = 16 * 1024 * 1024;
 
 class EmulationException implements Exception {
   const EmulationException(this.message);
@@ -134,6 +143,38 @@ class EmulationService {
       }
     }
     return notDispatched;
+  }
+
+  /// A copy of every writable region the core publishes through
+  /// RETRO_ENVIRONMENT_SET_MEMORY_MAPS. The bytes are copied out of core
+  /// memory, so a later scan compares against what the core held now rather
+  /// than whatever it holds whenever the panel next looks.
+  ///
+  /// Read-only (CONST) regions are left out: a search exists to find values a
+  /// code can write, and a code cannot write to ROM.
+  List<MemoryRegion> memoryRegions() {
+    final session = _active;
+    final regions = <MemoryRegion>[];
+    final count = runtime.memoryDescriptorCount(session);
+    for (var i = 0; i < count; i++) {
+      final descriptor = runtime.memoryDescriptor(session, i);
+      if (descriptor == null) continue;
+      if (descriptor.flags & _kMemoryDescriptorConst != 0) continue;
+      final ptr = descriptor.ptr;
+      if (ptr == null || ptr.address == 0) continue;
+      if (descriptor.len <= 0 || descriptor.len > kMaxMemoryRegionBytes) {
+        continue;
+      }
+      final first = ptr.cast<Uint8>() + descriptor.offset;
+      regions.add(
+        MemoryRegion(
+          name: descriptor.addrspace.isEmpty ? 'RAM' : descriptor.addrspace,
+          start: descriptor.start,
+          bytes: Uint8List.fromList(first.asTypedList(descriptor.len)),
+        ),
+      );
+    }
+    return regions;
   }
 
   void reset() => runtime.reset(_active);

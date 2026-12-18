@@ -29,7 +29,9 @@ class FakeHashVerifier implements HashVerifier {
 /// GBA logo at 0x04, Genesis "SEGA" at 0x100) — mirroring the validator.
 /// The file is filled with 0xFF padding elsewhere.
 Future<File> createFakeRom(Directory dir, String name, String extension, {int size = 4096}) async {
-  final file = File('${dir.path}/$name.$extension');
+  // Build the path with the host separator so later lookups (the scan lists
+  // files back with native separators) compare equal on every platform.
+  final file = File('${dir.path}${Platform.pathSeparator}$name.$extension');
   final bytes = Uint8List(size);
 
   // Write magic bytes based on extension

@@ -42,6 +42,7 @@ import '../widgets/orbit_overlays.dart';
 import '../widgets/orbit_widgets.dart';
 import '../widgets/pad_navigator.dart';
 import 'cheats_screen.dart';
+import 'memory_search_screen.dart';
 
 /// The autosave slot's id (see `launch.dart`; repeated here so this screen
 /// does not import the launcher that opens it).
@@ -120,13 +121,18 @@ class PlayerScreen extends StatefulWidget {
   /// Capture/test seam; see [PlayerPreview].
   final PlayerPreview? preview;
 
+  /// Test seam: the acceptance harness sets this to keep the controller the
+  /// screen creates, so it can read the run loop's statistics. Production
+  /// leaves it null.
+  static PlayerController Function()? debugPlayerFactory;
+
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
 
 class _PlayerScreenState extends State<PlayerScreen>
     with WidgetsBindingObserver {
-  final player = PlayerController();
+  final player = PlayerScreen.debugPlayerFactory?.call() ?? PlayerController();
   final _scoped = createScopedFiles();
   final _gamepads = GamepadService.shared;
   VoidCallback? _cancelPad;
@@ -322,7 +328,6 @@ class _PlayerScreenState extends State<PlayerScreen>
   Future<void> _launch() async {
     try {
       final game = widget.state.games.firstWhere((g) => g.id == widget.gameId);
-      widget.state.recordPlay(game.id);
       final manifests = widget.state.registry.catalog.where(
         (m) => m.id == game.coreId,
       );
@@ -419,6 +424,9 @@ class _PlayerScreenState extends State<PlayerScreen>
           ),
         );
       });
+      // Only a session that actually started counts as a play. This runs after
+      // an await, so its AppState notification cannot land during a build.
+      widget.state.recordPlay(game.id);
       if (!mounted || leaving) return;
       // Session-start prefs (documented in Settings → Audio/Emulation).
       final prefs = widget.state.settings;
@@ -1634,6 +1642,15 @@ class _PlayerScreenState extends State<PlayerScreen>
               gameId: widget.gameId,
               state: widget.state,
               onCheatsChanged: _applyCheats,
+              // The search reads the running core's memory; it is offered
+              // only while a session is live.
+              memorySearch: player.running
+                  ? MemorySearchHost(
+                      capture: player.captureMemory,
+                      setPaused: player.setPaused,
+                      isPaused: () => player.paused,
+                    )
+                  : null,
             ),
           ),
         );
@@ -1752,7 +1769,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
     if (ok != true || !mounted) return;
     if (_running && keeps) await _action(_saveMoment);
-    await _action(player.worker.reset);
+    await _action(player.reset);
     if (mounted) {
       orbitToast(
         context,

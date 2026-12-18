@@ -358,7 +358,7 @@ void main() {
       'lib/services/core_package_installer.dart',
     ).readAsStringSync();
     final imports = src
-        .split('\n')
+        .split(RegExp(r'\r?\n'))
         .map((l) => l.trimLeft())
         .where((l) => l.startsWith('import '))
         .toList();
@@ -375,7 +375,7 @@ void main() {
     );
     // Strip line comments so we test real code, not the prose note above.
     final codeOnly = src
-        .split('\n')
+        .split(RegExp(r'\r?\n'))
         .map((l) {
           final idx = l.indexOf('//');
           return idx == -1 ? l : l.substring(0, idx);

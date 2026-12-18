@@ -55,6 +55,23 @@ void main() {
     saves: LocalSaveSyncProvider(tmp),
   );
 
+  /// Done saves through the persistence service's write-then-rename. Its
+  /// future is not awaited by the screen's tap handler, and pumpAndSettle
+  /// only waits for frames, so make sure the file is closed and renamed
+  /// before the tearDown deletes the temp directory (Windows keeps the
+  /// rename handle open).
+  Future<void> settlePersisted(WidgetTester t) async {
+    final stateFile = File('${tmp.path}/state.json');
+    final tmpFile = File('${tmp.path}/state.json.tmp');
+    for (var i = 0; i < 250; i++) {
+      if (stateFile.existsSync() && !tmpFile.existsSync()) return;
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await t.pump();
+    }
+  }
+
   Future<LayoutStore> pumpEditor(WidgetTester t) async {
     t.view.physicalSize = const Size(844, 390);
     t.view.devicePixelRatio = 1;
@@ -143,6 +160,7 @@ void main() {
       expect(find.text('112%'), findsOneWidget);
       await t.tap(find.text('Done'));
       await t.pumpAndSettle();
+      await settlePersisted(t);
       final layout = store.resolve('gba', portrait: false);
       Rect box(String id) => layout.controls
           .firstWhere((c) => c.id == id)
@@ -214,6 +232,7 @@ void main() {
     await t.pump();
     await t.tap(find.text('Done'));
     await t.pumpAndSettle();
+    await settlePersisted(t);
     expect(store.isCustomised('gba_landscape'), isTrue);
   });
 
@@ -239,6 +258,7 @@ void main() {
     await t.pump();
     await t.tap(find.text('Done'));
     await t.pumpAndSettle();
+    await settlePersisted(t);
     expect(store.resolve('gba', portrait: false).opacity, closeTo(0.4, 1e-9));
   });
 

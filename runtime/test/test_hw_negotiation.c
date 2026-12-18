@@ -16,12 +16,17 @@
  * Uses synth_hw_core's test hooks; no copyrighted code or content.
  */
 #include "ezcore_runtime.h"
+#include "test_env_util.h"
 
-#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
 
 #include <libretro.h>
+
+/* Probe symbols live in the core library; open it through the runtime's own
+ * loader seam (src/dynload.h) so POSIX uses dlopen and Windows LoadLibrary
+ * without this test naming either. */
+#include "../src/dynload.h"
 
 static int g_failures;
 static void check(int c, const char *what) {
@@ -32,7 +37,7 @@ static void check(int c, const char *what) {
 /* Loads the core with one hook set, runs load_game, and reports the probes. */
 static int run_case(const char *core, const char *hook, int *set_result,
                     int *pref_result, unsigned *pref_type) {
-  if (hook) setenv(hook, "1", 1);
+  if (hook) test_setenv(hook, "1");
   char err[256] = {0};
   ezcore_session *s = ezcore_load(core, err, sizeof(err));
   if (!s) {
@@ -40,10 +45,11 @@ static int run_case(const char *core, const char *hook, int *set_result,
     exit(1);
   }
   int loaded = ezcore_load_game(s, NULL, NULL, 0);
-  void *h = dlopen(core, RTLD_NOW);
-  int (*p_set)(void) = (int (*)(void))dlsym(h, "probe_set_hw_render_result");
-  int (*p_pr)(void) = (int (*)(void))dlsym(h, "probe_preferred_result");
-  unsigned (*p_pt)(void) = (unsigned (*)(void))dlsym(h, "probe_preferred_type");
+  char dl_err[256] = {0};
+  void *h = ez_dyn_open(core, dl_err, sizeof(dl_err));
+  int (*p_set)(void) = (int (*)(void))ez_dyn_sym(h, "probe_set_hw_render_result");
+  int (*p_pr)(void) = (int (*)(void))ez_dyn_sym(h, "probe_preferred_result");
+  unsigned (*p_pt)(void) = (unsigned (*)(void))ez_dyn_sym(h, "probe_preferred_type");
   if (!p_set || !p_pr || !p_pt) {
     printf("  FAIL probe symbols missing\n");
     exit(1);
@@ -52,8 +58,8 @@ static int run_case(const char *core, const char *hook, int *set_result,
   *pref_result = p_pr();
   *pref_type = p_pt();
   ezcore_unload(s);
-  dlclose(h);
-  if (hook) unsetenv(hook);
+  ez_dyn_close(h);
+  if (hook) test_unsetenv(hook);
   return loaded;
 }
 

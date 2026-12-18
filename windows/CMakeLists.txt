@@ -106,3 +106,8 @@ install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
+
+# The C runtime, the crash-containment host and the cores this OS bundles, so a
+# plain `flutter build windows --release` produces a runnable bundle.
+set(EZCORE_BUNDLE_ROOT "${CMAKE_INSTALL_PREFIX}")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/ezcore_bundle.cmake")

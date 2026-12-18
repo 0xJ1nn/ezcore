@@ -30,11 +30,18 @@ void main() {
   });
 
   File writeImage(String path, [List<int>? bytes]) {
-    final file = File(path);
+    // Normalise to the host separator so returned paths match the paths the
+    // resolver reads back from the filesystem.
+    final file = File(path.replaceAll('/', Platform.pathSeparator)).absolute;
     file.parent.createSync(recursive: true);
     file.writeAsBytesSync(bytes ?? onePixelPng);
     return file;
   }
+
+  /// Some resolver paths are built with '/', others come from a directory
+  /// listing. Compare the file the host actually names, not its spelling.
+  String? asHostPath(String? path) =>
+      path?.replaceAll('/', Platform.pathSeparator);
 
   const request = GameArtRequest(
     id: 'imp-art-test',
@@ -69,8 +76,8 @@ void main() {
       settings: GameArtSettings(artFolder: media.path, artLookup: true),
     );
 
-    expect(resolver.resolve(request)?.path, pinned.path);
-    expect(resolver.resolve(request)?.path, isNot(cache.path));
+    expect(asHostPath(resolver.resolve(request)?.path), pinned.path);
+    expect(asHostPath(resolver.resolve(request)?.path), isNot(cache.path));
   });
 
   test('precedence: media folder wins over the opt-in cache', () {
@@ -95,7 +102,7 @@ void main() {
       settings: const GameArtSettings(artLookup: true),
     );
 
-    expect(resolver.resolve(request)?.path, cache.path);
+    expect(asHostPath(resolver.resolve(request)?.path), cache.path);
   });
 
   test('corrupt and non-image files are rejected', () {

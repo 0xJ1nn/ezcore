@@ -294,13 +294,39 @@ void retro_cheat_set(unsigned i, bool e, const char *c) {
   (void)i; (void)e; (void)c;
 }
 
-/* --- accessors for the test, since the core is dlopen'd --- */
-int probe_set_hw_render_result(void) { return g_set_hw_render_result; }
-int probe_have_context(void) { return g_have_context; }
-int probe_negotiated(void) { return g_negotiated; }
-unsigned probe_framebuffer(void) { return g_framebuffer; }
-int probe_proc_address_ok(void) { return g_proc_address_ok; }
-unsigned probe_iface_version(void) { return g_iface_version; }
-int probe_frames_drawn(void) { return g_frames_drawn; }
-int probe_preferred_result(void) { return g_preferred_result; }
-unsigned probe_preferred_type(void) { return g_preferred_type; }
+/* --- accessors for the test, since the core is dlopen'd ---
+ *
+ * These must be exported from the shared library on every platform. libretro.h
+ * already marks the retro_* entry points that way (RETRO_API is dllexport on
+ * Windows, default visibility elsewhere), but the probes are our own symbols,
+ * so they need the same annotation or GetProcAddress finds nothing on Windows.
+ * POSIX exports them either way; the annotation is what makes Windows match. */
+#if defined(_WIN32) || defined(__CYGWIN__)
+#ifdef __GNUC__
+#define EZCORE_PROBE_EXPORT __attribute__((dllexport))
+#else
+#define EZCORE_PROBE_EXPORT __declspec(dllexport)
+#endif
+#elif defined(__GNUC__) && __GNUC__ >= 4
+#define EZCORE_PROBE_EXPORT __attribute__((visibility("default")))
+#else
+#define EZCORE_PROBE_EXPORT
+#endif
+
+EZCORE_PROBE_EXPORT int probe_set_hw_render_result(void) {
+  return g_set_hw_render_result;
+}
+EZCORE_PROBE_EXPORT int probe_have_context(void) { return g_have_context; }
+EZCORE_PROBE_EXPORT int probe_negotiated(void) { return g_negotiated; }
+EZCORE_PROBE_EXPORT unsigned probe_framebuffer(void) { return g_framebuffer; }
+EZCORE_PROBE_EXPORT int probe_proc_address_ok(void) { return g_proc_address_ok; }
+EZCORE_PROBE_EXPORT unsigned probe_iface_version(void) {
+  return g_iface_version;
+}
+EZCORE_PROBE_EXPORT int probe_frames_drawn(void) { return g_frames_drawn; }
+EZCORE_PROBE_EXPORT int probe_preferred_result(void) {
+  return g_preferred_result;
+}
+EZCORE_PROBE_EXPORT unsigned probe_preferred_type(void) {
+  return g_preferred_type;
+}

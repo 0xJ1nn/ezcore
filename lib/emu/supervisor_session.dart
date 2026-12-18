@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import '../models/memory_region.dart';
 import 'emulation_worker.dart';
 
 /// Where a libretro core runs, from the host's point of view.
@@ -209,6 +210,13 @@ class SupervisorSession {
   Future<List<int>> applyCheats(List<List<Object>> cheats) async {
     _requireOpen('cheats');
     return _guard(() => _backend.applyCheats(cheats));
+  }
+
+  /// A snapshot of the core's writable memory maps, or null when the backend
+  /// cannot read them (crash containment).
+  Future<List<MemoryRegion>?> memoryRegions() async {
+    _requireOpen('memory');
+    return _guard(_backend.memoryRegions);
   }
 
   Future<void> reset() async {

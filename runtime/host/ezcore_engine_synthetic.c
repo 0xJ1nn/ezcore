@@ -6,9 +6,9 @@
  * It "opens" a synthetic content id, renders a deterministic checker pattern,
  * forwards input into that pattern, and round-trips an opaque save state.
  * An optional EZCORE_CRASH_AFTER=N makes it fault on frame N so crash
- * containment can be proven against a real signal (mirrors crash_libretro).
+ * containment can be proven against a real fault (mirrors crash_libretro).
  */
-#include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -83,11 +83,21 @@ static double syn_sample_rate(const ezh_engine *e) {
   (void)e;
   return 48000.0;
 }
+/* The fault trigger. Same technique as crash_libretro: a store through a
+ * `int * volatile` that is NULL. The pointer itself is volatile so the
+ * compiler cannot see the NULL target, treat the store as undefined
+ * behaviour and delete it -- which would make the "crashing" run clean and
+ * prove nothing. A genuine access violation is what every platform reports:
+ * SIGSEGV on POSIX, STATUS_ACCESS_VIOLATION (0xC0000005) on Windows. */
+static int *volatile g_fault_target = NULL;
+
+static void syn_fault(void) { *g_fault_target = 1; }
+
 static void syn_run_frame(ezh_engine *e, unsigned count) {
   synthetic_engine *s = (synthetic_engine *)e;
   for (unsigned i = 0; i < count; i++) {
     s->st.frame_no++;
-    if (s->crash_after && s->st.frame_no == s->crash_after) raise(SIGSEGV);
+    if (s->crash_after && s->st.frame_no == s->crash_after) syn_fault();
   }
   s->pending_pcm = 1;
 }

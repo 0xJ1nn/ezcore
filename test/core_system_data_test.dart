@@ -105,6 +105,9 @@ void main() {
 
     test('refuses files with an execute bit', () {
       final sys = package({'PPSSPP/run.dat': [1, 2]});
+      // Windows has no execute bit: chmod cannot set one and stat can never
+      // report it, so that rule cannot be exercised on this host.
+      if (Platform.isWindows) return;
       Process.runSync('chmod', ['+x', '${sys.path}/PPSSPP/run.dat']);
       expect(checkSystemData(sys, declared: ['PPSSPP']).errors.join(),
           contains('is executable'));

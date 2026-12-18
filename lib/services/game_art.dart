@@ -337,7 +337,7 @@ class GameArtResolver {
     try {
       for (final entity in root.listSync(followLinks: false)) {
         if (entity is Directory &&
-            entity.path.split(Platform.pathSeparator).last.toLowerCase() ==
+            entity.path.split(RegExp(r'[\\/]')).last.toLowerCase() ==
                 wantedSystem) {
           systemDir = entity;
           break;
@@ -351,7 +351,7 @@ class GameArtResolver {
     try {
       for (final entity in systemDir.listSync(followLinks: false)) {
         if (entity is! File) continue;
-        final name = entity.path.split(Platform.pathSeparator).last;
+        final name = entity.path.split(RegExp(r'[\\/]')).last;
         final dot = name.lastIndexOf('.');
         if (dot <= 0) continue;
         if (!artExtensions.contains(name.substring(dot).toLowerCase())) {

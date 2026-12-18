@@ -3,7 +3,8 @@
     "artifacts": {
       "android-arm64": "441611bd198a78feab5e41e668433b6783240d706ef3944abcbce98d9bbe0c10",
       "linux-x64": "26f5826576c722e144351e851baf8b2b37122070a19c082475f2166f59044f09",
-      "macos-arm64": "2d8029a2287b9b92b190812feb54c033c5624bb7b2a3713a974a3ea0f2a42fdb"
+      "macos-arm64": "2d8029a2287b9b92b190812feb54c033c5624bb7b2a3713a974a3ea0f2a42fdb",
+      "windows-x64": "ae19a73cdbeb4a6c0853d38d90bdbf9385054329097fc68d7bc1d29163ed32d7"
     },
     "bios_files": [],
     "bios_required": false,
@@ -230,7 +231,8 @@
   "dualscreen": {
     "artifacts": {
       "linux-x64": "2d77f2dc7bcba436105ec8c75ffbc9b207f481ade4319aa23d960713419ebe83",
-      "macos-arm64": "60673d4b05066a00f79b00d5c968c129da15c93f75140f225129941c52dc07a5"
+      "macos-arm64": "60673d4b05066a00f79b00d5c968c129da15c93f75140f225129941c52dc07a5",
+      "windows-x64": "04a0e235a855bcb78575927b5e512962b788c6590db877ba537ab33aed09766d"
     },
     "bios_files": [
       "bios7.bin",
@@ -331,7 +333,8 @@
   "geometry1": {
     "artifacts": {
       "linux-x64": "8a319ac54e1eff70cea4c187cb6a65f05a62141fcf92c6ff0b1ad877cd9ccb0d",
-      "macos-arm64": "35ef589500f399a15cec8474b6ad2c1b920441792fedd73890c45ecadd066ede"
+      "macos-arm64": "35ef589500f399a15cec8474b6ad2c1b920441792fedd73890c45ecadd066ede",
+      "windows-x64": "160f18740343010acb3925421c13167e2904b21d4de72508177811af8bc89289"
     },
     "bios_files": [
       "scph5500.bin",
@@ -535,7 +538,8 @@
     "artifacts": {
       "android-arm64": "7063eb166524c184f175d81d840eae167e90ae78fdf56ac79281cb035d3e44f2",
       "linux-x64": "c883579a185a3aa880678b731b34b6448715afa87ce6ef785c6b20bc7d9a88a5",
-      "macos-arm64": "940e471244ce202441442748dcae5d207690f8b876de5e56fe165bda59e8527b"
+      "macos-arm64": "940e471244ce202441442748dcae5d207690f8b876de5e56fe165bda59e8527b",
+      "windows-x64": "753f1cb79e71dccd16c8e342df9b7b1fcbd33c04e529532deea8aa83dd00c5a3"
     },
     "bios_files": [
       "disksys.rom"
@@ -587,7 +591,8 @@
     "artifacts": {
       "android-arm64": "bcff17bfb6b75b3a357a302e4c3afde67c09a24a2ee8be50b45c59e8f0f8ba9a",
       "linux-x64": "d44ddefcd543e1dc5a74763c3d1b442be41126487dc5ea74538a41719add21f6",
-      "macos-arm64": "04e5555672eb28eb21302bedeef677b627553641bf261cd46589ad33b3f7ed47"
+      "macos-arm64": "04e5555672eb28eb21302bedeef677b627553641bf261cd46589ad33b3f7ed47",
+      "windows-x64": "5b1ce8c5ce0b7014da99409a414a43e8a3f1a948958fd0557b52286b9f326c9a"
     },
     "bios_files": [],
     "bios_required": false,
@@ -835,7 +840,8 @@
   "rcp64": {
     "artifacts": {
       "linux-x64": "e7e1ab52cd7321e326616ab4177c7deddd6548abbbbfbab2255d899585984f10",
-      "macos-arm64": "26e13d6208392846f220d2971a9bf342565a51f9e7ec720e4ba1b988e09be222"
+      "macos-arm64": "26e13d6208392846f220d2971a9bf342565a51f9e7ec720e4ba1b988e09be222",
+      "windows-x64": "8eeb61857c7c8106363520fb877218e3a7109e2f6a801f6effd282fc5051a421"
     },
     "bios_files": [],
     "bios_required": false,

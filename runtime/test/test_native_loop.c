@@ -18,6 +18,7 @@
 #include <time.h>
 
 #include "ezcore_runtime.h"
+#include "../src/ezcore_audio_internal.h"
 
 #define TARGET_FRAMES 600u
 #define TARGET_FPS 60.0
@@ -98,6 +99,8 @@ int main(int argc, char **argv) {
   ezcore_loop_config config;
   memset(&config, 0, sizeof(config));
   config.target_fps = 60;
+  /* Phase 1 is the no-device path on purpose: the loop must not open one. */
+  config.audio_backend = EZCORE_AUDIO_BACKEND_NONE;
 
   /* --- Phase 1: no audio device, monotonic pacing, controls and input --- */
   ezcore_loop *loop = ezcore_loop_start(session, &config, err, sizeof(err));
@@ -264,6 +267,9 @@ int main(int argc, char **argv) {
         "every queued control was applied");
   CHECK(stats.histogram_len > 0 && stats.histogram != NULL,
         "frame-time histogram published");
+  CHECK(stats.state_size == sizeof(struct synth_state_for_test),
+        "loop publishes the core's state size for save buffers");
+  CHECK(stats.audio_open == 0, "the no-device phase reports no open audio");
 
   ezcore_loop_stop(loop);
   loop = NULL;
@@ -310,6 +316,81 @@ int main(int argc, char **argv) {
 
   ezcore_loop_stop(loop);
   ezcore_audio_close(audio);
+
+  /* --- Phase 3: the loop owns the device it opens ---
+   * No caller has opened a device here, so the loop must open the silent one
+   * itself, drain the core's audio callbacks into its ring, pace by its clock,
+   * carry volume/mute through, and close it again on stop. */
+  ezcore_loop_config owned = config;
+  owned.audio_backend = EZCORE_AUDIO_BACKEND_NULL;
+  loop = ezcore_loop_start(session, &owned, err, sizeof(err));
+  if (!loop) {
+    fprintf(stderr, "FAIL: start device-owning loop: %s\n", err);
+    ezcore_unload(session);
+    return 1;
+  }
+  ezcore_audio *owned_audio = ezcore_audio_active();
+  CHECK(owned_audio != NULL, "loop opened the null device when none was active");
+
+  frames = wait_for_frames(loop, 90, 8.0, &elapsed);
+  CHECK(frames >= 90, "device-owning loop ran ninety frames");
+  ezcore_audio_statistics ast;
+  REQUIRE(ezcore_audio_stats(owned_audio, &ast), "owned device statistics readable");
+  printf("owned: written=%llu played=%llu underruns=%llu overruns=%llu fill=%.3f\n",
+         (unsigned long long)ast.frames_written,
+         (unsigned long long)ast.frames_played,
+         (unsigned long long)ast.underruns,
+         (unsigned long long)ast.overruns, ast.fill_fraction);
+  CHECK(ast.frames_written > 0, "the loop's core audio reached the device ring");
+  CHECK(ast.frames_played > OUTPUT_RATE,
+        "the owned device played more than a second of audio");
+  /* The synthetic core hands over 480 input frames per run, fewer than a real
+   * core at this frame rate, so it may underrun; what must hold is that the
+   * loop's frames are what the device plays. */
+  CHECK(ast.frames_written >= 480u * (uint64_t)frames,
+        "every run frame's audio reached the owned device ring");
+  CHECK(ast.device_running, "the owned device was started");
+  {
+    ezcore_loop_statistics lst;
+    REQUIRE(ezcore_loop_stats(loop, &lst), "device-owning loop statistics");
+    CHECK(lst.audio_open == 1, "the loop reports the device it drives");
+    CHECK(lst.state_size == sizeof(struct synth_state_for_test),
+          "the device-owning loop reports the save-state size");
+  }
+
+  ezcore_loop_set_audio(loop, 0.5f, true);
+  CHECK(ezcore_audio_stats(owned_audio, &ast) && fabsf(ast.volume - 0.5f) < 0.001f &&
+            ast.muted,
+        "volume and mute reach the device the loop owns");
+  ezcore_loop_set_audio(loop, 1.0f, false);
+
+  /* Fast-forward mutes the device and normal speed restores the user setting. */
+  CHECK(apply(loop, ezcore_loop_control_fast_forward(loop, 4), &result) && result,
+        "fast-forward applied on the device-owning loop");
+  CHECK(ezcore_audio_stats(owned_audio, &ast) && ast.muted,
+        "fast-forward mutes the owned device");
+  CHECK(apply(loop, ezcore_loop_control_fast_forward(loop, 1), &result) && result,
+        "normal speed restored on the device-owning loop");
+  CHECK(ezcore_audio_stats(owned_audio, &ast) && !ast.muted,
+        "normal speed unmutes the owned device");
+
+  /* A paused session keeps the device clock fed with silence: the underrun
+   * count (which the under-producing synthetic core raises while running)
+   * must stop moving. */
+  CHECK(apply(loop, ezcore_loop_control_pause(loop, true), &result) && result,
+        "paused the device-owning loop");
+  nap_ms(100);
+  REQUIRE(ezcore_audio_stats(owned_audio, &ast), "statistics after the pause");
+  uint64_t paused_underruns = ast.underruns;
+  nap_ms(400);
+  CHECK(ezcore_audio_stats(owned_audio, &ast) && ast.underruns == paused_underruns,
+        "a pause feeds silence instead of underruns");
+  CHECK(apply(loop, ezcore_loop_control_pause(loop, false), &result) && result,
+        "resumed the device-owning loop");
+
+  ezcore_loop_stop(loop);
+  CHECK(ezcore_audio_active() == NULL, "stopping the loop closed the device it opened");
+
   ezcore_unload(session);
 
   printf("{\"frames\":%llu,\"seconds\":%.3f,\"p99_ms\":%.3f,"

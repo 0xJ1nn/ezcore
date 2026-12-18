@@ -115,7 +115,7 @@ def write(root: Path, record: str) -> None:
     if sums.is_file() and sums.read_text() == text:
         print(f"checksums: {sums} is current ({count} files)")
         return
-    sums.write_text(text)
+    sums.write_text(text, encoding="utf-8", newline="\n")
     print(f"checksums: wrote {sums} ({count} files)")
 
 

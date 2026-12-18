@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../models/memory_region.dart';
 import 'core_session_backend.dart';
 import 'supervisor_session.dart';
 
@@ -354,6 +355,12 @@ class ProcessSessionBackend implements CoreSessionBackend {
     final r = await _call(w);
     return [for (var i = r.u32(); i > 0; i--) r.u32()];
   }
+
+  /// Null: this host runs the core in its own process, so its memory has no
+  /// address this one can read. Callers report that to the player instead of
+  /// offering a search that cannot answer.
+  @override
+  Future<List<MemoryRegion>?> memoryRegions() async => null;
 
   @override
   Future<void> reset() => _call(_Writer()..u8(_opReset));

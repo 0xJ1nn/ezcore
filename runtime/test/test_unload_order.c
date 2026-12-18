@@ -20,11 +20,12 @@
 #include <string.h>
 
 #include "ezcore_runtime.h"
+#include "test_env_util.h"
 
 int main(int argc, char **argv) {
   if (argc < 3) { fprintf(stderr, "usage: test_unload_order <core> <tmpfile>\n"); return 9; }
   remove(argv[2]);
-  setenv("EZCORE_SYNTH_ORDER_FILE", argv[2], 1);
+  test_setenv("EZCORE_SYNTH_ORDER_FILE", argv[2]);
   char err[256] = {0};
   ezcore_session *s = ezcore_load(argv[1], err, sizeof(err));
   if (!s || !ezcore_init(s)) { fprintf(stderr, "FAIL: load/init\n"); return 1; }
@@ -54,7 +55,7 @@ int main(int argc, char **argv) {
   /* A core that asked for a context but failed its load was never given
    * that context (context_reset), so it must not be told to destroy it. */
   remove(argv[2]);
-  setenv("EZCORE_SYNTH_FAIL_LOAD", "1", 1);
+  test_setenv("EZCORE_SYNTH_FAIL_LOAD", "1");
   s = ezcore_load(argv[1], err, sizeof(err));
   if (!s || !ezcore_init(s)) { fprintf(stderr, "FAIL: reload/init\n"); return 1; }
   if (ezcore_load_game(s, "x.probe", "x", 1)) {

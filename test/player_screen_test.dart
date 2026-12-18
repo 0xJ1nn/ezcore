@@ -196,6 +196,24 @@ Future<void> _settleStills(WidgetTester tester) async {
   await tester.pump();
 }
 
+/// Taps Save and lets the tap's handler start before waiting on its work.
+Future<void> _tapSave(WidgetTester tester) async {
+  await tester.tap(find.byKey(const ValueKey('pause-row-save')));
+  await tester.pump();
+}
+
+/// Runs real time until [done] holds, pumping between checks. Saving writes
+/// snapshots with real file IO, so a fixed delay races completion on Windows.
+Future<void> _waitUntil(WidgetTester tester, bool Function() done) async {
+  for (var i = 0; i < 250; i++) {
+    if (done()) return;
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pump();
+  }
+}
+
 Future<void> _openPause(WidgetTester tester) async {
   await tester.tap(find.byKey(const Key('player-hud')));
   await tester.pump();
@@ -625,11 +643,11 @@ void main() {
     await _pumpPlayer(tester, state: state, backend: backend);
     await _openPause(tester);
 
-    await tester.runAsync(() async {
-      await tester.tap(find.byKey(const ValueKey('pause-row-save')));
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-    });
-    await tester.pump();
+    await _tapSave(tester);
+    await _waitUntil(
+      tester,
+      () => find.text('Snapshot saved').evaluate().isNotEmpty,
+    );
     await tester.pump(const Duration(milliseconds: 400));
 
     expect(backend.saves, 2);
@@ -654,11 +672,11 @@ void main() {
     );
     await _openPause(tester);
 
-    await tester.runAsync(() async {
-      await tester.tap(find.byKey(const ValueKey('pause-row-save')));
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-    });
-    await tester.pump();
+    await _tapSave(tester);
+    await _waitUntil(
+      tester,
+      () => find.text('Snapshot saved').evaluate().isNotEmpty,
+    );
     await tester.pump(const Duration(milliseconds: 400));
 
     final ids = (await saves.list('lanterns')).map((s) => s.id).toSet();
@@ -677,11 +695,11 @@ void main() {
     await _pumpPlayer(tester, state: state, backend: _SaveBackend());
     await _openPause(tester);
 
-    await tester.runAsync(() async {
-      await tester.tap(find.byKey(const ValueKey('pause-row-save')));
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-    });
-    await tester.pump();
+    await _tapSave(tester);
+    await _waitUntil(
+      tester,
+      () => find.text('Snapshot saved').evaluate().isNotEmpty,
+    );
     await tester.pump(const Duration(milliseconds: 400));
 
     final ids = (await saves.list('lanterns')).map((s) => s.id).toSet();
@@ -704,11 +722,11 @@ void main() {
     );
     await _openPause(tester);
 
-    await tester.runAsync(() async {
-      await tester.tap(find.byKey(const ValueKey('pause-row-save')));
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-    });
-    await tester.pump();
+    await _tapSave(tester);
+    await _waitUntil(
+      tester,
+      () => find.text('Snapshot saved').evaluate().isNotEmpty,
+    );
     await tester.pump(const Duration(milliseconds: 400));
 
     final ids = (await saves.list('lanterns')).map((s) => s.id).toSet();
@@ -726,11 +744,11 @@ void main() {
     await _openPause(tester);
     expect(find.byKey(const Key('player-flash')), findsNothing);
 
-    await tester.runAsync(() async {
-      await tester.tap(find.byKey(const ValueKey('pause-row-save')));
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
-    await tester.pump();
+    await _tapSave(tester);
+    await _waitUntil(
+      tester,
+      () => find.byKey(const Key('player-flash')).evaluate().isNotEmpty,
+    );
     await tester.pump(const Duration(milliseconds: 120));
     final flash = tester.widget<ColoredBox>(
       find.byKey(const Key('player-flash')),
@@ -760,11 +778,11 @@ void main() {
     await _pumpPlayer(tester, state: state, backend: _SaveBackend());
     await _openPause(tester);
 
-    await tester.runAsync(() async {
-      await tester.tap(find.byKey(const ValueKey('pause-row-save')));
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
-    await tester.pump();
+    await _tapSave(tester);
+    await _waitUntil(
+      tester,
+      () => find.byKey(const Key('player-flash')).evaluate().isNotEmpty,
+    );
     await tester.pump(const Duration(milliseconds: 20));
     final flash = tester.widget<ColoredBox>(
       find.byKey(const Key('player-flash')),

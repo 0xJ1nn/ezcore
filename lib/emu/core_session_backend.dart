@@ -2,6 +2,8 @@
 
 import 'dart:typed_data';
 
+import '../models/memory_region.dart';
+
 /// What the player needs from whatever runs a core session.
 ///
 /// Two implementations: [EmulationWorker] runs the core in this process (a
@@ -64,6 +66,12 @@ abstract interface class CoreSessionBackend {
   Future<List<int>> applyCheats(List<List<Object>> cheats);
 
   Future<void> reset();
+
+  /// A snapshot of every writable region the core publishes through
+  /// RETRO_ENVIRONMENT_SET_MEMORY_MAPS, or null when this backend cannot read
+  /// the core's memory at all (the crash-containment helper runs the core in
+  /// its own process). Empty when the core publishes no memory map.
+  Future<List<MemoryRegion>?> memoryRegions();
 
   Future<List<Map<String, String>>> coreOptions();
 

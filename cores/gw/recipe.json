@@ -25,7 +25,8 @@
   "pin_verified": true,
   "pinned_targets": [
     "android-arm64",
-    "linux-x64"
+    "linux-x64",
+    "windows-x64"
   ],
   "platforms": [
     "macos-arm64",

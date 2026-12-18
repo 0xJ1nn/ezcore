@@ -821,7 +821,7 @@ class _ImportScreenState extends State<ImportScreen>
     if (home != null && home.isNotEmpty && folder.startsWith(home)) {
       return '~${folder.substring(home.length)}';
     }
-    return folder.split(Platform.pathSeparator).last;
+    return folder.split(RegExp(r'[\\/]')).last;
   }
 
   String get _watchedDescription {
@@ -970,16 +970,20 @@ class _ImportScreenState extends State<ImportScreen>
       return p.startsWith('Games/') ? '$prefix/${p.substring(6)}' : p;
     }
     for (final root in _scanInputs) {
-      if (r.filePath == root) return root.split(Platform.pathSeparator).last;
-      final prefix = root.endsWith(Platform.pathSeparator)
-          ? root
-          : '$root${Platform.pathSeparator}';
-      if (r.filePath.startsWith(prefix)) {
-        final base = root.split(Platform.pathSeparator).last;
-        return '$base/${r.filePath.substring(prefix.length).replaceAll(Platform.pathSeparator, '/')}';
+      final trimmed = root.replaceFirst(RegExp(r'[\\/]+$'), '');
+      if (r.filePath == root || r.filePath == trimmed) {
+        return trimmed.split(RegExp(r'[\\/]')).last;
+      }
+      final match =
+          RegExp('^${RegExp.escape(trimmed)}[\\\\/]').firstMatch(r.filePath);
+      if (match != null) {
+        final base = trimmed.split(RegExp(r'[\\/]')).last;
+        final rest =
+            r.filePath.substring(match.end).replaceAll(RegExp(r'[\\/]'), '/');
+        return '$base/$rest';
       }
     }
-    return r.filePath.split(Platform.pathSeparator).last;
+    return r.filePath.split(RegExp(r'[\\/]')).last;
   }
 
   String _prettyPath(String p) {
@@ -987,7 +991,7 @@ class _ImportScreenState extends State<ImportScreen>
     if (home != null && home.isNotEmpty && p.startsWith(home)) {
       return '~${p.substring(home.length)}';
     }
-    final parts = p.split(Platform.pathSeparator);
+    final parts = p.split(RegExp(r'[\\/]'));
     return parts.isEmpty || parts.last.isEmpty ? p : parts.last;
   }
 

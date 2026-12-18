@@ -7,28 +7,25 @@
 // runtimes: when they are absent the caller keeps the original frame path.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:typed_data';
 
 /// The setting that hands frame pacing to the runtime-owned run thread. It has
-/// no user interface and it ships off.
-///
-/// The loop publishes into its own three-slot frame ring and its own audio
-/// ring. The per-frame timer is what reads a frame into a texture and hands a
-/// PCM packet to the audio sink, so on a target with no on-demand publisher the
-/// loop runs the emulator with nothing on screen and nothing audible. Only the
-/// desktop targets have such a publisher today, and only a build being checked
-/// against the loop should ask for it; see [kLoopTargets].
+/// no user interface: on Linux and Windows the loop is the default player path,
+/// and the literal `timer` keeps the per-frame timer for one release.
 const String kNativeFrameLoopSetting = 'player.frameLoop';
 const String _loopValue = 'loop';
+const String _timerValue = 'timer';
 
-/// Targets where the player can show a run-loop frame.
+/// Targets where the player runs on the runtime-owned thread by default.
 ///
 /// Linux and Windows have a desktop texture bridge that pulls the runtime's
-/// latest frame on demand. Android presents into a surface only when the player
-/// drives a frame itself, and iOS and macOS have no publisher at all, so none
-/// of the three can display what the loop renders. The loop's audio ring has no
-/// consumer on any target yet.
+/// latest frame on demand, and the runtime opens its own audio device for the
+/// loop, so the picture and the sound both come from the run thread. Android
+/// presents into a surface only when the player drives a frame itself, and iOS
+/// and macOS have no publisher at all, so those three keep the per-frame timer.
 const Set<String> kLoopTargets = {'linux', 'windows'};
 
 /// The target whose platform channel owns video presentation.
@@ -51,6 +48,8 @@ class NativeLoopStats {
     this.controlPending = 0,
     this.frameMeanMs = 0,
     this.frameP95Ms = 0,
+    this.stateSize = 0,
+    this.audioOpen = false,
   });
 
   final int framesRun;
@@ -59,6 +58,12 @@ class NativeLoopStats {
   final int controlPending;
   final double frameMeanMs;
   final double frameP95Ms;
+
+  /// Bytes the core serialises to, sampled on the run thread.
+  final int stateSize;
+
+  /// Whether the loop is driving an audio device.
+  final bool audioOpen;
 
   @override
   String toString() =>
@@ -80,6 +85,20 @@ abstract interface class NativeLoopBinding {
   NativeLoopStats? stats(int loop);
   bool pause(int loop, bool paused);
   bool fastForward(int loop, int factor);
+
+  /// Serialises the session through the loop's control queue. [size] comes from
+  /// the loop's own statistics, so the core is never queried off its thread.
+  /// Returns null when the core has no save states.
+  Uint8List? saveState(int loop, int size);
+  bool loadState(int loop, Uint8List data);
+  bool reset(int loop);
+
+  /// Applies cheats through the loop's control queue and returns the indices
+  /// the core did not accept.
+  List<int> applyCheats(int loop, List<List<Object>> cheats);
+
+  /// Volume (0..1) and mute for the device the loop drives.
+  void setAudio(int loop, double volume, bool muted);
 }
 
 /// Whether [binding] can drive a visible session on [target]. Both parts must
@@ -179,6 +198,40 @@ class NativeLoopSession {
     final loop = _loop;
     return loop == null || binding.fastForward(loop, factor);
   }
+
+  /// Snapshots the running core through the loop. Null when the core cannot
+  /// save; the caller reports that instead of driving the session directly.
+  Uint8List? saveState() {
+    final loop = _loop;
+    if (loop == null) return null;
+    // The first statistics snapshot is published before the thread starts, so
+    // the state size is available even before the first sample arrives.
+    final stats = lastStats ?? binding.stats(loop);
+    return binding.saveState(loop, stats?.stateSize ?? 0);
+  }
+
+  bool loadState(Uint8List data) {
+    final loop = _loop;
+    return loop != null && binding.loadState(loop, data);
+  }
+
+  bool reset() {
+    final loop = _loop;
+    return loop != null && binding.reset(loop);
+  }
+
+  List<int> applyCheats(List<List<Object>> cheats) {
+    final loop = _loop;
+    if (loop == null) return [for (final cheat in cheats) cheat[0] as int];
+    return binding.applyCheats(loop, cheats);
+  }
+
+  void setAudio({required int volume, required bool muted}) {
+    final loop = _loop;
+    if (loop != null) {
+      binding.setAudio(loop, volume.clamp(0, 100) / 100.0, muted);
+    }
+  }
 }
 
 /// Creates the default session only when the loaded runtime can actually run
@@ -205,11 +258,18 @@ NativeLoopSession? probeNativeLoop({
   );
 }
 
-/// Whether a persisted value asks for the runtime-owned run thread. Only the
-/// literal `loop` does; an absent value, the `timer` spelling earlier builds
-/// wrote, or anything else keeps the per-frame timer.
-bool nativeFrameLoopRequested(Map<String, dynamic> settings) =>
-    settings[kNativeFrameLoopSetting] == _loopValue;
+/// Whether a persisted value asks for the runtime-owned run thread.
+///
+/// Linux and Windows run on the loop unless the setting says `timer`; every
+/// other target keeps the per-frame timer. The explicit `loop` spelling still
+/// asks for the loop anywhere [kLoopTargets] allows it. An absent value means
+/// the target's default.
+bool nativeFrameLoopRequested(Map<String, dynamic> settings, {String? target}) {
+  final value = settings[kNativeFrameLoopSetting];
+  if (value == _timerValue) return false;
+  if (value == _loopValue) return true;
+  return kLoopTargets.contains(target ?? currentLoopTarget);
+}
 
 // --- optional native ABI -------------------------------------------------
 // Kept in step with the loop statistics layout published by the runtime:
@@ -250,6 +310,10 @@ final class _LoopStats extends Struct {
   @IntPtr()
   external int histogramLen;
   external Pointer<Uint32> histogram;
+  @IntPtr()
+  external int stateSize;
+  @Uint32()
+  external int audioOpen;
 }
 
 typedef _StartNative = Pointer<Void> Function(
@@ -292,6 +356,21 @@ typedef _WaitNative = Bool Function(Pointer<Void>, Uint64, Uint32, Pointer<Bool>
 typedef _WaitDart = bool Function(Pointer<Void>, int, int, Pointer<Bool>);
 typedef _StatsNative = Bool Function(Pointer<Void>, Pointer<_LoopStats>);
 typedef _StatsDart = bool Function(Pointer<Void>, Pointer<_LoopStats>);
+typedef _SaveNative = Uint64 Function(Pointer<Void>, Pointer<Void>, IntPtr);
+typedef _SaveDart = int Function(Pointer<Void>, Pointer<Void>, int);
+typedef _LoadNative = Uint64 Function(Pointer<Void>, Pointer<Void>, IntPtr);
+typedef _LoadDart = int Function(Pointer<Void>, Pointer<Void>, int);
+typedef _PlainNative = Uint64 Function(Pointer<Void>);
+typedef _PlainDart = int Function(Pointer<Void>);
+typedef _CheatNative = Uint64 Function(
+  Pointer<Void>,
+  Uint32,
+  Bool,
+  Pointer<Uint8>,
+);
+typedef _CheatDart = int Function(Pointer<Void>, int, bool, Pointer<Uint8>);
+typedef _AudioNative = Void Function(Pointer<Void>, Float, Bool);
+typedef _AudioDart = void Function(Pointer<Void>, double, bool);
 
 /// FFI binding over an optional runtime extension. A runtime built before the
 /// run loop simply reports [symbolsPresent] as false.
@@ -320,6 +399,12 @@ class FfiNativeLoopBinding implements NativeLoopBinding {
   _SpeedDart? _speed;
   _WaitDart? _wait;
   _StatsDart? _statsFn;
+  _SaveDart? _save;
+  _LoadDart? _load;
+  _PlainDart? _reset;
+  _PlainDart? _cheatReset;
+  _CheatDart? _cheatSet;
+  _AudioDart? _audio;
   bool _video = false;
 
   void _bind(DynamicLibrary lib) {
@@ -355,6 +440,7 @@ class FfiNativeLoopBinding implements NativeLoopBinding {
       _start = null;
       return;
     }
+    _bindOptional(lib);
     // A texture bridge is required before the run loop can own presentation.
     // Both published native bridges count; the remaining platform bridge is
     // installed by its runner and is therefore absent here.
@@ -369,6 +455,35 @@ class FfiNativeLoopBinding implements NativeLoopBinding {
       } on Object {
         // Try the other bridge.
       }
+    }
+  }
+
+  /// The controls added after the loop's first release. A runtime built before
+  /// one of them still drives frames; only that feature is unavailable.
+  void _bindOptional(DynamicLibrary lib) {
+    try {
+      _save = lib
+          .lookup<NativeFunction<_SaveNative>>('ezcore_loop_control_save')
+          .asFunction<_SaveDart>();
+      _load = lib
+          .lookup<NativeFunction<_LoadNative>>('ezcore_loop_control_load')
+          .asFunction<_LoadDart>();
+      _reset = lib
+          .lookup<NativeFunction<_PlainNative>>('ezcore_loop_control_reset')
+          .asFunction<_PlainDart>();
+      _cheatReset = lib
+          .lookup<NativeFunction<_PlainNative>>(
+            'ezcore_loop_control_cheat_reset',
+          )
+          .asFunction<_PlainDart>();
+      _cheatSet = lib
+          .lookup<NativeFunction<_CheatNative>>('ezcore_loop_control_cheat_set')
+          .asFunction<_CheatDart>();
+      _audio = lib
+          .lookup<NativeFunction<_AudioNative>>('ezcore_loop_set_audio')
+          .asFunction<_AudioDart>();
+    } on Object {
+      // Keep whatever bound; the caller guards each optional path.
     }
   }
 
@@ -440,6 +555,8 @@ class FfiNativeLoopBinding implements NativeLoopBinding {
         controlPending: value.ref.controlPending,
         frameMeanMs: value.ref.meanMs,
         frameP95Ms: value.ref.p95Ms,
+        stateSize: value.ref.stateSize,
+        audioOpen: value.ref.audioOpen != 0,
       );
     } finally {
       _free(value.cast());
@@ -472,10 +589,105 @@ class FfiNativeLoopBinding implements NativeLoopBinding {
     if (token == 0) return false;
     final result = _alloc(sizeOf<Bool>()).cast<Bool>();
     try {
-      return wait(ptr, token, 50, result) && result.value;
+      return wait(ptr, token, 2000, result) && result.value;
     } finally {
       _free(result.cast());
     }
+  }
+
+  bool _applied(Pointer<Void> loop, int token) {
+    final wait = _wait;
+    if (wait == null || token == 0) return false;
+    final result = _alloc(sizeOf<Bool>()).cast<Bool>();
+    try {
+      return wait(loop, token, 2000, result) && result.value;
+    } finally {
+      _free(result.cast());
+    }
+  }
+
+  @override
+  Uint8List? saveState(int loop, int size) {
+    final save = _save;
+    if (save == null || size <= 0) return null;
+    final buffer = _alloc(size);
+    try {
+      if (!_applied(
+        Pointer<Void>.fromAddress(loop),
+        save(Pointer<Void>.fromAddress(loop), buffer, size),
+      )) {
+        return null;
+      }
+      return Uint8List.fromList(
+        buffer.cast<Uint8>().asTypedList(size),
+      );
+    } finally {
+      _free(buffer);
+    }
+  }
+
+  @override
+  bool loadState(int loop, Uint8List data) {
+    final load = _load;
+    if (load == null || data.isEmpty) return false;
+    final buffer = _alloc(data.length);
+    try {
+      buffer.cast<Uint8>().asTypedList(data.length).setAll(0, data);
+      final ptr = Pointer<Void>.fromAddress(loop);
+      // The runtime copies these bytes when the control is queued.
+      return _applied(ptr, load(ptr, buffer, data.length));
+    } finally {
+      _free(buffer);
+    }
+  }
+
+  @override
+  bool reset(int loop) {
+    final reset = _reset;
+    if (reset == null) return false;
+    final ptr = Pointer<Void>.fromAddress(loop);
+    return _applied(ptr, reset(ptr));
+  }
+
+  @override
+  List<int> applyCheats(int loop, List<List<Object>> cheats) {
+    final reset = _cheatReset;
+    final set = _cheatSet;
+    final unapplied = <int>[];
+    if (reset == null || set == null) {
+      return [for (final cheat in cheats) cheat[0] as int];
+    }
+    final ptr = Pointer<Void>.fromAddress(loop);
+    _applied(ptr, reset(ptr));
+    for (final cheat in cheats) {
+      final index = cheat[0] as int;
+      final enabled = cheat[1] as bool;
+      final code = cheat[2] as String;
+      final bytes = utf8.encode(code);
+      final text = _alloc(bytes.length + 1);
+      try {
+        text.cast<Uint8>().asTypedList(bytes.length + 1)
+          ..setAll(0, bytes)
+          ..[bytes.length] = 0;
+        if (!_applied(ptr, set(ptr, index, enabled, text.cast<Uint8>()))) {
+          unapplied.add(index);
+        }
+      } finally {
+        _free(text);
+      }
+    }
+    return unapplied;
+  }
+
+  @override
+  void setAudio(int loop, double volume, bool muted) {
+    final audio = _audio;
+    if (audio == null) return;
+    audio(
+      Pointer<Void>.fromAddress(loop),
+      volume.clamp(0.0, 1.0),
+      muted,
+    );
   }
 }
 

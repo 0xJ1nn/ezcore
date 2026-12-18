@@ -190,7 +190,11 @@ class ChecksumsTest(unittest.TestCase):
             if probe.returncode != 0:
                 continue
             ran = True
-            checked = subprocess.run(argv, cwd=self.root, capture_output=True)
+            # Run through the shell that found the tool: on Windows the
+            # probe reports an MSYS path, which CreateProcess cannot start.
+            checked = subprocess.run(
+                ["sh", "-c", " ".join(argv)], cwd=self.root, capture_output=True
+            )
             self.assertEqual(
                 checked.returncode,
                 0,

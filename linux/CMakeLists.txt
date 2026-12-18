@@ -129,3 +129,8 @@ if(NOT CMAKE_BUILD_TYPE MATCHES "Debug")
   install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
     COMPONENT Runtime)
 endif()
+
+# The C runtime, the crash-containment host and the cores this OS bundles, so a
+# plain `flutter build linux --release` produces a runnable bundle.
+set(EZCORE_BUNDLE_ROOT "${CMAKE_INSTALL_PREFIX}")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/ezcore_bundle.cmake")

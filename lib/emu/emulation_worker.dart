@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import '../models/memory_region.dart';
 import '../runtime/ezcore_runtime.dart';
 import 'core_session_backend.dart';
 import 'emulation_service.dart';
@@ -180,6 +181,22 @@ class EmulationWorker implements CoreSessionBackend {
     return List<int>.from(value as List);
   }
 
+  /// Snapshots the live session's writable memory maps inside the isolate
+  /// that owns it. The bytes cross the port as copies; the session is never
+  /// read from this isolate.
+  @override
+  Future<List<MemoryRegion>?> memoryRegions() async {
+    final value = await _request('memory') as List;
+    return [
+      for (final e in value.cast<Map>())
+        MemoryRegion(
+          name: e['name'] as String,
+          start: e['start'] as int,
+          bytes: e['bytes'] as Uint8List,
+        ),
+    ];
+  }
+
   @override
   Future<void> reset() async {
     await _request('reset');
@@ -338,6 +355,15 @@ Future<void> _workerMain(SendPort ready) async {
             if (!active.loadState(value as Uint8List)) {
               throw StateError('Core rejected save state');
             }
+          case 'memory':
+            result = [
+              for (final region in active.memoryRegions())
+                {
+                  'name': region.name,
+                  'start': region.start,
+                  'bytes': region.bytes,
+                },
+            ];
           case 'reset':
             active.reset();
           case 'options':

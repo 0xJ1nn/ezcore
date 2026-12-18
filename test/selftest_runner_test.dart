@@ -71,7 +71,9 @@ void main() {
 
       expect(verdict.claim, SelftestClaim.tested);
       expect(calls, hasLength(1));
-      expect(calls.single.first, '/build/ezplay');
+      // The runner appends the host executable suffix, so the harness name
+      // is platform-specific.
+      expect(calls.single.first, Platform.isWindows ? '/build/ezplay.exe' : '/build/ezplay');
       expect(calls.single, contains('--core'));
       expect(calls.single, contains('--content'));
       expect(calls.single, contains('--spec'));

@@ -154,7 +154,7 @@ void main() {
         coresDir
             .listSync()
             .whereType<Directory>()
-            .map((d) => d.path.split('/').last),
+            .map((d) => d.path.split(RegExp(r'[\\/]')).last),
         contains('probe'),
       );
     } finally {

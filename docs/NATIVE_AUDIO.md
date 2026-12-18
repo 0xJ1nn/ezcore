@@ -25,6 +25,13 @@ rate, for deterministic tests. `ezcore_audio_close` stops the device.
 it runs. `ezcore_audio_stats` reports frames written and played, underruns,
 overruns, buffered frames, fill fraction, resample ratio and device state.
 
+The run loop owns a device when it is the first to need one: `ezcore_loop_start`
+opens the platform device at the core's rate and the host target rate, the
+device callback drains the same ring, and the loop thread is paced by the device
+clock. `ezcore_loop_stop` closes it. `ezcore_loop_set_audio` carries the
+player's volume and mute into that device, and the loop feeds silence while the
+session is paused so a held game produces no underruns.
+
 ## Backends
 
 | Target | Backend selected by miniaudio | Build status |

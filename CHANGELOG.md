@@ -6,8 +6,21 @@ All notable changes to ezCORE are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- The runtime names, once per session, every frontend feature a core asks for that it does not offer yet, so the log shows what a core is missing (rotation, rumble, disc control and the rest).
+
+- Cheats are a full feature rather than typed codes: import a `.cht` file from disk, keep the files you use in a cheat folder you can pick from later, export any game's list back to a file, and search the running core's memory for a value you can see on screen. A search narrows by equal, greater, less, changed or unchanged at 8, 16 or 32 bits, and a found address becomes a code for the formats that write plain addresses (Action Replay DS, Gecko, GBA CodeBreaker, CWCheat) which is applied through the same cheat entry point as every other code. [ios, android, macos, linux, windows]
+- `ezview`, a debug player for cores built on the same runtime and run thread as the app. It shows the picture, plays the sound, takes keyboard and gamepad input, and overlays frame times, audio underruns and the core's log. A line-based control channel on standard input presses buttons, runs frames, takes PNG screenshots, saves and loads states, and reports statistics, so a core can be checked without the app. It is built only when `EZCORE_BUILD_EZVIEW` is on. [macos, linux, windows]
+- ezview shows a log pane below the picture: a status line with the core, the content, the frame size, the speed, the frames run and the error count, then the newest log lines, with errors in red and warnings in yellow. `--log-pane N` sets how many lines it shows, `--label` sets the status text, and F2 hides or shows it. The `capture` command saves the whole window, picture, overlay and log pane together, so a scripted run leaves a picture of exactly what a person would have seen. [macos, linux, windows]
+- `scripts/core_sweep.py` checks every built core against local test content in one run. For each core it finds files the manifest accepts, opens them in ezview, plays a short scripted session, takes screenshots, round-trips a save state and grades the run (renders, blank, no frames, load failure, crash, no content, no core). It writes a Markdown and a JSON report and keeps each run's screenshots, captured window and log. Test content stays outside the repository. [macos, linux, windows]
+- `ezcore_set_log_callback` lets a host receive the runtime's and the core's log lines as they are written. [ios, android, macos, linux, windows]
+
 ### Fixed
 
+- Windows paths no longer lose their file name when a picker, typed path or package folder mixes `\` and `/`: game titles, watched-folder names, package ids, art-folder matching and imports copied into the managed ROMs folder now read the last segment on either separator, and the dev-checkout layout probe stops at the filesystem root instead of treating `//runtime/...` as a network share. [ios, android, macos, linux, windows]
+- The Windows app links the Flutter plugin registrar it uses to register its video channel, so `flutter build windows` produces a working executable again instead of failing at the link step with three unresolved registrar symbols. [windows]
+- The core catalog generator reads and writes manifests as UTF-8 on every host. On Windows it decoded them with the system code page, turned every dash into mojibake and reported an up-to-date catalog as out of date. [windows]
+- The runtime configures and builds from a clean checkout without a shell step: it fetches the pinned libretro-common headers itself when they are not vendored. Its full native test suite now builds and passes on Windows, including the crash-containment host tests, and the play harness paces 4x fast-forward accurately there instead of rounding every wait up to the 15 ms system tick. [windows]
 - Windows audio now describes its playback buffers with the full 48-byte `WAVEHDR`, including the driver-owned `lpNext` and `reserved` fields. The short struct let the driver write past the allocation, which made buffer preparation fail and left the game silent with an audio error it never recovered from. [windows]
 - Stopping Windows audio now resets the device before closing it, so queued buffers no longer make the close fail and strand the handle. Sound also pauses and resumes repeatedly without running out of devices, and a chunk the device cannot take is dropped instead of stalling the frame timer. [windows]
 - The run thread returns a control slot to the free pool when its request finishes, so pausing, changing speed, saving, loading, resetting and setting cheats keep working past the first sixty-four requests in a session. A caller still receives the result of a request whose slot was reused. [ios, android, macos, linux, windows]
@@ -29,6 +42,10 @@ All notable changes to ezCORE are documented here. The format follows
 - The play harness accepts `.sv` Supervision cartridges for Watara, matching the extensions published in the core manifest. Other file types remain refused. [ios, android, macos, linux, windows]
 - Battery-save detection no longer treats an erased or otherwise uniform save-memory region as a gameplay write. A save must contain at least two distinct byte values to pass the round trip. [ios, android, macos, linux, windows]
 
+### Changed
+
+- The player runs on the runtime's own run thread by default on Linux and Windows: the thread is paced by the audio device's clock, the runtime opens and owns the sound device, and neither a frame round trip nor a per-frame PCM packet crosses into Dart; the hidden `player.frameLoop` setting still selects the per-frame timer for one release. [linux, windows]
+
 ### Removed
 
 - Removed four catalog cores that were build recipes only: three used
@@ -39,9 +56,11 @@ All notable changes to ezCORE are documented here. The format follows
 
 ### Added
 
+- A plain `flutter build windows --release` or `flutter build linux --release` now installs the C runtime, the crash-containment host and every core the platform promises to bundle beside the app executable, so the bundle runs without a separate copy step. [windows, linux]
 - A build recipe for a GPL-3 libretro core from a pinned upstream commit, with a Linux x64 artifact staged by the existing build script. No binary is published or pinned for download yet; the other release targets are untouched. [linux]
 - Android presents emulator video through a Flutter surface texture: the runtime writes each frame into the surface, and frame-time statistics are logged while the player runs. [android]
 - A declarative build recipe and pinned upstream commit for each shippable core, with one validation and packaging driver that checks the pins before delegating the build to the existing core script. [ios, android, macos, linux, windows]
+- The first eight launch cores build for windows-x64 from their pinned sources with the repository's own core driver. Each artifact links the C and C++ runtimes into the DLL, imports only Windows system libraries, and carries a stable hash so it can be pinned for download. [windows]
 - A self-check mode for debug and profile builds: a named play spec runs through the native harness and writes a result that records the evidence behind each claim. A passing synthetic run is reported as a runtime check, not a game boot; release builds and targets without the harness report the check as unavailable. [ios, android, macos, linux, windows]
 - An IOSurface-backed video texture bridge on iOS and macOS. One shared Swift source presents emulator frames through Flutter's texture registry, with a video channel for CPU frames and a locked-buffer entry point for hardware-rendered cores. [ios, macos]
 - The player can hand frame pacing to the runtime-owned run thread on Linux and Windows, where a desktop texture bridge pulls the thread's latest frame on demand. Input goes into the loop's atomics and the display reads a two-per-second statistics stream. The thread ships off and is reached through a hidden setting, for a build being checked against it. [linux, windows]
