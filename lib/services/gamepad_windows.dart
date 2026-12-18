@@ -119,6 +119,11 @@ class WindowsXInputPoller {
     return out;
   }
 
+  /// The controller port a polled XInput pad drives: XInput indexes pads
+  /// 0-3 and the runtime keeps four ports, so the index is the port (clamped
+  /// for a hypothetical higher index).
+  static int padPort(int pad) => pad < 3 ? (pad < 0 ? 0 : pad) : 3;
+
   /// Pure helper: the transition decision for one poll tick, given what this
   /// poller last emitted ([was]) and what the pad reports now ([now]).
   /// Returns `(presses, releases)` — the codes to emit this tick, in that
@@ -208,9 +213,9 @@ class WindowsXInputPoller {
     return lib;
   }
 
-  void start(void Function(String code, bool pressed) onButton,
+  void start(void Function(String code, bool pressed, {int port}) onButton,
       void Function(bool connected, String name) onConnection,
-      [void Function(String stickAxis, double value)? onAxis]) {
+      [void Function(String stickAxis, double value, {int port})? onAxis]) {
     if (_running) return;
     _running = true;
     _onAxis = onAxis;
@@ -221,7 +226,7 @@ class WindowsXInputPoller {
     });
   }
 
-  void _poll(int pad, void Function(String, bool) onButton,
+  void _poll(int pad, void Function(String, bool, {int port}) onButton,
       void Function(bool, String) onConnection) {
     final state = mallocBytes(16);
     try {
@@ -232,7 +237,8 @@ class WindowsXInputPoller {
         // unplug time stays pressed forever.
         final held = _lastDirs[pad];
         if (held != null && held.isNotEmpty) {
-          releaseHeld(held, onButton);
+          releaseHeld(held, (code, pressed) =>
+              onButton(code, pressed, port: padPort(pad)));
         }
         if (_connected.remove(pad)) {
           onConnection(false, '');
@@ -257,7 +263,9 @@ class WindowsXInputPoller {
       final axes = stickAxes(lx: lx, ly: ly, rx: rx, ry: ry);
       final last = _lastAxes[pad] ?? const <String, double>{};
       for (final e in axes.entries) {
-        if (last[e.key] != e.value) _onAxis?.call(e.key, e.value);
+        if (last[e.key] != e.value) {
+          _onAxis?.call(e.key, e.value, port: padPort(pad));
+        }
       }
       _lastAxes[pad] = axes;
       final now = codesFor(
@@ -272,10 +280,10 @@ class WindowsXInputPoller {
       final was = _lastDirs[pad] ?? const <String>{};
       final (presses, releases) = tickTransitions(was, now);
       for (final code in presses) {
-        onButton(code, true);
+        onButton(code, true, port: padPort(pad));
       }
       for (final code in releases) {
-        onButton(code, false);
+        onButton(code, false, port: padPort(pad));
       }
       _lastDirs[pad] = now;
     } catch (_) {
@@ -285,7 +293,7 @@ class WindowsXInputPoller {
     }
   }
 
-  void Function(String stickAxis, double value)? _onAxis;
+  void Function(String stickAxis, double value, {int port})? _onAxis;
   final _lastAxes = <int, Map<String, double>>{};
 
   /// Pure helper: XInput thumbstick values as -1..1 with down/right

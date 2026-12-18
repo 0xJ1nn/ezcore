@@ -18,6 +18,7 @@ import '../controls/retro_keys.dart';
 import '../controls/stage_backdrop.dart';
 import '../emu/core_session_backend.dart';
 import '../emu/player_controller.dart';
+import '../emu/turbo_pulse.dart';
 import '../emu/process_session_backend.dart';
 import '../models/game_entry.dart';
 import '../services/bios_check.dart';
@@ -210,7 +211,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _cancelAxis = _gamepads.onAxis((e) {
       final r = e.retro;
       if (r == null || _menuOpen) return;
-      _action(() => player.analog(0, r.$1, r.$2, (e.value * 32767).round()));
+      _action(() => player.analog(e.port, r.$1, r.$2, (e.value * 32767).round()));
     });
     padVisible =
         widget.preview?.touchControls ??
@@ -542,6 +543,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     leaving = true;
     _cancelPad?.call();
     _cancelAxis?.call();
+    _turboPulse.stop();
     _hudTimer?.cancel();
     _toastTimer?.cancel();
     _flashTimer?.cancel();
@@ -680,16 +682,43 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   final _chord = PadChord();
-  late final _padMap = PadMapping(widget.state);
+  late final _padMap = PadMapping(
+    widget.state,
+    coreId: widget.state.games
+        .where((g) => g.id == widget.gameId)
+        .firstOrNull
+        ?.coreId ??
+        '',
+    gameId: widget.gameId,
+  );
+
+  /// Buttons the game holds as turbo: each press of one is pulsed, so a
+  /// held fire button repeats instead of firing once. Per game, persisted.
+  late final Set<String> _turbo = widget.state.turboFor(widget.gameId).toSet();
+
+  /// Repeats a held turbo button on the port it came from.
+  late final _turboPulse = TurboPulse(
+    turbo: _turbo,
+    release: (code) => _sendTurbo(code, false),
+    press: (code) => _sendTurbo(code, true),
+  );
+
+  void _sendTurbo(String code, bool pressed) {
+    final id = _padMap.retroIdFor(code);
+    if (id == null) return;
+    _action(() => player.button(id, pressed, port: _turboPulse.portOf(code) ?? 0));
+  }
 
   /// Controller input during play, through the user's button mapping.
-  /// Select + Start together opens the pause menu (see [PadChord]).
+  /// Select + Start together opens the pause menu (see [PadChord]), and the
+  /// event's own port decides which player it drives, so a second pad is
+  /// player two instead of a second copy of player one.
   void _onPad(GamepadEvent e) {
     switch (_chord.feed(e.code, e.pressed)) {
       case ChordResult.openMenu:
         for (final b in PadChord.buttons) {
           final id = _padMap.retroIdFor(b);
-          if (id != null) _action(() => player.button(id, false));
+          if (id != null) _action(() => player.button(id, false, port: e.port));
         }
         unawaited(_openMenu());
         return;
@@ -700,7 +729,18 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
     if (_menuOpen) return;
     final id = _padMap.retroIdFor(e.code);
-    if (id != null) _action(() => player.button(id, e.pressed));
+    if (id == null) return;
+    if (_turbo.contains(e.code)) {
+      // Turbo pulses a held button: the pulse repeats it until the player
+      // lets go.
+      if (e.pressed) {
+        _turboPulse.down(e.code, e.port);
+      } else {
+        _turboPulse.up(e.code);
+      }
+      return;
+    }
+    _action(() => player.button(id, e.pressed, port: e.port));
   }
 
   Future<void> _hostInput(String input) async {
@@ -1705,6 +1745,18 @@ class _PlayerScreenState extends State<PlayerScreen>
           enabled: _running,
         ),
         OrbitSheetItem(
+          label: 'Turbo buttons',
+          icon: Symbols.bolt,
+          value: 'turbo',
+          enabled: _running,
+        ),
+        OrbitSheetItem(
+          label: 'Remap this game',
+          icon: Symbols.sportsEsports,
+          value: 'remap',
+          enabled: _padName != null,
+        ),
+        OrbitSheetItem(
           label: 'Restart game',
           icon: Symbols.restartAlt,
           value: 'restart',
@@ -1740,11 +1792,85 @@ class _PlayerScreenState extends State<PlayerScreen>
         if (mounted) setState(() {});
       case 'ff':
         setState(() => player.fastForward = !fastForward);
+      case 'turbo':
+        await _turboSheet();
+      case 'remap':
+        await _remapSheet();
       case 'restart':
         await _restartGame(game);
       case 'shot':
         await _action(_screenshot);
     }
+  }
+
+  /// The connected pad's name, for the sheets that listen for a button.
+  String? get _padName => GamepadService.shared.connectedPad;
+
+  /// Remaps one RetroPad input of this game to the next pad button pressed.
+  /// The choice is saved for this game only, over the core's and the global
+  /// mapping, so two games on one core can disagree.
+  Future<void> _remapSheet() async {
+    final choice = await showOrbitOptionsSheet<String>(
+      context,
+      title: 'Remap this game',
+      subtitle: 'Press the button you want for each input',
+      items: [
+        for (final input in retroPadInputs)
+          OrbitSheetItem(
+            label: '$input · ${padButtonLabel(_padMap.buttonFor(input))}',
+            icon: Symbols.sportsEsports,
+            value: input,
+          ),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      isDismissible: false,
+      enableDrag: false,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.transparent,
+      builder: (_) => _RemapListener(padName: _padName),
+    );
+    if (!mounted || picked == null) return;
+    await widget.state.setInputRemap(
+      widget.gameId,
+      picked,
+      choice,
+      perGame: true,
+    );
+    if (mounted) setState(() {});
+  }
+
+  /// Which pad buttons repeat while held, for this game. Each one toggles on
+  /// its own sheet tap and is saved at once, so the choice survives the
+  /// session and applies the next time this game opens.
+  Future<void> _turboSheet() async {
+    final choice = await showOrbitOptionsSheet<String>(
+      context,
+      title: 'Turbo buttons',
+      subtitle: 'Held buttons that repeat, for this game',
+      items: [
+        for (final button in padButtons)
+          OrbitSheetItem(
+            label: '${padButtonLabel(button)} · ${_turbo.contains(button) ? 'turbo' : 'normal'}',
+            icon: _turbo.contains(button) ? Symbols.bolt : Symbols.sportsEsports,
+            value: button,
+          ),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    final on = !_turbo.contains(choice);
+    await widget.state.setTurbo(widget.gameId, choice, on);
+    setState(() {
+      if (on) {
+        _turbo.add(choice);
+      } else {
+        _turbo.remove(choice);
+        _turboPulse.up(choice);
+      }
+    });
   }
 
   Future<void> _restartGame(GameEntry game) async {
@@ -3157,4 +3283,82 @@ List<double> _saturation(double s, double alpha) {
     lumR * inv, lumG * inv, lumB * inv + s, 0, 0, //
     0, 0, 0, alpha, 0, //
   ];
+}
+
+/// The "listening" sheet for a per-game remap: it takes over the bottom of the
+/// screen until a pad button arrives, so it is unmistakable that the app is
+/// waiting for a button, not a tap. Pops with the button's code.
+class _RemapListener extends StatefulWidget {
+  const _RemapListener({required this.padName});
+
+  final String? padName;
+
+  @override
+  State<_RemapListener> createState() => _RemapListenerState();
+}
+
+class _RemapListenerState extends State<_RemapListener> {
+  Timer? _timeout;
+  VoidCallback? _cancel;
+
+  @override
+  void initState() {
+    super.initState();
+    _timeout = Timer(const Duration(seconds: 6), () {
+      if (mounted) Navigator.of(context).pop();
+    });
+    _cancel = GamepadService.shared.onButton((e) {
+      if (!e.pressed || !padButtons.contains(e.code)) return;
+      _timeout?.cancel();
+      if (mounted) Navigator.of(context).pop(e.code);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timeout?.cancel();
+    _cancel?.call();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pad = widget.padName == null || widget.padName!.isEmpty
+        ? 'your controller'
+        : widget.padName!;
+    return SafeArea(
+      top: false,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(24, 20, 24, 30),
+        decoration: const BoxDecoration(
+          color: Color(0xFF0B111B),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          border: Border(top: BorderSide(color: Tokens.lineStrong)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Symbols.sportsEsports, size: 40, color: Tokens.accent),
+            const SizedBox(height: 16),
+            Text(
+              'Press a button',
+              textAlign: TextAlign.center,
+              style: Tokens.display(
+                size: 23,
+                weight: FontWeight.w600,
+                ls: -0.69,
+                height: 1.15,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Listening on $pad. Cancels in 6 s if nothing is pressed.',
+              textAlign: TextAlign.center,
+              style: Tokens.body(size: 15, color: Tokens.muted, height: 1.5),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

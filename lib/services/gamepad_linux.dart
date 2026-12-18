@@ -5,6 +5,8 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'pad_ports.dart';
+
 /// Linux physical gamepads over evdev (`/dev/input/event*`).
 ///
 /// No plugins: readable event nodes are decoded directly (`input_event`
@@ -35,6 +37,9 @@ class LinuxEvdevPads {
   Timer? _rescan;
   final _devices = <String, _EvdevDevice>{};
   final _announced = <String>{};
+
+  /// Which player each open device is; a reconnect takes the lowest free one.
+  final _ports = PadPorts();
 
   static const evKey = 1;
   static const evRel = 2;
@@ -303,10 +308,10 @@ class LinuxEvdevPads {
     return (axis, value);
   }
 
-  void start(void Function(String code, bool pressed) onButton,
+  void start(void Function(String code, bool pressed, {int port}) onButton,
       void Function(bool connected, String name) onConnection, [
       void Function(String axis, int delta)? onPointer,
-      void Function(String stickAxis, double value)? onAxis,
+      void Function(String stickAxis, double value, {int port})? onAxis,
     ]) {
     if (_running) return;
     _running = true;
@@ -318,7 +323,7 @@ class LinuxEvdevPads {
 
   /// Analog stick values, -1..1 with down/right positive (libretro's
   /// convention), named lx / ly / rx / ry.
-  void Function(String stickAxis, double value)? _onAxis;
+  void Function(String stickAxis, double value, {int port})? _onAxis;
 
   /// Pure helper: [value] across [min]..[max] as -1..1. A degenerate range
   /// reads as centred.
@@ -329,7 +334,7 @@ class LinuxEvdevPads {
 
   static const stickAxisNames = {0: 'lx', 1: 'ly', 3: 'rx', 4: 'ry'};
 
-  void _scan(void Function(String, bool) onButton,
+  void _scan(void Function(String, bool, {int port}) onButton,
       void Function(bool, String) onConnection,
       [void Function(String, int)? onPointer]) {
     for (var i = 0; i < 32; i++) {
@@ -347,7 +352,8 @@ class LinuxEvdevPads {
       // map when the ioctl is refused or the host is not Linux, and the
       // device then calibrates from observed samples as before.
       final dev = _EvdevDevice(path, raf,
-          absRanges: LinuxEvdevPads.readAbsRanges(path));
+          absRanges: LinuxEvdevPads.readAbsRanges(path),
+          port: _ports.portOf(path));
       var announced = false;
       void announce() {
         if (!announced) {
@@ -365,10 +371,14 @@ class LinuxEvdevPads {
 
   Future<void> _pump(
       _EvdevDevice dev,
-      void Function(String, bool) onButton,
+      void Function(String, bool, {int port}) onButton,
       void Function() announce,
       void Function(bool, String) onConnection,
       [void Function(String, int)? onPointer]) async {
+    // Every event from this device belongs to the player its port was
+    // assigned to when it opened.
+    void fromDevice(String code, bool pressed) =>
+        onButton(code, pressed, port: dev.port);
     try {
       while (_running && _devices[dev.path] == dev) {
         final bytes = await dev.raf.read(24 * 8);
@@ -376,8 +386,8 @@ class LinuxEvdevPads {
         for (var off = 0; off + 24 <= bytes.length; off += 24) {
           final parsed = parseEvent(bytes, off);
           if (parsed == null) continue;
-          dev.handle(parsed.$1, parsed.$2, parsed.$3, onButton, announce,
-              onPointer, _onAxis);
+          applyEvent(dev, parsed.$1, parsed.$2, parsed.$3, fromDevice,
+              announce, onPointer, _onAxis);
         }
       }
     } catch (_) {
@@ -393,6 +403,7 @@ class LinuxEvdevPads {
       // Without this the core keeps reading that direction as pressed for
       // the rest of the session.
       releaseOnDisconnect(dev.held, dev.stickDirs, onButton);
+      _ports.release(dev.path);
       if (wasAnnounced && _announced.isEmpty) onConnection(false, '');
     }
   }
@@ -408,6 +419,7 @@ class LinuxEvdevPads {
     }
     _devices.clear();
     _announced.clear();
+    _ports.clear();
   }
 
   /// Drop every button this poller believes it has emitted, WITHOUT
@@ -429,14 +441,109 @@ class LinuxEvdevPads {
       dev.stickDirs.clear();
     }
   }
+
+  /// One event from one device, as the pump applies it.
+  ///
+  /// Kept here, beside the device state it reads and writes, so the whole
+  /// decode → transition path is testable with no `/dev/input` node: [dev]
+  /// is any [EvdevPadState], [onButton] receives the transitions and
+  /// [announce] is told the first time a real control is seen.
+  static void applyEvent(
+    EvdevPadState dev,
+    int type,
+    int code,
+    int value,
+    void Function(String code, bool pressed) onButton,
+    void Function() announce, [
+    void Function(String axis, int delta)? onPointer,
+    void Function(String stickAxis, double value, {int port})? onAxis,
+  ]) {
+    if (type == evKey) {
+      final mapped = keyCodes[code];
+      if (mapped == null) return;
+      final down = value != 0;
+      if (down && dev.held.add(mapped)) {
+        announce();
+        onButton(mapped, true);
+      } else if (!down && dev.held.remove(mapped)) {
+        onButton(mapped, false);
+      }
+      return;
+    }
+    if (type == evRel) {
+      // Pointer motion is NOT a gamepad signal: never a button, never an
+      // announcement. Mouse and trackball nodes stream EV_REL constantly,
+      // so feeding this to onButton/announce would present the desktop's
+      // own pointer as a connected gamepad.
+      final rel = relDelta(type, code, value);
+      if (rel == null) return;
+      onPointer?.call(rel.$1, rel.$2);
+      return;
+    }
+    if (type == evAbs) {
+      if (!absAxes.contains(code)) return;
+      // Observed window: seeded from the first sample, then only ever
+      // widened. This is the FALLBACK path — it is what the kernel
+      // range in [deviceRanges] exists to replace, and it stays the
+      // behaviour whenever EVIOCGABS did not answer for this axis.
+      dev.absMin.putIfAbsent(code, () => value);
+      dev.absMax.putIfAbsent(code, () => value);
+      if (value < dev.absMin[code]!) dev.absMin[code] = value;
+      if (value > dev.absMax[code]!) dev.absMax[code] = value;
+      final device = dev.deviceRanges[code];
+      final horizontal = code == 0 || code == 3;
+      // The analog value, for cores that read sticks. evdev reports down
+      // and right as positive, which is libretro's convention too.
+      final name = stickAxisNames[code];
+      if (name != null && onAxis != null) {
+        onAxis(
+          name,
+          normalizeAxis(
+            value,
+            device?.$1 ?? dev.absMin[code]!,
+            device?.$2 ?? dev.absMax[code]!,
+          ),
+          port: dev.port,
+        );
+      }
+      final mapped = absStickCode(
+        value: value,
+        deviceMin: device?.$1,
+        deviceMax: device?.$2,
+        observedMin: dev.absMin[code]!,
+        observedMax: dev.absMax[code]!,
+        positive: horizontal ? 'right' : 'down',
+        negative: horizontal ? 'left' : 'up',
+      );
+      final key = 'abs$code';
+      final previous = dev.stickDirs[key];
+      if (mapped != previous) {
+        if (previous != null && dev.held.remove(previous)) {
+          onButton(previous, false);
+        }
+        if (mapped != null && dev.held.add(mapped)) {
+          announce();
+          onButton(mapped, true);
+        }
+        dev.stickDirs[key] = mapped;
+      }
+      return;
+    }
+  }
 }
 
-class _EvdevDevice {
-  _EvdevDevice(this.path, this.raf, {Map<int, (int, int)>? absRanges})
-      : deviceRanges = absRanges ?? const {};
+/// Live state of one evdev device: what it holds, the observed travel
+/// window per axis, and the direction each axis last emitted.
+///
+/// Separate from the file handle so [LinuxEvdevPads.applyEvent] can be
+/// driven in a test with a plain state object.
+class EvdevPadState {
+  EvdevPadState({Map<int, (int, int)> absRanges = const {}, this.port = 0})
+      : deviceRanges = absRanges;
 
-  final String path;
-  final RandomAccessFile raf;
+  /// The controller port this device drives (0-3), assigned when the device
+  /// opens and kept until it disconnects.
+  int port;
 
   /// True per-axis travel range from EVIOCGABS at open, read once. An
   /// axis missing here (or absent entirely when the ioctl failed) falls
@@ -446,82 +553,13 @@ class _EvdevDevice {
   final stickDirs = <String, String?>{};
   final absMin = <int, int>{};
   final absMax = <int, int>{};
-
-  void handle(int type, int code, int value,
-      void Function(String code, bool pressed) onButton,
-      void Function() announce, [
-      void Function(String axis, int delta)? onPointer,
-      void Function(String stickAxis, double value)? onAxis,
-    ]) {
-    if (type == LinuxEvdevPads.evKey) {
-      final mapped = LinuxEvdevPads.keyCodes[code];
-      if (mapped == null) return;
-      final down = value != 0;
-      if (down && held.add(mapped)) {
-        announce();
-        onButton(mapped, true);
-      } else if (!down && held.remove(mapped)) {
-        onButton(mapped, false);
-      }
-      return;
-    }
-    if (type == LinuxEvdevPads.evRel) {
-      // Pointer motion is NOT a gamepad signal: never a button, never an
-      // announcement. Mouse and trackball nodes stream EV_REL constantly,
-      // so feeding this to onButton/announce would present the desktop's
-      // own pointer as a connected gamepad.
-      final rel = LinuxEvdevPads.relDelta(type, code, value);
-      if (rel == null) return;
-      onPointer?.call(rel.$1, rel.$2);
-      return;
-    }
-    if (type == LinuxEvdevPads.evAbs) {
-      if (!LinuxEvdevPads.absAxes.contains(code)) return;
-      // Observed window: seeded from the first sample, then only ever
-      // widened. This is the FALLBACK path — it is what the kernel
-      // range in [deviceRanges] exists to replace, and it stays the
-      // behaviour whenever EVIOCGABS did not answer for this axis.
-      absMin.putIfAbsent(code, () => value);
-      absMax.putIfAbsent(code, () => value);
-      if (value < absMin[code]!) absMin[code] = value;
-      if (value > absMax[code]!) absMax[code] = value;
-      final device = deviceRanges[code];
-      final horizontal = code == 0 || code == 3;
-      // The analog value, for cores that read sticks. evdev reports down
-      // and right as positive, which is libretro's convention too.
-      final name = LinuxEvdevPads.stickAxisNames[code];
-      if (name != null && onAxis != null) {
-        onAxis(
-          name,
-          LinuxEvdevPads.normalizeAxis(
-            value,
-            device?.$1 ?? absMin[code]!,
-            device?.$2 ?? absMax[code]!,
-          ),
-        );
-      }
-      final mapped = LinuxEvdevPads.absStickCode(
-        value: value,
-        deviceMin: device?.$1,
-        deviceMax: device?.$2,
-        observedMin: absMin[code]!,
-        observedMax: absMax[code]!,
-        positive: horizontal ? 'right' : 'down',
-        negative: horizontal ? 'left' : 'up',
-      );
-      final key = 'abs$code';
-      final previous = stickDirs[key];
-      if (mapped != previous) {
-        if (previous != null && held.remove(previous)) {
-          onButton(previous, false);
-        }
-        if (mapped != null && held.add(mapped)) {
-          announce();
-          onButton(mapped, true);
-        }
-        stickDirs[key] = mapped;
-      }
-      return;
-    }
-  }
 }
+
+/// One open evdev device: its file handle and the state above.
+class _EvdevDevice extends EvdevPadState {
+  _EvdevDevice(this.path, this.raf, {super.absRanges, super.port});
+
+  final String path;
+  final RandomAccessFile raf;
+}
+

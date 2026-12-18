@@ -736,6 +736,18 @@ add_test(NAME ezplay_watara_sv
     --save-dir ${CMAKE_CURRENT_BINARY_DIR}/ezplay-save
     --spec ${CMAKE_CURRENT_SOURCE_DIR}/test/ezplay_spec_watara.json)
 
+# Four players: a spec's `port` reaches that controller port. The all-ports
+# synthetic core echoes button 0 of every port into its audio sample, so the
+# recorded input events and the frame hashes prove each press landed on the
+# port it named, not on player one.
+add_test(NAME ezplay_ports
+  COMMAND ezplay
+    --core $<TARGET_FILE:synth_all_ports_libretro>
+    --content ${CMAKE_CURRENT_SOURCE_DIR}/test/ezplay_content.synth
+    --system-dir ${CMAKE_CURRENT_BINARY_DIR}/ezplay-system
+    --save-dir ${CMAKE_CURRENT_BINARY_DIR}/ezplay-save
+    --spec ${CMAKE_CURRENT_SOURCE_DIR}/test/ezplay_spec_ports.json)
+
 # Battery RAM read path: a core that exposes SRAM only through the legacy
 # libretro memory API must round-trip; zero-filled and erased-flash regions
 # must not count as battery evidence. The synthetic cores carry no content.

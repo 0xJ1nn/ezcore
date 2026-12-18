@@ -407,8 +407,12 @@ class PlayerController extends ChangeNotifier {
 
   /// Sends a RetroPad transition for controller [port] (0-3, port 0 is
   /// player one). Defaults to 0 so the on-screen pad and keyboard are
-  /// unchanged; a second gamepad routes through `port: 1`.
+  /// unchanged; a second gamepad routes through `port: 1`. An out-of-range
+  /// port is refused here, before anything reaches the backend.
   Future<void> button(int id, bool pressed, {int port = 0}) async {
+    if (port < 0 || port >= kControllerPorts) {
+      throw RangeError.range(port, 0, kControllerPorts - 1, 'port');
+    }
     if (running && !paused && !_closed) {
       if (_usingNativeLoop) {
         _loop!.setButton(port, id, pressed);

@@ -191,9 +191,10 @@ class SupervisorSession {
     await _guard(() => _backend.pause(value));
   }
 
-  Future<void> button(int id, bool pressed) async {
+  /// A RetroPad transition for controller [port] (0-3); port 0 is player one.
+  Future<void> button(int id, bool pressed, {int port = 0}) async {
     _requireOpen('button');
-    await _guard(() => _backend.button(id, pressed));
+    await _guard(() => _backend.button(id, pressed, port: port));
   }
 
   Future<Uint8List> save() async {

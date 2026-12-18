@@ -164,14 +164,17 @@ class GamepadService {
     return v.sign * ((a - axisDeadZone) / (1 - axisDeadZone)).clamp(0.0, 1.0);
   }
 
-  void _emitAxis(String axis, double value) {
+  void _emitAxis(String axis, double value, {int port = 0}) {
     if (!_axisCtrl.isClosed) {
-      _axisCtrl.add(GamepadAxisEvent(axis, applyDeadZone(value)));
+      _axisCtrl.add(GamepadAxisEvent(axis, applyDeadZone(value), port: port));
     }
   }
 
-  void _emitButton(String code, bool pressed) {
-    if (!_buttonCtrl.isClosed) _buttonCtrl.add(GamepadEvent(code, pressed));
+
+  void _emitButton(String code, bool pressed, {int port = 0}) {
+    if (!_buttonCtrl.isClosed) {
+      _buttonCtrl.add(GamepadEvent(code, pressed, port: port));
+    }
   }
 
   void _emitConnection(bool connected, String name) {
@@ -185,14 +188,16 @@ class GamepadService {
       case 'button':
         final code = args['code'] as String?;
         final pressed = args['pressed'] as bool?;
+        final port = args['port'] as int? ?? 0;
         if (code != null && pressed != null) {
-          _buttonCtrl.add(GamepadEvent(code, pressed));
+          _buttonCtrl.add(GamepadEvent(code, pressed, port: port));
         }
       case 'axis':
         // Native backends (Android, Apple) report sticks the same way.
         final axis = args['axis'] as String?;
         final value = (args['value'] as num?)?.toDouble();
-        if (axis != null && value != null) _emitAxis(axis, value);
+        final port = args['port'] as int? ?? 0;
+        if (axis != null && value != null) _emitAxis(axis, value, port: port);
       case 'connection':
         final connected = args['connected'] as bool? ?? false;
         final name = args['name'] as String? ?? 'Controller';
@@ -212,9 +217,12 @@ class GamepadService {
 
 /// A normalized physical-button transition.
 class GamepadAxisEvent {
-  const GamepadAxisEvent(this.axis, this.value);
+  const GamepadAxisEvent(this.axis, this.value, {this.port = 0});
   final String axis; // lx | ly | rx | ry
   final double value; // -1..1, down/right positive
+
+  /// The controller port (0-3) the stick belongs to; see [GamepadEvent.port].
+  final int port;
 
   /// (stick, axis) as libretro indexes them: stick 0 left / 1 right,
   /// axis 0 x / 1 y.
@@ -228,9 +236,17 @@ class GamepadAxisEvent {
 }
 
 class GamepadEvent {
-  const GamepadEvent(this.code, this.pressed);
+  const GamepadEvent(this.code, this.pressed, {this.port = 0});
   final String code;
   final bool pressed;
+
+  /// The controller port (0-3) this event came from: player one is port 0.
+  /// The platform runners and pollers stamp it; a caller with one pad leaves
+  /// it at 0.
+  final int port;
+
+  /// Whether this event came from the pad on [port].
+  bool isFromPad(int port) => this.port == port;
 
   /// Mapped RetroPad id, or null when the code is unmapped.
   int? get retroPadId => GamepadService.toRetroPad(code);
