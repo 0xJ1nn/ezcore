@@ -57,6 +57,7 @@ All notable changes to ezCORE are documented here. The format follows
 ### Added
 
 - A plain `flutter build windows --release` or `flutter build linux --release` now installs the C runtime, the crash-containment host and every core the platform promises to bundle beside the app executable, so the bundle runs without a separate copy step. [windows, linux]
+- Four players: a controller's events now carry the port it drives, so a second pad is player two instead of a copy of player one. The player routes buttons and sticks per port, remembers which pad holds which port across hot-plug and reconnect, and refuses a port outside 0-3 before it reaches the core. Per-game remaps override per-core ones, held buttons can be set to turbo (repeating until released), and the play harness reads a spec event's `port` so one spec drives all four ports and reports each event's port. [ios, android, macos, linux, windows]
 - A build recipe for a GPL-3 libretro core from a pinned upstream commit, with a Linux x64 artifact staged by the existing build script. No binary is published or pinned for download yet; the other release targets are untouched. [linux]
 - Android presents emulator video through a Flutter surface texture: the runtime writes each frame into the surface, and frame-time statistics are logged while the player runs. [android]
 - A declarative build recipe and pinned upstream commit for each shippable core, with one validation and packaging driver that checks the pins before delegating the build to the existing core script. [ios, android, macos, linux, windows]

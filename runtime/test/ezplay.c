@@ -445,7 +445,7 @@ typedef struct {
 } checkpoint;
 
 typedef struct {
-  int at, hold;
+  int at, hold, port;
   bool changed;
   int colours_before, colours_after;
 } event_result;
@@ -615,11 +615,14 @@ static bool parse_spec(const char *path, spec_t *sp, char *err, size_t errlen) {
       input_event *out = &sp->events[sp->nevents];
       out->at = (int)jas_num(jget(e, "at"), -1);
       out->hold = (int)jas_num(jget(e, "hold"), 0);
+      /* The player whose controller receives the press; absent is player
+       * one, and the runtime keeps exactly four ports. */
+      out->port = (int)jas_num(jget(e, "port"), 0);
       jval *press = jget(e, "press");
       const char *name = press && press->nitems ? jas_str(press->items[0], "") : "";
       snprintf(out->name, sizeof(out->name), "%s", name);
       if (out->at < 0 || out->hold < 1 || out->at + out->hold > sp->frames ||
-          !press || !press->nitems) {
+          out->port < 0 || out->port > 3 || !press || !press->nitems) {
         snprintf(err, errlen, "invalid input event %zu", i + 1);
         jfree(root);
         return false;
@@ -977,6 +980,7 @@ static int run_main_session(const context_t *ctx, result_t *r) {
     event_result *er = &r->events[r->nevents++];
     er->at = a;
     er->hold = sp->events[e].hold;
+    er->port = sp->events[e].port;
     if (after >= frames || !all[before * 65] || !all[after * 65]) {
       er->changed = false;
     } else {
@@ -1267,9 +1271,10 @@ static void print_result(FILE *o, const result_t *r) {
   }
   fputs("\n  ],\n  \"input_events\": [", o);
   for (int i = 0; i < r->nevents; i++) {
-    fprintf(o, "%s\n    {\"at\": %d, \"hold\": %d, \"changed\": %s, "
+    fprintf(o, "%s\n    {\"at\": %d, \"hold\": %d, \"port\": %d, \"changed\": %s, "
                 "\"colours_before\": %d, \"colours_after\": %d}",
             i ? "," : "", r->events[i].at, r->events[i].hold,
+            r->events[i].port,
             r->events[i].changed ? "true" : "false",
             r->events[i].colours_before, r->events[i].colours_after);
   }

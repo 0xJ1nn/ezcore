@@ -27,15 +27,25 @@ const defaultPadMapping = {
 };
 
 class PadMapping {
-  PadMapping(this.state);
+  PadMapping(this.state, {this.coreId = '', this.gameId = ''});
   final AppState state;
 
-  /// The effective mapping: defaults overlaid with the user's changes. A
-  /// saved entry naming an unknown button or input is ignored.
+  /// The core and game whose per-game remaps apply, if any: a saved remap
+  /// for this game wins over this core's, which wins over the global map.
+  final String coreId;
+  final String gameId;
+
+  /// The effective mapping: defaults, overlaid with the global map, the
+  /// core's remap and the game's remap (in that order). A saved entry naming
+  /// an unknown button or input is ignored.
   Map<String, String> get current {
     final out = Map.of(defaultPadMapping);
-    final saved = state.settings[padMappingKey];
-    if (saved is Map) {
+    final layers = <Map>[
+      if (state.settings[padMappingKey] is Map)
+        state.settings[padMappingKey] as Map,
+      state.inputRemapFor(coreId: coreId, gameId: gameId),
+    ];
+    for (final saved in layers) {
       for (final e in saved.entries) {
         final button = e.key, input = e.value;
         if (button is String &&

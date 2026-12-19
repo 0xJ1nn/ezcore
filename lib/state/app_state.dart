@@ -977,6 +977,112 @@ class AppState extends ChangeNotifier {
     await _persist();
   }
 
+  // --- input: per-game remaps and turbo ---
+
+  /// Persisted per-core controller remaps: `{coreId: {button: input}}`.
+  static const inputRemapKey = 'inputRemap';
+
+  /// Persisted per-game controller remaps: `{gameId: {button: input}}`.
+  static const gameInputRemapKey = 'gameInputRemap';
+
+  /// Persisted per-game turbo buttons: `{gameId: [button, ...]}`.
+  static const gameTurboKey = 'gameTurbo';
+
+  /// The remap to use for [gameId] on [coreId]: the game's own layer over the
+  /// core's, over the defaults. Only saved entries appear.
+  Map<String, String> inputRemapFor({
+    required String coreId,
+    required String gameId,
+  }) => {
+    ..._stringLayer(inputRemapKey, coreId),
+    ..._stringLayer(gameInputRemapKey, gameId),
+  };
+
+  /// Sets (or, with a null [input], clears) one remap for a core or a game.
+  Future<void> setInputRemap(
+    String coreOrGameId,
+    String button,
+    String? input, {
+    bool perGame = false,
+  }) => _setLayerEntry(
+    perGame ? gameInputRemapKey : inputRemapKey,
+    coreOrGameId,
+    button,
+    input,
+  );
+
+  /// The buttons held as turbo for [gameId].
+  List<String> turboFor(String gameId) {
+    final raw = _settings[gameTurboKey];
+    if (raw is! Map) return const [];
+    final list = raw[gameId];
+    if (list is! List) return const [];
+    return [
+      for (final b in list)
+        if (b is String) b,
+    ];
+  }
+
+  /// Turns turbo on or off for one button of one game.
+  Future<void> setTurbo(String gameId, String button, bool on) async {
+    final raw = _settings[gameTurboKey];
+    final all = <String, dynamic>{
+      if (raw is Map)
+        for (final e in raw.entries)
+          if (e.key is String && e.value is List) e.key as String: e.value,
+    };
+    final list = <String>{
+      for (final b in turboFor(gameId))
+        if (b != button) b,
+      if (on) button,
+    }.toList()
+      ..sort();
+    if (list.isEmpty) {
+      all.remove(gameId);
+    } else {
+      all[gameId] = list;
+    }
+    await setSetting(gameTurboKey, all);
+  }
+
+  Map<String, String> _stringLayer(String settingKey, String id) {
+    final raw = _settings[settingKey];
+    if (raw is! Map) return const {};
+    final layer = raw[id];
+    if (layer is! Map) return const {};
+    return {
+      for (final e in layer.entries)
+        if (e.key is String && e.value is String)
+          e.key as String: e.value as String,
+    };
+  }
+
+  Future<void> _setLayerEntry(
+    String settingKey,
+    String id,
+    String key,
+    String? value,
+  ) async {
+    final raw = _settings[settingKey];
+    final all = <String, dynamic>{
+      if (raw is Map)
+        for (final e in raw.entries)
+          if (e.key is String && e.value is Map) e.key as String: e.value,
+    };
+    final layer = Map<String, dynamic>.from(_stringLayer(settingKey, id));
+    if (value == null) {
+      layer.remove(key);
+    } else {
+      layer[key] = value;
+    }
+    if (layer.isEmpty) {
+      all.remove(id);
+    } else {
+      all[id] = layer;
+    }
+    await setSetting(settingKey, all);
+  }
+
   @override
   void dispose() {
     _disposed = true;

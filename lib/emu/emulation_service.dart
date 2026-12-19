@@ -192,6 +192,7 @@ class EmulationService {
   /// throws — an unknown option is user-data, not a program fault).
   bool setCoreOption(String key, String value) =>
       runtime.setCoreOption(_active, key, value);
+
   Uint8List? saveState() => runtime.saveState(_active);
 
   /// Whether the loaded core can serialize at all. False for a core whose
