@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:ezcore/emu/core_session_backend.dart';
 import 'package:ezcore/emu/pcm_output.dart';
 import 'package:ezcore/emu/player_controller.dart';
+import 'package:ezcore/models/memory_region.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _SilentAudio implements PcmOutput {
@@ -52,6 +53,9 @@ class _RecordingBackend implements CoreSessionBackend {
 
   @override
   Future<bool> attachVideo(int window, int width, int height) async => false;
+
+  @override
+  Future<List<MemoryRegion>?> memoryRegions() async => const [];
 
   @override
   Future<void> pause(bool value) async {}
