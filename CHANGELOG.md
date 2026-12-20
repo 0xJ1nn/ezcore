@@ -17,6 +17,7 @@ All notable changes to ezCORE are documented here. The format follows
 
 ### Fixed
 
+- The ezview debug player's control channel drives all four controller ports: `press`/`hold` take an optional port (1 to 4) and `release` takes the same one, so a four-pad session can be scripted and a button can never be released on the wrong player and stay held. [macos, linux, windows]
 - Windows paths no longer lose their file name when a picker, typed path or package folder mixes `\` and `/`: game titles, watched-folder names, package ids, art-folder matching and imports copied into the managed ROMs folder now read the last segment on either separator, and the dev-checkout layout probe stops at the filesystem root instead of treating `//runtime/...` as a network share. [ios, android, macos, linux, windows]
 - The Windows app links the Flutter plugin registrar it uses to register its video channel, so `flutter build windows` produces a working executable again instead of failing at the link step with three unresolved registrar symbols. [windows]
 - The core catalog generator reads and writes manifests as UTF-8 on every host. On Windows it decoded them with the system code page, turned every dash into mojibake and reported an up-to-date catalog as out of date. [windows]
