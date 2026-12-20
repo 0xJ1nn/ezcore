@@ -475,9 +475,11 @@ build_dualscreen() {
   # aarch64 recompiler; the ARM64XEmitter's cache-flush asm is arm64-only.
   # LIBS= empties the unix branch's -lpthread -lrt (no such NDK libraries;
   # bionic libc covers both) after its -lGL probe, which is skipped for a
-  # non-x86 ARCH.
+  # non-x86 ARCH, and adds a static C++ runtime: Android ships none.
   local margs=()
-  [ "$PLATFORM" = android ] && margs=(ARCH=arm64 LIBS=)
+  if [ "$PLATFORM" = android ]; then
+    margs=(ARCH=arm64 LIBS="-static-libstdc++")
+  fi
   core_make "$SRC_DIR/melonDS" ${margs[@]+"${margs[@]}"}
   stage dualscreen "$SRC_DIR/melonDS/melonds_libretro.$LIB_SUFFIX"
 }
@@ -579,11 +581,12 @@ build_rcp64() {
   # 32-bit ARMv7 gcc). FORCE_GLES3 gives the GLES3 GL loader the Android
   # makefile uses. LDFLAGS replaces the makefile's own link line, so it
   # restates the shared-link flags and links only NDK libraries: no
-  # -lpthread (bionic libc covers it), and GLESv3 for the GL entry points.
+  # -lpthread (bionic libc covers it), GLESv3 for the GL entry points, and
+  # a static C++ runtime because Android ships none of its own.
   local andr=()
   if [ "$PLATFORM" = android ]; then
     andr=(ARCH=aarch64 WITH_DYNAREC=aarch64 FORCE_GLES3=1 STRINGS=llvm-strings
-      LDFLAGS="-shared -Wl,--version-script=$SRC_DIR/mupen64plus-nx/libretro/link.T -Wl,--no-undefined -Wl,--warn-common -llog -lEGL -lGLESv3")
+      LDFLAGS="-shared -Wl,--version-script=$SRC_DIR/mupen64plus-nx/libretro/link.T -Wl,--no-undefined -Wl,--warn-common -llog -lEGL -lGLESv3 -static-libstdc++")
   fi
   core_make "$SRC_DIR/mupen64plus-nx" ${sys[@]+"${sys[@]}"} ${sw[@]+"${sw[@]}"} ${andr[@]+"${andr[@]}"}
   echo "$flags_want" > "$flags_mark"
