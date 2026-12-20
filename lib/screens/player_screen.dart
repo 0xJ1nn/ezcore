@@ -139,9 +139,11 @@ class _PlayerScreenState extends State<PlayerScreen>
   VoidCallback? _cancelPad;
   VoidCallback? _cancelAxis;
   VoidCallback? _cancelConnection;
+
   /// A pad is connected right now. Touch controls step aside while it is,
   /// unless the player asked to keep them.
   bool _padConnected = false;
+
   /// Whether a connected controller hides the touch overlay (default on).
   bool get _hideTouchWithPad =>
       widget.state.settings['hideTouchWithPad'] as bool? ?? true;
@@ -220,9 +222,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       if (r == null || _menuOpen) return;
       _action(() => player.analog(e.port, r.$1, r.$2, (e.value * 32767).round()));
     });
-    // A connected controller makes the touch overlay redundant, and it hides
-    // it (LP-169) unless the player turned that off. Disconnecting brings it
-    // back; touching the picture brings it back for this session too.
+    // A connected controller makes the touch overlay redundant, so it hides
+    // unless the player turned that off. Disconnecting brings it back, and so
+    // does touching the picture.
     _padConnected = _gamepads.connectedPad != null;
     _cancelConnection = _gamepads.onConnection((connected, _) {
       if (!mounted) return;

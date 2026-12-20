@@ -783,11 +783,6 @@ void main() {
     expect(find.byType(ControlOverlay), findsOneWidget);
 
     // A pad connects: the touch board steps aside.
-    const channel = MethodChannel('ezcore/gamepad');
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      channel,
-      (call) async => null,
-    );
     await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
       'ezcore/gamepad',
       const StandardMethodCodec().encodeMethodCall(
