@@ -14,17 +14,51 @@
 #   <exeDir>/cores/<id>/<id>_libretro.*   RepoLayout.bundledCoreRoots
 #
 # A missing runtime source tree, MinGW toolchain or core artifact is a
-# configure-time WARNING, never an error, so a checkout without those still
-# builds the Flutter shell.
+# configure-time WARNING in a Debug build, so a checkout without those still
+# builds the Flutter shell for development. A Profile or Release build is what
+# a user installs, so there the same conditions are errors: shipping a bundle
+# whose runtime or bundled cores are silently absent is a broken app that only
+# fails when someone tries to play.
 
 get_filename_component(EZCORE_REPO_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 set(EZCORE_RUNTIME_SRC_DIR "${EZCORE_REPO_ROOT}/runtime")
 set(EZCORE_RUNTIME_OUT_DIR "${CMAKE_BINARY_DIR}/runtime-host")
 set(EZCORE_RUNTIME_HDR "${EZCORE_RUNTIME_SRC_DIR}/external/libretro-common/include/libretro.h")
+# Every install() below is Runtime only, and the Flutter tool installs the
+# Runtime component for each of Debug, Profile and Release, so the build type
+# is what separates a development bundle from a shippable one. A multi-config
+# generator (Visual Studio on Windows) has no build type at configure time: it
+# names the configuration per build and install, so there the reasons are
+# recorded and raised by the install-time check at the end of this file.
+set(EZCORE_BUNDLE_PROBLEMS "")
+get_property(EZCORE_BUNDLE_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(EZCORE_BUNDLE_MULTI_CONFIG)
+  set(EZCORE_BUNDLE_STRICT OFF)
+elseif(CMAKE_BUILD_TYPE MATCHES "Debug" OR NOT CMAKE_BUILD_TYPE)
+  set(EZCORE_BUNDLE_STRICT OFF)
+else()
+  set(EZCORE_BUNDLE_STRICT ON)
+endif()
 
 if(NOT EZCORE_BUNDLE_ROOT)
   message(FATAL_ERROR "ezcore_bundle.cmake needs EZCORE_BUNDLE_ROOT set")
 endif()
+
+# bundle_problem(<message parts...>) -> record a reason the bundle is
+# incomplete, and stop a Profile or Release build right here. The parts are
+# joined without separators, so a reason written across several arguments reads
+# as one sentence.
+function(bundle_problem)
+  string(CONCAT _message ${ARGN})
+  if(EZCORE_BUNDLE_STRICT)
+    message(FATAL_ERROR "ezcore: ${_message}")
+  endif()
+  if(EZCORE_BUNDLE_MULTI_CONFIG)
+    list(APPEND EZCORE_BUNDLE_PROBLEMS "${_message}")
+    set(EZCORE_BUNDLE_PROBLEMS "${EZCORE_BUNDLE_PROBLEMS}" PARENT_SCOPE)
+  endif()
+  message(WARNING "ezcore: ${_message}")
+endfunction()
 
 # --- Runtime library and crash-containment host -----------------------------
 
@@ -92,16 +126,16 @@ if(WIN32)
       DESTINATION "${EZCORE_BUNDLE_ROOT}" COMPONENT Runtime)
   else()
     if(NOT EXISTS "${EZCORE_RUNTIME_HDR}")
-      message(WARNING
-        "ezcore: runtime headers are not vendored (runtime/external/libretro-common), "
+      bundle_problem(
+        "runtime headers are not vendored (runtime/external/libretro-common), "
         "so the bundle gets no libezcore_runtime.dll. Run scripts/build_core.sh --fetch-headers.")
     elseif(NOT EZCORE_MINGW_GCC)
-      message(WARNING
-        "ezcore: no MinGW GCC found (set EZCORE_MINGW_ROOT or put it on PATH), "
+      bundle_problem(
+        "no MinGW GCC found (set EZCORE_MINGW_ROOT or put it on PATH), "
         "so the bundle gets no libezcore_runtime.dll. MSVC cannot compile the runtime's C11 atomics.")
     else()
-      message(WARNING
-        "ezcore: no Ninja or mingw32-make found for the MinGW toolchain, "
+      bundle_problem(
+        "no Ninja or mingw32-make found for the MinGW toolchain, "
         "so the bundle gets no libezcore_runtime.dll.")
     endif()
   endif()
@@ -120,8 +154,8 @@ else()
       LIBRARY DESTINATION "${EZCORE_BUNDLE_ROOT}"
       COMPONENT Runtime)
   else()
-    message(WARNING
-      "ezcore: runtime headers are not vendored (runtime/external/libretro-common), "
+    bundle_problem(
+      "runtime headers are not vendored (runtime/external/libretro-common), "
       "so the bundle gets no libezcore_runtime.so. Run scripts/build_core.sh --fetch-headers.")
   endif()
 endif()
@@ -164,8 +198,8 @@ else()
     endif()
     file(GLOB _core_libs "${EZCORE_CORES_DIR}/${_core_id}/*_libretro${EZCORE_CORE_SUFFIX}")
     if(NOT _core_libs)
-      message(WARNING
-        "ezcore: core '${_core_id}' is bundled for ${EZCORE_OS_KEY} but has no artifact in "
+      bundle_problem(
+        "core '${_core_id}' is bundled for ${EZCORE_OS_KEY} but has no artifact in "
         "${EZCORE_CORES_DIR}, so the bundle ships without it.")
       continue()
     endif()
@@ -173,4 +207,22 @@ else()
     install(FILES "${_core_lib}"
       DESTINATION "${EZCORE_CORES_DEST_DIR}/${_core_id}" COMPONENT Runtime)
   endforeach()
+endif()
+
+# --- Deferred report for a multi-config install -----------------------------
+# A multi-config generator names the configuration only at build and install
+# time, so a Profile or Release install is where an incomplete bundle becomes an
+# error. The install script runs on its own and cannot call bundle_problem(), so
+# the reasons are spliced into it as a CMake list literal.
+if(EZCORE_BUNDLE_MULTI_CONFIG AND EZCORE_BUNDLE_PROBLEMS)
+  string(REPLACE "\\" "\\\\" _problems_literal "${EZCORE_BUNDLE_PROBLEMS}")
+  string(REPLACE "\"" "\\\"" _problems_literal "${_problems_literal}")
+  string(REPLACE ";" "\";\"" _problems_literal "${_problems_literal}")
+  install(CODE "
+if(CMAKE_INSTALL_CONFIG_NAME MATCHES \"^(Profile|Release)$\")
+  set(_ezcore_problems \"${_problems_literal}\")
+  foreach(_ezcore_problem IN LISTS _ezcore_problems)
+    message(FATAL_ERROR \"ezcore: \${CMAKE_INSTALL_CONFIG_NAME} bundle: \${_ezcore_problem}\")
+  endforeach()
+endif()" COMPONENT Runtime)
 endif()
