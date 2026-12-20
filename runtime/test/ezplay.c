@@ -46,6 +46,10 @@
 
 #define MAX_INPUTS 64
 #define MAX_CHECKPOINTS 512
+/* The window a save/load cycle gate replays after each round trip (LP-116):
+ * short enough that a hundred cycles stay fast, long enough that a state
+ * diverging on a later frame is caught. */
+#define SAVE_CYCLES_WINDOW 8
 #define AUDIO_BUF_FRAMES 4096
 #define SAVE_STATE_REPLAY_FRAMES 60
 /* A core may keep part of a rendered frame outside its serialized state.
@@ -436,6 +440,14 @@ typedef struct {
   double ff2, ff4;
   int cheat;              /* 0 skip, 1 optional, 2 mandatory */
   char cheat_code[128];
+  /* The rest of a player's feature set (LP-116): each is a gate the harness
+   * runs itself, with the same true / false / "n/a" meaning as above. */
+  bool reset;             /* soft reset, then the frame must differ */
+  bool option_change;     /* a core option change must reach the core */
+  bool save_cycles;       /* 100 save/load cycles must reproduce every frame */
+  char option_key[64];
+  char option_value[64];
+  char option_value2[64];
 } spec_t;
 
 typedef struct {
@@ -473,8 +485,12 @@ typedef struct {
   int cheat_memory_written, cheat_frame_changed;
   const char *cheat_reason;
   char cheat_code[128];
+  const char *reset_verdict, *reset_reason;
+  const char *option_verdict, *option_reason;
+  const char *cycles_verdict, *cycles_reason;
+  int cycles_done, cycles_mismatches;
   const char *v_video, *v_colours, *v_audio, *v_speed, *v_save, *v_battery,
-              *v_ff, *v_cheat;
+              *v_ff, *v_cheat, *v_reset, *v_option, *v_cycles;
   const char *verdict;
   char error[512];
   int exit_code;
@@ -640,26 +656,57 @@ static bool parse_spec(const char *path, spec_t *sp, char *err, size_t errlen) {
     }
   }
 
-  jval *checks = jget(root, "checks");
-  sp->video_changes = jas_bool(jget(checks, "video_changes_after_input"), false);
-  sp->min_colours = (int)jas_num(jget(checks, "min_colours"), 1);
-  jval *rms = jget(checks, "audio_rms_min");
+  jval *ch = jget(root, "checks");
+  if (ch && ch->type == J_OBJ) {
+    /* Every gate this reader knows, by its spec name. An unknown key is a
+     * typo or a newer spec, not something to ignore: the run would report
+     * PASS for a check it never made. */
+    static const char *known[] = {
+        "video_changes_after_input", "min_colours", "audio_rms_min",
+        "speed_min", "save_state_roundtrip", "battery_save_roundtrip",
+        "fast_forward", "cheat", "reset", "option_change", "save_cycles",
+    };
+    for (size_t i = 0; i < ch->nprops; i++) {
+      bool ok = false;
+      for (size_t k = 0; k < sizeof(known) / sizeof(known[0]); k++)
+        if (!strcmp(ch->keys[i], known[k])) { ok = true; break; }
+      if (!ok) {
+        snprintf(err, errlen, "unknown check '%s' in spec", ch->keys[i]);
+        jfree(root);
+        return false;
+      }
+    }
+  }
+  sp->video_changes = jas_bool(jget(ch, "video_changes_after_input"), false);
+  sp->min_colours = (int)jas_num(jget(ch, "min_colours"), 1);
+  jval *rms = jget(ch, "audio_rms_min");
   sp->audio_rms_na = !rms || (rms->type == J_STR && !strcmp(rms->str, "n/a"));
   sp->audio_rms_min = sp->audio_rms_na ? 0.0 : jas_num(rms, 0.0);
-  sp->speed_min = jas_num(jget(checks, "speed_min"), 0.0);
-  jval *ss = jget(checks, "save_state_roundtrip");
+  sp->speed_min = jas_num(jget(ch, "speed_min"), 0.0);
+  jval *ss = jget(ch, "save_state_roundtrip");
   sp->save_state_na = ss && ss->type == J_STR && !strcmp(ss->str, "n/a");
   sp->save_state = !sp->save_state_na && jas_bool(ss, false);
-  jval *bs = jget(checks, "battery_save_roundtrip");
+  jval *bs = jget(ch, "battery_save_roundtrip");
   sp->battery_na = bs && bs->type == J_STR && !strcmp(bs->str, "n/a");
   sp->battery_save = !sp->battery_na && jas_bool(bs, false);
-  jval *ff = jget(checks, "fast_forward");
+  jval *ff = jget(ch, "fast_forward");
   sp->ff2 = jas_num(jget(ff, "2x"), 0.0);
   sp->ff4 = jas_num(jget(ff, "4x"), 0.0);
-  jval *ch = jget(checks, "cheat");
-  if (ch && ch->type == J_BOOL) sp->cheat = ch->b ? 2 : 0;
-  else if (ch && ch->type == J_STR && !strcmp(ch->str, "optional")) sp->cheat = 1;
+  jval *chv = jget(ch, "cheat");
+  if (chv && chv->type == J_BOOL) sp->cheat = chv->b ? 2 : 0;
+  else if (chv && chv->type == J_STR && !strcmp(chv->str, "optional")) sp->cheat = 1;
   /* false and "n/a" both leave cheat at 0 (skip). */
+  sp->reset = jas_bool(jget(ch, "reset"), false);
+  jval *oc = jget(ch, "option_change");
+  if (oc && oc->type == J_OBJ) {
+    sp->option_change = true;
+    snprintf(sp->option_key, sizeof(sp->option_key), "%s", jas_str(jget(oc, "key"), ""));
+    snprintf(sp->option_value, sizeof(sp->option_value), "%s", jas_str(jget(oc, "from"), ""));
+    snprintf(sp->option_value2, sizeof(sp->option_value2), "%s", jas_str(jget(oc, "to"), ""));
+  } else {
+    sp->option_change = jas_bool(oc, false);
+  }
+  sp->save_cycles = jas_bool(jget(ch, "save_cycles"), false);
 
   jfree(root);
   return true;
@@ -1194,6 +1241,193 @@ static int check_cheat(const context_t *ctx, result_t *r) {
   return 0;
 }
 
+/* Reset (LP-116): a soft reset must return the core to its just-booted state.
+ * The check runs N frames in a fresh session for the reference picture, then
+ * runs N frames, resets, runs N more in the same session: the last frame must
+ * match the reference. A core that ignores retro_reset (or resets only part of
+ * its state) keeps running forward and is caught. */
+static int check_reset(const context_t *ctx, result_t *r) {
+  if (!ctx->spec->reset) {
+    r->reset_verdict = "SKIP";
+    return 0;
+  }
+  int frames = ctx->spec->frames < 120 ? ctx->spec->frames : 120;
+  char fresh[65] = {0}, after_reset[65] = {0};
+  for (int pass = 0; pass < 2; pass++) {
+    int rc = 0;
+    ezcore_session *s = open_session(ctx, &rc);
+    if (!s) {
+      r->reset_verdict = "FAIL";
+      r->reset_reason = "session could not be opened";
+      return rc;
+    }
+    unsigned prev_keys[MAX_KEYS] = {0};
+    for (int i = 0; i < frames; i++) {
+      apply_input(s, &ctx->input[i], prev_keys);
+      ezcore_run_frame(s);
+      int16_t sink[AUDIO_BUF_FRAMES * 2];
+      ezcore_audio_drain(s, sink, AUDIO_BUF_FRAMES);
+    }
+    if (pass == 1) {
+      ezcore_reset(s);
+      for (int i = 0; i < frames; i++) {
+        apply_input(s, &ctx->input[i], prev_keys);
+        ezcore_run_frame(s);
+        int16_t sink[AUDIO_BUF_FRAMES * 2];
+        ezcore_audio_drain(s, sink, AUDIO_BUF_FRAMES);
+      }
+    }
+    frame_digest(s, pass == 0 ? fresh : after_reset, NULL);
+    ezcore_unload(s);
+  }
+  if (!fresh[0] || !after_reset[0]) {
+    r->reset_verdict = "FAIL";
+    r->reset_reason = "no frame pixels";
+    return 0;
+  }
+  bool same = strcmp(fresh, after_reset) == 0;
+  r->reset_verdict = same ? "PASS" : "FAIL";
+  if (!same) r->reset_reason = "the frames after reset differ from a fresh session";
+  return 0;
+}
+
+/* Core option (LP-116): a value set through the runtime must reach the core.
+ * The spec names the option and its two values; a core that caches its options
+ * at load time and never reads GET_VARIABLE_UPDATE keeps the old picture. */
+static int check_option_change(const context_t *ctx, result_t *r) {
+  if (!ctx->spec->option_change) {
+    r->option_verdict = "SKIP";
+    return 0;
+  }
+  int frames = ctx->spec->frames < 120 ? ctx->spec->frames : 120;
+  int probe = frames / 2;
+  char first[65] = {0}, second[65] = {0};
+  const char *values[2] = {ctx->spec->option_value, ctx->spec->option_value2};
+  if (!ctx->spec->option_key[0] || !values[0][0] || !values[1][0]) {
+    r->option_verdict = "FAIL";
+    r->option_reason = "spec names no option key or value";
+    return 0;
+  }
+  for (int pass = 0; pass < 2; pass++) {
+    int rc = 0;
+    ezcore_session *s = open_session(ctx, &rc);
+    if (!s) {
+      r->option_verdict = "FAIL";
+      r->option_reason = "session could not be opened";
+      return rc;
+    }
+    if (!ezcore_set_core_option(s, ctx->spec->option_key, values[pass])) {
+      ezcore_unload(s);
+      r->option_verdict = "FAIL";
+      r->option_reason = "the core does not register the option the spec names";
+      return 0;
+    }
+    unsigned prev_keys[MAX_KEYS] = {0};
+    for (int i = 0; i < frames; i++) {
+      apply_input(s, &ctx->input[i], prev_keys);
+      ezcore_run_frame(s);
+      int16_t sink[AUDIO_BUF_FRAMES * 2];
+      ezcore_audio_drain(s, sink, AUDIO_BUF_FRAMES);
+    }
+    frame_digest(s, pass == 0 ? first : second, NULL);
+    ezcore_unload(s);
+  }
+  if (!first[0] || !second[0]) {
+    r->option_verdict = "FAIL";
+    r->option_reason = "no frame pixels";
+    return 0;
+  }
+  bool changed = strcmp(first, second) != 0;
+  r->option_verdict = changed ? "PASS" : "FAIL";
+  if (!changed) r->option_reason = "changing the option did not change the picture";
+  return 0;
+}
+
+/* Save/load cycles (LP-116): a hundred round trips must leave the emulation
+ * exactly where it was. One snapshot is taken, then loaded and saved again
+ * SAVE_CYCLES times, comparing every frame with the first run's. A core whose
+ * state does not survive a round trip diverges and is caught here rather than
+ * after the player has lost an hour of progress. */
+#define SAVE_CYCLES 100
+
+static int check_save_cycles(const context_t *ctx, result_t *r) {
+  if (!ctx->spec->save_cycles) {
+    r->cycles_verdict = "SKIP";
+    return 0;
+  }
+  int rc = 0;
+  ezcore_session *s = open_session(ctx, &rc);
+  if (!s) {
+    r->cycles_verdict = "FAIL";
+    r->cycles_reason = "session could not be opened";
+    return rc;
+  }
+  unsigned prev_keys[MAX_KEYS] = {0};
+  int warm = ctx->spec->frames < 30 ? ctx->spec->frames : 30;
+  for (int i = 0; i < warm; i++) {
+    apply_input(s, &ctx->input[i], prev_keys);
+    ezcore_run_frame(s);
+  }
+  size_t size = ezcore_serialize_size(s);
+  if (!size) {
+    ezcore_unload(s);
+    r->cycles_verdict = "FAIL";
+    r->cycles_reason = "the core has no save states";
+    return 0;
+  }
+  void *snap = malloc(size);
+  void *again = malloc(size);
+  if (!snap || !again) {
+    free(snap);
+    free(again);
+    ezcore_unload(s);
+    r->cycles_verdict = "FAIL";
+    r->cycles_reason = "out of memory for a save state";
+    return 10;
+  }
+  if (!ezcore_serialize(s, snap, size)) {
+    free(snap);
+    free(again);
+    ezcore_unload(s);
+    r->cycles_verdict = "FAIL";
+    r->cycles_reason = "retro_serialize() failed";
+    return 0;
+  }
+  /* The reference frames: the next window, run once from the snapshot. */
+  char reference[SAVE_CYCLES_WINDOW * 65];
+  memset(reference, 0, sizeof(reference));
+  for (int i = 0; i < SAVE_CYCLES_WINDOW; i++) {
+    apply_input(s, &ctx->input[(warm + i) % ctx->spec->frames], prev_keys);
+    ezcore_run_frame(s);
+    frame_digest(s, reference + (size_t)i * 65, NULL);
+  }
+  int mismatches = 0;
+  for (int cycle = 0; cycle < SAVE_CYCLES; cycle++) {
+    if (!ezcore_unserialize(s, snap, size) || !ezcore_serialize(s, again, size)) {
+      mismatches++;
+      break;
+    }
+    memcpy(snap, again, size);
+    unsigned keys[MAX_KEYS] = {0};
+    for (int i = 0; i < SAVE_CYCLES_WINDOW; i++) {
+      apply_input(s, &ctx->input[(warm + i) % ctx->spec->frames], keys);
+      ezcore_run_frame(s);
+      char digest[65];
+      if (!frame_digest(s, digest, NULL) ||
+          strcmp(digest, reference + (size_t)i * 65))
+        mismatches++;
+    }
+  }
+  free(snap);
+  free(again);
+  ezcore_unload(s);
+  r->cycles_done = SAVE_CYCLES;
+  r->cycles_mismatches = mismatches;
+  r->cycles_verdict = mismatches ? "FAIL" : "PASS";
+  if (mismatches) r->cycles_reason = "a replayed frame differed after save and load";
+  return 0;
+}
+
 static void compute_verdicts(const spec_t *sp, result_t *r) {
   /* README: every event must change the frame AND both frames around it must
    * clear the colour floor. */
@@ -1220,10 +1454,14 @@ static void compute_verdicts(const spec_t *sp, result_t *r) {
   else r->v_ff = (!strcmp(ff_verdict(r->ff2, sp->ff2), "PASS") &&
                   !strcmp(ff_verdict(r->ff4, sp->ff4), "PASS")) ? "PASS" : "FAIL";
   r->v_cheat = r->cheat_verdict ? r->cheat_verdict : "SKIP";
+  r->v_reset = r->reset_verdict ? r->reset_verdict : "SKIP";
+  r->v_option = r->option_verdict ? r->option_verdict : "SKIP";
+  r->v_cycles = r->cycles_verdict ? r->cycles_verdict : "SKIP";
 
   bool fail = false;
   const char *vs[] = {r->v_video, r->v_colours, r->v_audio, r->v_speed,
-                      r->v_save, r->v_battery, r->v_ff, r->v_cheat};
+                      r->v_save, r->v_battery, r->v_ff, r->v_cheat,
+                      r->v_reset, r->v_option, r->v_cycles};
   for (size_t i = 0; i < sizeof(vs) / sizeof(vs[0]); i++)
     if (vs[i] && !strcmp(vs[i], "FAIL")) fail = true;
   r->verdict = fail ? "FAIL" : "PASS";
@@ -1300,15 +1538,30 @@ static void print_result(FILE *o, const result_t *r) {
           r->cheat_memory_written ? "true" : "false",
           r->cheat_frame_changed ? "true" : "false");
   jout_string(o, r->cheat_reason ? r->cheat_reason : "");
-  fprintf(o, "},\n  \"fast_forward\": {\"2x\": %.4f, \"4x\": %.4f, \"verdict\": ",
-          r->ff2, r->ff4);
+  fputs("},\n  \"reset\": {\"verdict\": ", o);
+  jout_string(o, r->reset_verdict ? r->reset_verdict : "SKIP");
+  fputs(", \"reason\": ", o);
+  jout_string(o, r->reset_reason ? r->reset_reason : "");
+  fputs("},\n  \"option_change\": {\"verdict\": ", o);
+  jout_string(o, r->option_verdict ? r->option_verdict : "SKIP");
+  fputs(", \"reason\": ", o);
+  jout_string(o, r->option_reason ? r->option_reason : "");
+  fprintf(o, "},\n  \"save_cycles\": {\"verdict\": ");
+  jout_string(o, r->cycles_verdict ? r->cycles_verdict : "SKIP");
+  fprintf(o, ", \"cycles\": %d, \"mismatches\": %d, \"reason\": ",
+          r->cycles_done, r->cycles_mismatches);
+  jout_string(o, r->cycles_reason ? r->cycles_reason : "");
+  fputs("},\n  \"fast_forward\": {\"2x\": ", o);
+  fprintf(o, "%.4f, \"4x\": %.4f, \"verdict\": ", r->ff2, r->ff4);
   jout_string(o, r->v_ff ? r->v_ff : "SKIP");
   fputs("},\n  \"checks\": {", o);
   const char *names[] = {"video_changes_after_input", "min_colours", "audio_rms",
                          "speed", "save_state_roundtrip", "battery_save_roundtrip",
-                         "fast_forward", "cheat"};
+                         "fast_forward", "cheat", "reset", "option_change",
+                         "save_cycles"};
   const char *vals[] = {r->v_video, r->v_colours, r->v_audio, r->v_speed,
-                        r->v_save, r->v_battery, r->v_ff, r->v_cheat};
+                        r->v_save, r->v_battery, r->v_ff, r->v_cheat,
+                        r->v_reset, r->v_option, r->v_cycles};
   for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
     fprintf(o, "%s\n    ", i ? "," : "");
     jout(o, names[i], vals[i] ? vals[i] : "SKIP");
@@ -1333,6 +1586,9 @@ static int do_work(const context_t *ctx, result_t *r, FILE *out) {
   }
   check_battery(ctx, r);
   check_cheat(ctx, r);
+  check_reset(ctx, r);
+  check_option_change(ctx, r);
+  check_save_cycles(ctx, r);
   compute_verdicts(ctx->spec, r);
   print_result(out, r);
   return r->exit_code;

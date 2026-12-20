@@ -90,6 +90,9 @@ static unsigned char g_legacy_sram[4096];
 static double g_reported_sample_rate = (double)(SYNTH_CLOCK_RATE / 2u);
 #endif
 
+/* Declared before render_frame, which reads the option value through it. */
+static retro_environment_t       env_cb;
+
 static void render_frame(uint32_t *buf) {
     uint8_t r = (uint8_t)(g_state.frame_counter & 0xFF);
     uint8_t g = (uint8_t)((g_state.frame_counter / 2) & 0x3F);
@@ -100,6 +103,18 @@ static void render_frame(uint32_t *buf) {
     for (int i = 0; i < FRAME_CAP; i++) {
         buf[i] = pixel;
     }
+#if defined(EZCORE_SYNTH_OPTION_TINT)
+    /* The option's live value, read every frame through GET_VARIABLE, so a
+     * frontend that only stores a new value fails this gate and one that hands
+     * it to the core passes. */
+    if (env_cb) {
+        struct retro_variable var = {"tint", NULL};
+        if (env_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value &&
+            !strcmp(var.value, "on")) {
+            for (int i = 0; i < FRAME_CAP; i++) buf[i] ^= 0x00FF00FFu;
+        }
+    }
+#endif
 #if defined(EZCORE_SYNTH_VOLATILE_FRAME)
     if (g_volatile_frame_after_load) {
         buf[0] ^= 1u;
@@ -119,7 +134,6 @@ static retro_audio_sample_t      audio_sample_cb;
 static retro_audio_sample_batch_t audio_batch_cb;
 static retro_input_poll_t        input_poll_cb;
 static retro_input_state_t       input_state_cb;
-static retro_environment_t       env_cb;
 
 void retro_init(void) {
     g_cheat_reset_seen = false;
@@ -170,6 +184,24 @@ void retro_set_environment(retro_environment_t cb) {
         enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
         env_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt);
     }
+#if defined(EZCORE_SYNTH_OPTION_TINT)
+    /* One boolean option whose value tints every frame, so a frontend that
+     * changes it and a core that reads the change can be told apart by the
+     * picture alone. */
+    static struct retro_core_option_v2_definition defs[] = {
+        {
+            .key = "tint",
+            .desc = "Tint",
+            .values = {{"off", "Off"}, {"on", "On"}, {NULL, NULL}},
+            .default_value = "off",
+        },
+        {NULL},
+    };
+    static struct retro_core_options_v2 v2 = {NULL, defs};
+    if (env_cb(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, NULL)) {
+        env_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &v2);
+    }
+#endif
 }
 
 void retro_set_video_refresh(retro_video_refresh_t cb) { video_cb = cb; }
@@ -296,6 +328,11 @@ void retro_reset(void) {
     g_state.audio_sample_counter = 0;
     g_cheat_reset_seen = false;
     g_cheat_set_seen = false;
+#if defined(EZCORE_SYNTH_RESET_IGNORED)
+    /* A core that accepts the call and does nothing: the play harness's reset
+     * gate must notice that the picture never restarted. */
+    g_state.frame_counter = 1000;
+#endif
 }
 
 /* Only compiled into the EZCORE_SYNTH_ALL_PORTS variant. Reads two buttons

@@ -329,6 +329,52 @@ target_compile_definitions(synth_legacy_sram_libretro PRIVATE
 target_include_directories(synth_legacy_sram_libretro PRIVATE
   ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
+# A core that writes its own files into whichever system and save directories
+# the frontend answers with. The test runs it from an empty working directory
+# and fails if anything appears there, which is what a frontend that declines
+# those queries (or answers ".") would cause.
+add_library(synth_write_dirs_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_write_dirs_libretro PRIVATE
+  EZCORE_SYNTH_WRITE_DIRS
+)
+target_include_directories(synth_write_dirs_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_write_dirs_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
+# A core that ignores retro_reset: the reset gate must fail on it, or the gate
+# proves nothing.
+add_library(synth_reset_ignored_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_reset_ignored_libretro PRIVATE
+  EZCORE_SYNTH_RESET_IGNORED
+)
+target_include_directories(synth_reset_ignored_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_reset_ignored_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
+# A core with one tint option, read every frame: the option-change gate passes
+# on it and must fail on a core that never reads the value.
+add_library(synth_option_tint_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_option_tint_libretro PRIVATE
+  EZCORE_SYNTH_OPTION_TINT
+)
+target_include_directories(synth_option_tint_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_option_tint_libretro PROPERTIES SUFFIX ".dylib")
+endif()
 add_library(synth_legacy_sram_zero_libretro SHARED
   test/synth_core/synth_test_core.c
 )
