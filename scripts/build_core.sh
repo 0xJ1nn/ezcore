@@ -273,7 +273,9 @@ build_realmode() {
   # (OUTNAME .so, env CXX honored) is used instead of the macOS one.
   # STRIP comes from android_toolchain (llvm-strip; host strip can't ELF).
   extra=""
-  [ "$PLATFORM" = android ] && extra="LDLIBS= ISMAC="
+  # LDLIBS= drops -lpthread (bionic libc covers it); the static C++ runtime
+  # replaces libc++_shared.so, which nothing on Android provides.
+  [ "$PLATFORM" = android ] && extra="LDLIBS=-static-libstdc++ ISMAC="
   # shellcheck disable=SC2086
   core_make "$SRC_DIR/dosbox-pure" $extra
   out="dosbox_pure_libretro.$LIB_SUFFIX"
@@ -452,7 +454,16 @@ build_nesbyte() {
   git -C "$SRC_DIR/Mesen" cat-file -e "$NESBYTE_SHA^{commit}" 2>/dev/null \
     || git -C "$SRC_DIR/Mesen" fetch --depth 1 origin "$NESBYTE_SHA"
   git -C "$SRC_DIR/Mesen" checkout -q --detach "$NESBYTE_SHA"
-  core_make "$SRC_DIR/Mesen/Libretro"
+  # Android ships no C++ runtime of its own: link it statically so the core
+  # does not depend on libc++_shared.so, which nothing provides there. In the
+  # linker flags, not on the make command line, which would replace the
+  # makefile's own $(SHARED).
+  local extra=()
+  if [ "$PLATFORM" = android ]; then
+    export LDFLAGS="${LDFLAGS:-} -static-libstdc++"
+    extra=(LDFLAGS="$LDFLAGS")
+  fi
+  core_make "$SRC_DIR/Mesen/Libretro" ${extra[@]+"${extra[@]}"}
   out="mesen_libretro.$LIB_SUFFIX"
   [ "$PLATFORM" = ios ] && out="mesen_libretro_ios.dylib"
   stage nesbyte "$SRC_DIR/Mesen/Libretro/$out"
@@ -520,6 +531,14 @@ build_cardcon() {
   extra="SYSTEM_ZLIB=1"
   if [ "$PLATFORM" = android ]; then
     export LIBRARY_PATH="$ROOT/scripts/android-stubs${LIBRARY_PATH:+:$LIBRARY_PATH}"
+    # The NDK sysroot has no zlib.pc, so pkg-config returns nothing and the
+    # link misses zlib; name it directly (libz.so ships with Android).
+    extra="$extra LIBS=-lz"
+    # Android ships no C++ runtime of its own: linking it statically keeps
+    # the core free of a libc++_shared.so dependency nothing provides. In the
+    # linker flags rather than on the make command line, which would replace
+    # this makefile's own $(SHARED) (an executable link, missing _start).
+    export LDFLAGS="${LDFLAGS:-} -static-libstdc++"
   fi
   # shellcheck disable=SC2086
   core_make "$SRC_DIR/beetle-pce" $extra
