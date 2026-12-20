@@ -352,12 +352,31 @@ class DriverArgumentTest(unittest.TestCase):
 
     def test_unknown_held_and_undeclared_cores_are_refused(self):
         for cid, reason in (("no-such-core", "no-such-core"),
-                            ("citra_hold", "hold"), ("gw", "ios-arm64")):
-            platform = "ios" if cid == "gw" else "linux"
+                            ("citra_hold", "hold"),
+                            ("geometry1", "ios-arm64")):
+            platform = "ios" if cid == "geometry1" else "linux"
             rc, out = self.quiet(["--platform", platform, "--core", cid,
                                   "--dry-run"])
             self.assertEqual(rc, 2, out)
             self.assertIn(reason, out.lower())
+
+    def test_ios_dry_run_plans_every_ios_core(self):
+        catalog = cb.load_json(cb.CATALOG)
+        recipes = cb.load_recipes(cb.RECIPES)
+        ios = sorted(cid for cid, rec in recipes.items()
+                     if "ios-arm64" in rec.get("platforms", []))
+        self.assertGreaterEqual(len(ios), 16)
+        for cid in ios:
+            with self.subTest(core=cid):
+                # Nothing is downloaded on iOS, whatever the delivery says.
+                self.assertNotEqual(catalog[cid]["delivery"]["ios"], "download")
+                rc, out = self.quiet(["--platform", "ios", "--core", cid,
+                                      "--dry-run"])
+                self.assertEqual(rc, 0, out)
+                self.assertIn(f"dry-run {cid} ios-arm64:", out)
+                self.assertIn(recipes[cid]["pin"], out)
+                self.assertIn(f"{cid}-", out)
+                self.assertNotIn("REFUSED", out)
 
     def test_a_build_choice_is_required(self):
         rc, out = self.quiet(["--platform", "linux", "--dry-run"])
@@ -388,6 +407,31 @@ class DriverArgumentTest(unittest.TestCase):
         self.assertEqual(env["EZCORE_PLATFORM"], "linux")
         self.assertEqual(env["EZCORE_ARCH"], "x64")
         self.assertEqual(env["EZCORE_OUT_DIR"], "out")
+
+
+class FailureReportTest(unittest.TestCase):
+    def test_a_failed_build_shows_the_end_of_its_output(self):
+        # The message also quotes the command, so the script computes its cause.
+        script = 'printf "warning\\n%.0s" $(seq 400); echo "cause $((6 * 7))"; exit 1'
+        with self.assertRaises(cb.BuildError) as caught:
+            cb.checked(cb.run_cmd, ["bash", "-c", script])
+        self.assertIn("cause 42", str(caught.exception))
+
+
+class AndroidToolchainTest(unittest.TestCase):
+    def test_host_packages_are_invisible(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            version = json.loads((ROOT / "toolchain.json").read_text())["ndk"]
+            ndk = Path(tmp) / version
+            (ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin").mkdir(parents=True)
+            script = (
+                f'ROOT="{ROOT}" NDK_VERSION="{version}" ANDROID_NDK_HOME="{ndk}"; '
+                f'eval "$(sed -n "/^android_toolchain()/,/^}}/p" "{ROOT}/scripts/core_platform.sh")"; '
+                'android_toolchain && printenv PKG_CONFIG_LIBDIR'
+            )
+            found = cb.run_cmd(["bash", "-c", script])
+            self.assertEqual(found.returncode, 0, found.stderr)
+            self.assertTrue(found.stdout.startswith(str(ndk)), found.stdout)
 
 
 class PackagingTest(unittest.TestCase):

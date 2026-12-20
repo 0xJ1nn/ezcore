@@ -3,6 +3,8 @@
 """Checks for the upstream sources named by the core build script."""
 from __future__ import annotations
 
+import importlib.util
+import json
 import re
 import subprocess
 import unittest
@@ -10,6 +12,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "build_core.sh"
+
+_spec = importlib.util.spec_from_file_location(
+    "corebuild", ROOT / "scripts" / "corebuild.py")
+corebuild = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(corebuild)
 
 
 def script_text() -> str:
@@ -21,18 +28,25 @@ def clone_urls(text: str) -> list[str]:
 
 
 def function_body(text: str, name: str) -> str:
-    start = re.search(rf"^{re.escape(name)}\(\)\s*\{{", text, re.MULTILINE)
+    """One top-level shell function, from its definition to the next `^}`.
+
+    The recipes embed Python heredocs whose braces would defeat a brace
+    counter, so this keys on the layout the file actually uses: every
+    multi-line function closes with `}` at column 0, and a one-line function
+    closes on its own line.
+    """
+    start = re.search(rf"^{re.escape(name)}\(\)\s*\{{\s*", text, re.MULTILINE)
     if start is None:
         return ""
-    depth = 0
-    for index in range(start.end() - 1, len(text)):
-        if text[index] == "{":
-            depth += 1
-        elif text[index] == "}":
-            depth -= 1
-            if depth == 0:
-                return text[start.start():index + 1]
-    return ""
+    first_line_end = text.find("\n", start.end())
+    inline = text.find("}", start.end(),
+                       first_line_end if first_line_end >= 0 else len(text))
+    if inline >= 0:
+        return text[start.start():inline + 1]
+    end = re.search(r"^\}$", text[start.end():], re.MULTILINE)
+    if end is None:
+        return ""
+    return text[start.start():start.end() + end.start() + 1]
 
 
 class BuildCoreRecipeTest(unittest.TestCase):
@@ -91,6 +105,94 @@ class BuildCoreRecipeTest(unittest.TestCase):
         urls = clone_urls(text)
         self.assertFalse([url for url in urls if "_hold" in url],
                          "a held core has a build source")
+
+    def test_every_ios_core_stages_a_dylib_with_its_strip(self):
+        """A recipe's iOS output is what its build function actually stages."""
+        text = script_text()
+        recipes = ROOT / "cores"
+        ios = 0
+        for path in sorted(recipes.glob("*/recipe.json")):
+            rec = json.loads(path.read_text(encoding="utf-8"))
+            if "ios-arm64" not in rec.get("platforms", []):
+                continue
+            ios += 1
+            cid = rec["id"]
+            with self.subTest(core=cid):
+                out = rec["outputs"]["ios-arm64"]
+                self.assertTrue(out.endswith(".dylib"), out)
+                self.assertEqual(rec["strip"]["ios-arm64"], "strip -x")
+                body = function_body(text, f"build_{cid}")
+                self.assertTrue(body, f"no build_{cid}()")
+                self.assertNotIn("unverified ", body,
+                                 "an iOS core must not be an unverified stub")
+                self.assertIn(Path(out).stem, body,
+                              "the recipe's iOS output is not what the "
+                              "function stages")
+        self.assertGreaterEqual(ios, 16)
+
+    def test_ios_make_arguments_override_the_upstream_makefile(self):
+        """The iOS compiler and floor are command-line assignments.
+
+        Most libretro makefiles assign CC/CXX unconditionally in their iOS
+        block, so only a command-line assignment wins without editing the
+        upstream source. The same arguments carry the pinned deployment floor.
+        """
+        text = script_text()
+        body = function_body(text, "core_make")
+        self.assertTrue(body)
+        self.assertIn('if [ "$PLATFORM" = ios ]; then', body)
+        self.assertIn('CC="clang -arch $ARCH -isysroot $IOSSDK '
+                      '-miphoneos-version-min=$IOS_MINOS"', body)
+        self.assertIn('CXX="clang++ -arch $ARCH -isysroot $IOSSDK '
+                      '-miphoneos-version-min=$IOS_MINOS"', body)
+        self.assertIn('"$@" ${iosargs[@]+"${iosargs[@]}"}', body)
+
+    def test_the_ios_floor_is_one_pin(self):
+        """No build leg restates the deployment target as a literal."""
+        floor = json.loads((ROOT / "toolchain.json").read_text(
+            encoding="utf-8"))["ios_deployment_target"]
+        self.assertRegex(floor, r"^\d+\.\d+$")
+        literal = re.compile(rf"(iphoneos-version-min=|OSX_DEPLOYMENT_TARGET=)"
+                             rf"{re.escape(floor)}")
+        for path in [ROOT / "scripts" / "build_core.sh",
+                     ROOT / "scripts" / "core_platform.sh",
+                     ROOT / "scripts" / "ios_frameworks.sh",
+                     ROOT / "scripts" / "build_runtime.sh"]:
+            with self.subTest(path=path.name):
+                self.assertIsNone(literal.search(path.read_text(encoding="utf-8")),
+                                  "restates the pinned iOS floor")
+
+    def test_every_core_bundled_on_ios_has_an_ios_build_path(self):
+        """The catalog's iOS column is only honest if each core can be built."""
+        catalog = json.loads((ROOT / "cores" / "catalog.json")
+                             .read_text(encoding="utf-8"))
+        lock = json.loads((ROOT / "cores" / "lock.json").read_text(encoding="utf-8"))
+        toolchain = json.loads((ROOT / "toolchain.json").read_text(encoding="utf-8"))
+        recipes = {json.loads(p.read_text(encoding="utf-8"))["id"]: p
+                   for p in (ROOT / "cores").glob("*/recipe.json")}
+        bundled = sorted(cid for cid, m in catalog.items()
+                         if (m.get("delivery") or {}).get("ios") == "bundled")
+        self.assertGreaterEqual(len(bundled), 16)
+        for cid in bundled:
+            with self.subTest(core=cid):
+                self.assertIn(cid, recipes, "no recipe for a bundled iOS core")
+                rec = json.loads(recipes[cid].read_text(encoding="utf-8"))
+                reason = (rec.get("unavailable_targets") or {}).get("ios-arm64")
+                if reason is not None:
+                    # A recorded gap, not a hidden one: the reason is a
+                    # sentence and the driver refuses the target loudly.
+                    self.assertRegex(reason, r"^[a-z].*[a-z)]$")
+                    self.assertNotIn("ios-arm64", rec.get("platforms", []))
+                    problems = corebuild.validate_recipe(
+                        rec, lock, catalog, toolchain, "ios-arm64")
+                    self.assertTrue(
+                        any(f"{cid}: ios-arm64 is not buildable: {reason}" == p
+                            for p in problems),
+                        f"the driver does not refuse it: {problems}")
+                    continue
+                self.assertIn("ios-arm64", rec.get("platforms", []))
+                self.assertIn("ios-arm64", rec.get("outputs", {}))
+                self.assertIn("ios-arm64", rec.get("strip", {}))
 
 
 class BuildCoreRecipeResolutionTest(unittest.TestCase):

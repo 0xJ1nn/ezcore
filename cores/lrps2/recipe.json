@@ -16,9 +16,7 @@
   "hooks": [],
   "id": "lrps2",
   "license_files": [
-    "LICENSE",
-    "COPYING",
-    "LICENSE.md"
+    "COPYING.GPLv3"
   ],
   "outputs": {
     "android-arm64": "pcsx2_libretro.so",

@@ -14,9 +14,7 @@
   "hooks": [],
   "id": "joystick",
   "license_files": [
-    "LICENSE",
-    "COPYING",
-    "LICENSE.md"
+    "License.txt"
   ],
   "outputs": {
     "android-arm64": "stella2023_libretro.so",
