@@ -185,7 +185,9 @@ it refuses to serialize until a program runs, so no frame was kept.
 The same tier means different evidence on the other targets: Android cells
 are ELF and symbol checks on the built arm64 artifacts, with no on-device core
 run recorded here; iOS cells are dated build evidence with no current
-`ios-arm64` artifact pins; Windows x64 has no per-core boot evidence. A core
+`ios-arm64` artifact pins; Windows x64 has no per-core boot evidence, and a
+Windows DLL cross-built on Linux is checked as a PE image only (machine type,
+exports, imports), never loaded. A core
 result on one target proves that target alone. [`MATRIX.md`](MATRIX.md) is the
 per-core record; read it before quoting a tier as proven on any platform.
 
