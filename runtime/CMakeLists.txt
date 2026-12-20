@@ -104,6 +104,14 @@ if(MSVC)
 else()
   target_link_libraries(ezcore_runtime PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
 endif()
+if(MINGW)
+  # Threads is libwinpthread on a MinGW target, and it also carries
+  # clock_gettime/nanosleep, which the C library does not. A shared library
+  # records its dependencies in the import table, so the executables that link
+  # it need it named too, or they fail at link with clock_gettime64 and
+  # nanosleep64 undefined.
+  target_link_libraries(ezcore_runtime PUBLIC Threads::Threads)
+endif()
 if(APPLE)
   set_target_properties(ezcore_runtime PROPERTIES SUFFIX ".dylib")
 endif()
