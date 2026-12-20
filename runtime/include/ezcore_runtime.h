@@ -293,6 +293,20 @@ size_t ezcore_serialize_size(ezcore_session *s);
 bool ezcore_serialize(ezcore_session *s, void *out, size_t size);
 bool ezcore_unserialize(ezcore_session *s, const void *data, size_t size);
 
+/* Serialization quirks the core declared through
+ * RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS and this host kept. Bit values
+ * are libretro's RETRO_SERIALIZATION_QUIRK_*: INCOMPLETE (the state works for
+ * save/load but not frame-exact netplay), MUST_INITIALIZE (the first size may
+ * be 0), CORE_VARIABLE_SIZE and FRONT_VARIABLE_SIZE (the size may change
+ * within a session).
+ *
+ * SINGLE_SESSION, ENDIAN_DEPENDENT and PLATFORM_DEPENDENT are never reported:
+ * this host writes states to disk for a later session, possibly on another
+ * machine, so a state carrying those quirks cannot be exported. The app must
+ * refuse to save one rather than store bytes that would load as corruption.
+ * Returns 0 for a session with no game, or a core that declared nothing. */
+uint64_t ezcore_serialization_flags(ezcore_session *s);
+
 /* --- Core Options & Capability Surface ---
  * The runtime stores deep copies of everything the core hands to
  * env_cb via the libretro environment calls below.  Strings originate

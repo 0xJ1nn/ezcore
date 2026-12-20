@@ -441,6 +441,39 @@ if(APPLE)
   set_target_properties(synth_write_dirs_libretro PROPERTIES SUFFIX ".dylib")
 endif()
 
+# A core that declares serialization quirks (some of which no disk-writing
+# host may honour) and asks which savestate context it is in. The test checks
+# that the unhonourable flags come back cleared, the honourable ones kept, and
+# the context answered as NORMAL.
+add_library(synth_quirks_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_quirks_libretro PRIVATE
+  EZCORE_SYNTH_QUIRKS
+)
+target_include_directories(synth_quirks_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_quirks_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
+# A core that saves by file into GET_SAVE_DIRECTORY and exposes no SAVE_RAM
+# memory at all, like the SNES core with its .srm. The runtime must give it a
+# per-game folder, persist what it wrote, and restore it on the next load.
+add_library(synth_file_save_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_file_save_libretro PRIVATE
+  EZCORE_SYNTH_FILE_SAVE
+)
+target_include_directories(synth_file_save_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_file_save_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
 # --- Synthetic core that exercises core-options & capability env calls ---
 add_library(synth_options_libretro SHARED
   test/synth_core/synth_options_core.c
@@ -687,6 +720,26 @@ add_dependencies(test_dirs synth_write_dirs_libretro)
 add_test(NAME core_dirs COMMAND test_dirs
          $<TARGET_FILE:synth_write_dirs_libretro>
          ${CMAKE_BINARY_DIR}/core_dirs_work)
+
+# Save-state contract: the quirks a core declares come back with only the
+# flags this host can honour kept, and the savestate context is answered.
+add_executable(test_savestate_contract test/test_savestate_contract.c)
+target_include_directories(test_savestate_contract PRIVATE include)
+target_link_libraries(test_savestate_contract PRIVATE ezcore_runtime)
+add_dependencies(test_savestate_contract synth_quirks_libretro)
+add_test(NAME savestate_contract COMMAND test_savestate_contract
+         $<TARGET_FILE:synth_quirks_libretro>
+         ${CMAKE_BINARY_DIR}/savestate_contract_work)
+
+# A core that saves by file: its per-game save directory persists across
+# sessions, and its files come back on the next load.
+add_executable(test_file_battery test/test_file_battery.c)
+target_include_directories(test_file_battery PRIVATE include)
+target_link_libraries(test_file_battery PRIVATE ezcore_runtime)
+add_dependencies(test_file_battery synth_file_save_libretro)
+add_test(NAME file_battery COMMAND test_file_battery
+         $<TARGET_FILE:synth_file_save_libretro>
+         ${CMAKE_BINARY_DIR}/file_battery_work)
 
 # The frontend must answer GET_TARGET_SAMPLE_RATE. A core that asks and is
 # refused reports its own crystal rate, which for one real core was 2097152 Hz:

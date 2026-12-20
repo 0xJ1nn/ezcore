@@ -34,6 +34,8 @@
 #if defined(_WIN32)
 #include <direct.h>
 #else
+#include <dirent.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -150,6 +152,16 @@ struct ezcore_session {
    * location and the save directory in ezcore_load_game. Empty means no
    * persistence (no save directory, or content loaded without a path). */
   char save_path[1024];
+  /* The per-game save directory handed to the core (GET_SAVE_DIRECTORY).
+   * Cores that save by file -- most SNES cores write <game>.srm there and
+   * return no SAVE_RAM memory -- put their files in it, so it is one folder
+   * per game inside the host's save location, and its files are backed up
+   * exactly like the memory-interface save above. */
+  char game_save_dir[1024];
+  /* What the core told us through SET_SERIALIZATION_QUIRKS, as flags it
+   * asked for that this host can honour or must refuse. See
+   * ezcore_serialization_flags. */
+  uint64_t serialization_quirks;
   bool game_loaded;
   bool inited;
   /* Content mapped from disk by ezcore_load_game_from_file, kept until
@@ -198,7 +210,13 @@ static ezcore_session *g_active = NULL;
 /* ---- environment / callbacks (minimal v0 set; extended per TODO) ---- */
 
 static char g_system_dir[1024] = {0};
+/* The host's save location, as configured by ezcore_set_dirs, and a scratch
+ * copy of the answer last given to a core. They are separate on purpose: a
+ * core's GET_SAVE_DIRECTORY answer is per game, and writing it back over the
+ * configured location would make every later game's save land in the first
+ * game's folder. */
 static char g_save_dir[1024] = {0};
+static char g_save_answer[1024] = {0};
 
 /* Rate the host's audio device runs at, in Hz. This is what a core is told
  * when it asks for the frontend's target rate, so it can resample its own
@@ -429,6 +447,65 @@ static void ezcore_save_path_for(char *out, size_t out_len, const char *rom_path
   if (n < 0 || (size_t)n >= out_len) out[0] = '\0';
 }
 
+/* Creates one directory and its parents. Returns false when the path exists
+ * as a file, or cannot be created for want of permission. */
+static bool ezcore_make_dirs(const char *path) {
+  if (!path[0]) return false;
+  char buf[1200];
+  int n = snprintf(buf, sizeof(buf), "%s", path);
+  if (n < 0 || (size_t)n >= sizeof(buf)) return false;
+  for (char *p = buf + 1; *p; p++) {
+    if (*p != '/' && *p != '\\') continue;
+    char sep = *p;
+    *p = '\0';
+#if defined(_WIN32)
+    _mkdir(buf);
+#else
+    mkdir(buf, 0755);
+#endif
+    *p = sep;
+  }
+#if defined(_WIN32)
+  _mkdir(buf);
+#else
+  mkdir(buf, 0755);
+#endif
+  /* Existing is success: callers only care that the folder is there. */
+#if defined(_WIN32)
+  struct _stat st;
+  return _stat(buf, &st) == 0 && (st.st_mode & _S_IFDIR);
+#else
+  struct stat st;
+  return stat(buf, &st) == 0 && S_ISDIR(st.st_mode);
+#endif
+}
+
+/* The save directory a core is given: one folder per game inside the host's
+ * save location, named after the content the same way its battery file is.
+ * Cores that save by file (the SNES core writes <game>.srm) put everything
+ * there, so two games never share a file name and the whole folder is what a
+ * backup copies. Empty when no save directory is configured, which leaves
+ * GET_SAVE_DIRECTORY answering with the working directory, as before. */
+static void ezcore_game_save_dir_for(char *out, size_t out_len,
+                                     const char *rom_path) {
+  out[0] = '\0';
+  if (!rom_path || !rom_path[0] || !g_save_dir[0]) return;
+  const char *base = rom_path;
+  for (const char *p = rom_path; *p; p++)
+    if (*p == '/' || *p == '\\') base = p + 1;
+  if (!base[0]) return;
+  size_t stem = strlen(base);
+  for (size_t i = stem; i > 0; i--) {
+    if (base[i - 1] == '.') {
+      if (i > 1) stem = i - 1;
+      break;
+    }
+  }
+  if (stem > 200) stem = 200;
+  int n = snprintf(out, out_len, "%s/%.*s", g_save_dir, (int)stem, base);
+  if (n < 0 || (size_t)n >= out_len) out[0] = '\0';
+}
+
 /* The session's battery-backed region, through whichever interface the core
  * offers: the legacy pair is the documented battery path, and a core that
  * only flags a memory descriptor keeps its save there instead. Callers own
@@ -498,6 +575,261 @@ static void ezcore_battery_write(const char *path, const unsigned char *data,
     remove(tmp);
     emit_log(3, "[ezcore] cannot write battery save: %s\n", path);
   }
+}
+
+/* ---- File-based battery saves ------------------------------------------
+ *
+ * Some cores keep no SAVE_RAM region at all: they answer GET_SAVE_DIRECTORY
+ * and write their own save file into it (<game>.srm is the usual name). The
+ * frontend cannot see those bytes in memory, so the folder is what it backs
+ * up: when the core unloads, every file it left there is packed into the
+ * host's battery file, and before the next load that file is unpacked back.
+ *
+ * A packed file is a plain sequence of records -- a 32-bit name length, the
+ * name, a 64-bit size, the bytes -- little-endian, so the archive can be
+ * inspected without this code. Anything that does not parse exactly to the
+ * end is ignored whole: a damaged archive must never leave a half save.
+ */
+
+#define EZCORE_SAVE_ARCHIVE_MAX (16u * 1024u * 1024u)
+/* One archive holds a save folder, not a file system: 64 members is already
+ * generous for a core that writes its srm plus a config. */
+#define EZCORE_SAVE_ARCHIVE_MEMBERS 64
+#define EZCORE_SAVE_NAME_MAX 200
+
+typedef struct {
+  char name[EZCORE_SAVE_NAME_MAX + 1];
+  unsigned char *data;
+  size_t len;
+} save_member;
+
+static bool read_exact(FILE *f, void *buf, size_t len) {
+  return len == 0 || fread(buf, 1, len, f) == len;
+}
+
+static bool write_exact(FILE *f, const void *buf, size_t len) {
+  return len == 0 || fwrite(buf, 1, len, f) == len;
+}
+
+/* Little-endian on every target, so an archive written on one platform
+ * reads on another -- the same reason save states themselves are portable. */
+static bool write_u32(FILE *f, uint32_t v) {
+  unsigned char b[4] = {(unsigned char)v, (unsigned char)(v >> 8),
+                       (unsigned char)(v >> 16), (unsigned char)(v >> 24)};
+  return write_exact(f, b, 4);
+}
+
+static bool write_u64(FILE *f, uint64_t v) {
+  unsigned char b[8];
+  for (int i = 0; i < 8; i++) b[i] = (unsigned char)(v >> (8 * i));
+  return write_exact(f, b, 8);
+}
+
+static bool read_u32(FILE *f, uint32_t *v) {
+  unsigned char b[4];
+  if (!read_exact(f, b, 4)) return false;
+  *v = (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) |
+       ((uint32_t)b[3] << 24);
+  return true;
+}
+
+static bool read_u64(FILE *f, uint64_t *v) {
+  unsigned char b[8];
+  if (!read_exact(f, b, 8)) return false;
+  *v = 0;
+  for (int i = 7; i >= 0; i--) *v = (*v << 8) | b[i];
+  return true;
+}
+
+static void free_members(save_member *m, unsigned count) {
+  for (unsigned i = 0; i < count; i++) free(m[i].data);
+}
+
+/* Reads one archive into memory. False on any malformed record, a member
+ * larger than the ceiling, or trailing bytes after the last member -- an
+ * archive this function did not write is not one to trust with a save. */
+static bool read_archive(const char *archive, save_member *out, unsigned *count) {
+  FILE *f = fopen(archive, "rb");
+  if (!f) return false;
+  unsigned n = 0;
+  bool ok = true;
+  uint64_t total = 0;
+  while (ok) {
+    uint32_t name_len = 0;
+    if (!read_u32(f, &name_len)) {
+      ok = feof(f) != 0; /* a clean end; a short read mid-record is not */
+      break;
+    }
+    if (name_len == 0 || name_len > EZCORE_SAVE_NAME_MAX ||
+        n >= EZCORE_SAVE_ARCHIVE_MEMBERS) {
+      ok = false;
+      break;
+    }
+    if (!read_exact(f, out[n].name, name_len)) { ok = false; break; }
+    out[n].name[name_len] = '\0';
+    if (strchr(out[n].name, '/') || strchr(out[n].name, '\\') ||
+        !strcmp(out[n].name, ".") || !strcmp(out[n].name, "..")) {
+      ok = false;
+      break;
+    }
+    uint64_t size = 0;
+    if (!read_u64(f, &size) || size > EZCORE_SAVE_ARCHIVE_MAX ||
+        total + size > EZCORE_SAVE_ARCHIVE_MAX) {
+      ok = false;
+      break;
+    }
+    total += size;
+    out[n].data = (unsigned char *)malloc(size ? (size_t)size : 1);
+    if (!out[n].data || !read_exact(f, out[n].data, (size_t)size)) {
+      ok = false;
+      break;
+    }
+    out[n].len = (size_t)size;
+    n++;
+  }
+  fclose(f);
+  if (!ok) {
+    free_members(out, n);
+    return false;
+  }
+  *count = n;
+  return n > 0;
+}
+
+/* Every regular file in `dir` becomes one member. Skips directories, the
+ * temporary names this code itself uses, and anything whose name could not be
+ * written back safely. Returns false when the folder is missing, empty or
+ * over the ceiling; the caller then leaves the previous archive in place. */
+static bool collect_members(const char *dir, save_member *out, unsigned *count) {
+  unsigned n = 0;
+  uint64_t total = 0;
+  bool ok = true;
+#if defined(_WIN32)
+  char pattern[1200];
+  snprintf(pattern, sizeof(pattern), "%s\\*", dir);
+  WIN32_FIND_DATAA fd;
+  HANDLE h = FindFirstFileA(pattern, &fd);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  bool more = true;
+  while (ok && more) {
+    const char *name = fd.cFileName;
+    bool is_dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    uint64_t size = ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
+#else
+  DIR *d = opendir(dir);
+  if (!d) return false;
+  struct dirent *ent;
+  while (ok && (ent = readdir(d)) != NULL) {
+    const char *name = ent->d_name;
+    if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+    char full[1200];
+    struct stat st;
+    int m = snprintf(full, sizeof(full), "%s/%s", dir, name);
+    bool is_dir = m <= 0 || (size_t)m >= sizeof(full) || stat(full, &st) != 0 ||
+                  !S_ISREG(st.st_mode);
+    uint64_t size = is_dir ? 0 : (uint64_t)st.st_size;
+#endif
+    size_t name_len = strlen(name);
+    bool usable = !is_dir && name_len > 0 && name_len <= EZCORE_SAVE_NAME_MAX &&
+                  !strchr(name, '/') && !strchr(name, '\\') &&
+                  !strstr(name, ".tmp");
+    if (usable && n < EZCORE_SAVE_ARCHIVE_MEMBERS &&
+        total + name_len + size + 12 <= EZCORE_SAVE_ARCHIVE_MAX) {
+      char path[1200];
+      int m = snprintf(path, sizeof(path), "%s/%s", dir, name);
+      FILE *in = (m > 0 && (size_t)m < sizeof(path)) ? fopen(path, "rb") : NULL;
+      if (!in) {
+        ok = false;
+        break;
+      }
+      unsigned char *buf = (unsigned char *)malloc(size ? (size_t)size : 1);
+      bool got = buf && read_exact(in, buf, (size_t)size) && fgetc(in) == EOF;
+      fclose(in);
+      if (!got) {
+        free(buf);
+        ok = false;
+        break;
+      }
+      snprintf(out[n].name, sizeof(out[n].name), "%s", name);
+      out[n].data = buf;
+      out[n].len = (size_t)size;
+      total += name_len + size + 12;
+      n++;
+    }
+#if defined(_WIN32)
+    more = FindNextFileA(h, &fd) != 0;
+#endif
+  }
+#if defined(_WIN32)
+  FindClose(h);
+#else
+  closedir(d);
+#endif
+  if (!ok) {
+    free_members(out, n);
+    return false;
+  }
+  *count = n;
+  return n > 0;
+}
+
+/* Packs the core's save folder into the host's battery file, atomically.
+ * Called after the core unloaded, so nothing is writing there any more. */
+static void ezcore_backup_save_dir(const char *dir, const char *archive) {
+  if (!dir[0] || !archive[0]) return;
+  save_member members[EZCORE_SAVE_ARCHIVE_MEMBERS];
+  unsigned count = 0;
+  if (!collect_members(dir, members, &count)) return;
+  char tmp[1200];
+  int n = snprintf(tmp, sizeof(tmp), "%s.tmp", archive);
+  FILE *f = (n > 0 && (size_t)n < sizeof(tmp)) ? fopen(tmp, "wb") : NULL;
+  bool ok = f != NULL;
+  for (unsigned i = 0; ok && i < count; i++) {
+    uint32_t name_len = (uint32_t)strlen(members[i].name);
+    ok = write_u32(f, name_len) && write_exact(f, members[i].name, name_len) &&
+         write_u64(f, members[i].len) && write_exact(f, members[i].data, members[i].len);
+  }
+  if (f && fclose(f) != 0) ok = false;
+  if (!ok || !ezcore_file_replace(tmp, archive)) {
+    remove(tmp);
+    emit_log(3, "[ezcore] cannot back up the core's save folder: %s\n", dir);
+  }
+  free_members(members, count);
+}
+
+/* Unpacks the host's battery file into the core's save folder, creating it.
+ * A member is written under a temporary name and renamed into place, so a
+ * failure leaves no half save. An existing file is never overwritten: the
+ * folder may hold a save the core just wrote, and the archive is older. */
+static void ezcore_restore_save_dir(const char *dir, const char *archive) {
+  if (!dir[0] || !archive[0]) return;
+  save_member members[EZCORE_SAVE_ARCHIVE_MEMBERS];
+  unsigned count = 0;
+  if (!read_archive(archive, members, &count)) return;
+  bool ok = ezcore_make_dirs(dir);
+  for (unsigned i = 0; ok && i < count; i++) {
+    char path[1200], tmp[1200];
+    int n = snprintf(path, sizeof(path), "%s/%s", dir, members[i].name);
+    int m = snprintf(tmp, sizeof(tmp), "%s.ezload", path);
+    if (n <= 0 || (size_t)n >= sizeof(path) || m <= 0 || (size_t)m >= sizeof(tmp)) {
+      ok = false;
+      break;
+    }
+    FILE *existing = fopen(path, "rb");
+    if (existing) {
+      fclose(existing);
+      continue;
+    }
+    FILE *f = fopen(tmp, "wb");
+    bool wrote = f && write_exact(f, members[i].data, members[i].len);
+    if (f && fclose(f) != 0) wrote = false;
+    if (!wrote || !ezcore_file_replace(tmp, path)) {
+      remove(tmp);
+      ok = false;
+    }
+  }
+  if (!ok) emit_log(2, "[ezcore] ignoring a damaged battery archive: %s\n", archive);
+  free_members(members, count);
 }
 
 /* --- Free deep-copied capability storage in a session --- */
@@ -928,8 +1260,15 @@ static bool env_cb(unsigned cmd, void *data) {
       if (data) *(const char **)data = g_system_dir;
       return true;
     case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
-      dir_or_cwd(g_save_dir, sizeof(g_save_dir));
-      if (data) *(const char **)data = g_save_dir;
+      /* Per game when the host configured a save location: cores that save by
+       * file write into it, and one folder per game keeps two games' files
+       * apart. Without one, the working directory as an absolute path. */
+      if (g_active && g_active->game_save_dir[0]) {
+        if (data) *(const char **)data = g_active->game_save_dir;
+        return true;
+      }
+      dir_or_cwd(g_save_answer, sizeof(g_save_answer));
+      if (data) *(const char **)data = g_save_answer;
       return true;
     case RETRO_ENVIRONMENT_GET_CORE_ASSETS_DIRECTORY:
       dir_or_cwd(g_system_dir, sizeof(g_system_dir));
@@ -1139,6 +1478,65 @@ static bool env_cb(unsigned cmd, void *data) {
       }
       return true;
     }
+    /* ---- Save-state contract ----
+     *
+     * SET_SERIALIZATION_QUIRKS is a two-way answer: the core sends the flags
+     * it wants and the frontend keeps the ones it can honour, clearing the
+     * rest (libretro.h:1714-1727). Silently keeping a flag we do not
+     * implement would tell a core its states are portable when they are not.
+     *
+     * What this host can promise: states are written to disk and may be
+     * loaded in a later session, so a core's single-session, endian- and
+     * platform-dependent state cannot be honoured -- those bytes would be
+     * restored into a session they were never meant for, or on another
+     * machine. They are cleared here and the app refuses to export such a
+     * state (ezcore_serialization_flags says which). Variable size is
+     * honoured: a snapshot is always taken at the size the core reports at
+     * that moment, and loading checks the size the core accepts, never a
+     * remembered one.
+     *
+     * MUST_INITIALIZE is the core telling us its first serialize_size may
+     * be 0; the harness and the app already treat a 0 as "probe again after
+     * a frame" rather than "no save states", so it is kept. INCOMPLETE is
+     * informational -- the state is usable for save/load, just not for
+     * frame-exact netplay -- and is kept so the app can say so. */
+    case RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS: {
+      if (!g_active || !data) return false;
+      uint64_t asked = *(const uint64_t *)data;
+      const uint64_t honoured =
+          RETRO_SERIALIZATION_QUIRK_INCOMPLETE |
+          RETRO_SERIALIZATION_QUIRK_MUST_INITIALIZE |
+          RETRO_SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE |
+          RETRO_SERIALIZATION_QUIRK_FRONT_VARIABLE_SIZE;
+      g_active->serialization_quirks = asked & honoured;
+      *(uint64_t *)data = g_active->serialization_quirks;
+      return true;
+    }
+    /* The legacy shim for the same call (libretro.h:2788-2794). A core that
+     * sends it gets the same answer; a core that sends both is not asked to
+     * care, because the answer is the same either way. */
+    case RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS_2: {
+      if (!g_active || !data) return false;
+      uint64_t asked = *(const uint64_t *)data;
+      const uint64_t honoured =
+          RETRO_SERIALIZATION_QUIRK_INCOMPLETE |
+          RETRO_SERIALIZATION_QUIRK_MUST_INITIALIZE |
+          RETRO_SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE |
+          RETRO_SERIALIZATION_QUIRK_FRONT_VARIABLE_SIZE;
+      g_active->serialization_quirks = asked & honoured;
+      *(uint64_t *)data = g_active->serialization_quirks;
+      return true;
+    }
+    /* A state taken here is the one the player writes to disk and may load
+     * into a later session of the same game, so the answer is NORMAL --
+     * never the runahead or rollback contexts, which allow pointers and a
+     * different byte order. Answering NORMAL is what makes a core leave
+     * those out; answering with a context it is not in would corrupt its
+     * state instead. `data` may be NULL: the call is then a probe for
+     * support, and it is still true (libretro.h:2463-2478). */
+    case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT:
+      if (data) *(int *)data = RETRO_SAVESTATE_CONTEXT_NORMAL;
+      return true;
     /* ---- P8: GPU render context (the GPU render-context design) ----
      *
      * These four answers are what unblocks a GL- or Vulkan-defaulting core.
@@ -1609,6 +2007,11 @@ void ezcore_unload(ezcore_session *s) {
   if (s->game_loaded && s->retro_unload_game) s->retro_unload_game();
   if (battery_len) ezcore_battery_write(s->save_path, battery, battery_len);
   free(battery);
+  /* Cores that save by file wrote into their per-game folder instead of a
+   * memory region; the folder is packed into the same battery file so it is
+   * backed up (and restored) exactly like one. Runs after unload_game, when
+   * the core has flushed its save and closed it. */
+  if (s->save_path[0]) ezcore_backup_save_dir(s->game_save_dir, s->save_path);
   s->game_loaded = false;
   /* The core is done with its content: release the mapping the session
    * loaded through ezcore_load_game_from_file. */
@@ -1663,17 +2066,29 @@ bool ezcore_init(ezcore_session *s) {
 bool ezcore_load_game(ezcore_session *s, const char *rom_path, const void *data,
                    size_t size) {
   if (!s) return false;
+  /* The save locations are derived BEFORE the core is loaded, because a core
+   * asks GET_SAVE_DIRECTORY while retro_load_game runs and reads its own save
+   * file there then (the SNES core reads its .srm with the cart). Deriving
+   * them after the call would answer the first query with the bare save
+   * directory and restore the save too late to be seen.
+   *
+   * Restoring here is the reason the bytes are authoritative: the core has
+   * not run a frame yet, so a saved image can only be loaded now. The folder
+   * is created first, so a core that saves at any point finds somewhere. */
+  ezcore_save_path_for(s->save_path, sizeof(s->save_path), rom_path);
+  ezcore_game_save_dir_for(s->game_save_dir, sizeof(s->game_save_dir), rom_path);
+  if (s->game_save_dir[0]) ezcore_make_dirs(s->game_save_dir);
+  ezcore_restore_save_dir(s->game_save_dir, s->save_path);
   struct retro_game_info info = {rom_path, data, size, NULL};
   bool ok = s->retro_load_game(&info);
   if (ok) clear_input(s);
-  /* Battery restore is part of loading, not something the caller remembers:
-   * the core has just allocated its save memory and has not run a frame, so
-   * this is the one moment where the saved image is still authoritative. */
+  /* The memory-interface save is restored after the load: the core allocates
+   * its save RAM in retro_load_game, so the region does not exist before. */
   if (ok) {
-    ezcore_save_path_for(s->save_path, sizeof(s->save_path), rom_path);
     ezcore_battery_restore(s, s->save_path);
   } else {
     s->save_path[0] = '\0';
+    s->game_save_dir[0] = '\0';
   }
   /* A GPU core renders into our framebuffer; size it to the largest frame
    * the core can produce, now that it can say (SET_HW_RENDER came during
@@ -1945,6 +2360,11 @@ bool ezcore_serialize(ezcore_session *s, void *out, size_t size) {
 bool ezcore_unserialize(ezcore_session *s, const void *data, size_t size) {
   if (!s || !s->game_loaded || !s->retro_unserialize || !data) return false;
   return s->retro_unserialize(data, size);
+}
+
+uint64_t ezcore_serialization_flags(ezcore_session *s) {
+  if (!s || !s->game_loaded) return 0;
+  return s->serialization_quirks;
 }
 
 /* ---- Core Options & Capability Surface ---- */
