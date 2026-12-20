@@ -81,6 +81,7 @@ void main() {
     WidgetTester t,
     Size size, {
     ValueChanged<String>? onBrowse,
+    bool? isIOS,
   }) async {
     t.view.physicalSize = size;
     t.view.devicePixelRatio = 1;
@@ -90,7 +91,11 @@ void main() {
       MaterialApp(
         theme: Tokens.theme(),
         home: Scaffold(
-          body: CoreManagerScreen(state: s, onBrowseCore: onBrowse),
+          body: CoreManagerScreen(
+            state: s,
+            onBrowseCore: onBrowse,
+            isIOS: isIOS,
+          ),
         ),
       ),
     );
@@ -223,5 +228,24 @@ void main() {
     await t.pumpAndSettle();
     expect(s.registry.isInstalled('advancebit'), isFalse);
     expect(s.games, hasLength(1));
+  });
+
+  testWidgets('iOS says in one sentence that cores cannot be downloaded',
+      (t) async {
+    const sentence = 'Every core here is included with the app; Apple does '
+        'not allow downloading cores.';
+    await pump(t, const Size(390, 844), isIOS: true);
+    expect(find.text(sentence), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await t.tap(find.text('Available'));
+    await t.pump();
+    expect(find.text(sentence), findsOneWidget,
+        reason: 'the sentence belongs to the screen, not to one tab');
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('other platforms do not show the iOS sentence', (t) async {
+    await pump(t, const Size(390, 844), isIOS: false);
+    expect(find.textContaining('Apple does not allow'), findsNothing);
   });
 }
