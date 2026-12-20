@@ -261,11 +261,42 @@ build_advancebit() {
   # existing configure.
   local winargs=()
   if [ "$PLATFORM" = windows ]; then
-    # CMake needs a Windows path it can stat; the shell's is a MSYS one.
+    # CMake needs a Windows path it can stat; the shell's is a MSYS one, and
+    # only a Windows shell has cygpath at all (a Linux cross build passes the
+    # POSIX paths through).
+    local cc="$REAL_CC" cxx="$REAL_CXX"
+    if command -v cygpath >/dev/null 2>&1; then
+      cc="$(cygpath -w "$REAL_CC")"
+      cxx="$(cygpath -w "$REAL_CXX")"
+    fi
     winargs=(-DSKIP_LIBRARY=ON -DBUILD_LTO=OFF
-             "-DCMAKE_C_COMPILER=$(cygpath -w "$REAL_CC")"
-             "-DCMAKE_CXX_COMPILER=$(cygpath -w "$REAL_CXX")"
+             "-DCMAKE_C_COMPILER=$cc"
+             "-DCMAKE_CXX_COMPILER=$cxx"
+             # A PE target has no RPATH to rewrite at install time, and Ninja
+             # refuses to generate the relink step for one; build with the
+             # install RPATH instead.
+             -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
              "-DCMAKE_SHARED_LINKER_FLAGS=-static -Wl,--no-insert-timestamp")
+    if [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ]; then
+      # A Linux host also has its own zlib, libzip, sqlite and OpenGL headers,
+      # and every probe finds them, so the cross compile mixed Linux headers
+      # into a PE build. The find root is the MinGW sysroot next to the cross
+      # compiler, and an empty pkg-config search path makes pkg-config answer
+      # for the target too (the vendored fallbacks are then used). The
+      # vendored zlib predates this CMake's policy floor.
+      local mingw_root
+      mingw_root="$(cd "$(dirname "$(command -v x86_64-w64-mingw32-gcc)")/.." && pwd)"
+      mingw_root="$mingw_root/x86_64-w64-mingw32"
+      winargs+=(-DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DUSE_LIBZIP=OFF
+                -DCMAKE_SYSTEM_NAME=Windows
+                "-DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres"
+                "-DCMAKE_FIND_ROOT_PATH=$mingw_root"
+                -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY
+                -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY
+                -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY)
+      export PKG_CONFIG_LIBDIR="$(mktemp -d)"
+      trap 'rm -rf "$PKG_CONFIG_LIBDIR"' EXIT
+    fi
   fi
   cmake -S "$SRC_DIR/mgba-libretro" -B "$SRC_DIR/mgba-libretro/build-$PLATFORM-$ARCH" \
     -G Ninja -DCMAKE_BUILD_TYPE=Release ${winargs[@]+"${winargs[@]}"} \
