@@ -20,6 +20,7 @@ All notable changes to ezCORE are documented here. The format follows
 - `ezcore_set_log_callback` lets a host receive the runtime's and the core's log lines as they are written. [ios, android, macos, linux, windows]
 
 ### Fixed
+- A core boot test is registered only when its core library is built, so a checkout that has the test program but not the core no longer reports a test that can only fail. [linux, macos, windows]
 
 - Looking for installed cores no longer fails when the cores folder does not exist yet. [ios, android, macos, linux, windows]
 - The libretro header the runtime is built against is pinned to one commit. It used to be whatever upstream published that day. [ios, android, macos, linux, windows]
