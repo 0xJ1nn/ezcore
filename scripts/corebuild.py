@@ -548,6 +548,12 @@ def validate_recipe(recipe: dict, lock: dict, catalog: dict, toolchain: dict,
         errors.append(f"{cid}: platforms must be a non-empty list of targets")
     elif target and target not in platforms:
         errors.append(f"{cid}: {target} is not a declared build target")
+    # A declared target with no output cannot be packaged, and that used to
+    # surface only after the whole core had compiled.
+    if isinstance(platforms, list) and isinstance(outputs, dict):
+        for name in platforms:
+            if name not in outputs:
+                errors.append(f"{cid}: {name}: declared target has no output")
     pinned = recipe.get("pinned_targets")
     if pinned is not None and (not isinstance(pinned, list)
                                or any(p not in platforms for p in pinned)):

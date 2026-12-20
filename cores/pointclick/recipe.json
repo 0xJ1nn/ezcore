@@ -27,6 +27,7 @@
     "LICENSE.md"
   ],
   "outputs": {
+    "android-arm64": "scummvm_libretro.so",
     "ios-arm64": "scummvm_libretro_ios.dylib",
     "linux-x64": "scummvm_libretro.so",
     "macos-arm64": "scummvm_libretro.dylib",
@@ -52,6 +53,7 @@
   },
   "source_dir": "scummvm",
   "strip": {
+    "android-arm64": "llvm-strip -g",
     "ios-arm64": "strip -x",
     "linux-x64": "strip -g",
     "macos-arm64": "strip -x",
