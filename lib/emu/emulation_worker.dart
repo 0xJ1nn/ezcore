@@ -253,7 +253,6 @@ Future<void> _workerMain(SendPort ready) async {
         await service.start(
           corePath: args['core'] as String,
           romPath: args['content'] as String,
-          rom: File(args['content'] as String).readAsBytesSync(),
           coreOptions: Map<String, String>.from(
             (args['options'] as Map?) ?? const {},
           ),

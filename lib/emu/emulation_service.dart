@@ -59,10 +59,15 @@ class EmulationService {
   /// read their options only inside `retro_load_game` (the renderer choice
   /// is the usual case), so a value applied after the game loads would not
   /// take effect until the core happened to re-read it.
+  ///
+  /// Content reaches the core without being read whole into the app: a
+  /// `need_fullpath` core gets [romPath] and no bytes, and every other core
+  /// gets the file mapped from [romPath] when the runtime can map (falling
+  /// back to [rom] otherwise).
   Future<void> start({
     required String corePath,
     required String romPath,
-    required Uint8List rom,
+    Uint8List? rom,
     Map<String, String> coreOptions = const {},
   }) async {
     if (isRunning) {
@@ -81,7 +86,9 @@ class EmulationService {
         }
       }
       rejectedCoreOptions = List.unmodifiable(rejected);
-      if (!runtime.loadGame(candidate, romPath, rom)) {
+      final loaded = runtime.loadGameFromFile(candidate, romPath) ??
+          (rom != null && runtime.loadGame(candidate, romPath, rom));
+      if (!loaded) {
         throw const EmulationException('Core rejected the content');
       }
       _session = candidate;
