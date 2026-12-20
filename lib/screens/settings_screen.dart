@@ -834,6 +834,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   _toggleSetting('touchOverlay', !_pref('touchOverlay', true)),
             ),
           );
+          add(
+            _row(
+              id: 'ctl.touch.pad',
+              label: 'Hide on-screen controls with a controller',
+              description: 'Touch brings them back',
+              trailing: _Toggle(
+                value: _pref('hideTouchWithPad', true),
+                label: 'Hide on-screen controls with a controller',
+                reduceMotion: reduceMotion,
+                onChanged: (v) => _toggleSetting('hideTouchWithPad', v),
+              ),
+              onTap: () =>
+                  _toggleSetting('hideTouchWithPad', !_pref('hideTouchWithPad', true)),
+            ),
+          );
         }
         add(
           _row(

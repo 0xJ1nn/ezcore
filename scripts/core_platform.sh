@@ -123,6 +123,9 @@ android_toolchain() {
   # Host strip cannot read ELF: point STRIP at llvm-strip (dosbox-pure and
   # friends honor $(STRIP) with fallback to host strip).
   export STRIP="$tc/llvm-strip"
+  # pkg-config searches the build computer by default, so CMake cores picked up
+  # its libraries (minizip for one) and then failed on headers Android lacks.
+  export PKG_CONFIG_LIBDIR="$tc/../sysroot/usr/lib/pkgconfig"
 }
 
 ios_toolchain() {

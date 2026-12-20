@@ -1709,7 +1709,13 @@ int main(int argc, char **argv) {
   fseek(f, 0, SEEK_SET);
   if (size <= 0) {
     fclose(f);
+    /* Same JSON shape as every other refusal: the app reads stdout, and an
+     * empty file is a verdict (FAIL) with a reason, not a bare exit code. */
     fprintf(stderr, "ezplay: content '%s' is empty\n", content);
+    snprintf(result.error, sizeof(result.error), "content '%s' is empty", content);
+    result.verdict = "FAIL";
+    result.exit_code = 2;
+    print_result(stdout, &result);
     return 2;
   }
   void *data = malloc((size_t)size);

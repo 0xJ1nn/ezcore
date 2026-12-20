@@ -37,7 +37,7 @@ runtime:
 scripts/build_core.sh --fetch-headers
 ```
 
-This clones `libretro-common` shallow and confirms
+This fetches `libretro-common` at its pinned commit and confirms
 `runtime/external/libretro-common/include/libretro.h` exists.
 `build_runtime.sh` refuses to run without it.
 
