@@ -31,6 +31,10 @@ String _dylib(String id) => paths.stagedCoreLib(id) ?? '';
 void main() {
   final bridgeLib = paths.bridgeLib();
   final blarggRom = paths.fixture('cpu_instrs.gb');
+  final staged = {
+    for (final entry in _cores.entries)
+      if (_dylib(entry.key).isNotEmpty) entry.key: entry.value,
+  };
 
   test(
     'bridge ABI version is 1',
@@ -43,14 +47,15 @@ void main() {
 
   test(
     'every staged core loads, inits, and identifies',
-    skip: bridgeLib != null ? null : 'bridge not built',
+    skip: bridgeLib == null
+        ? 'bridge not built'
+        : staged.isEmpty
+            ? 'no core staged'
+            : null,
     () {
       final bridge = EzCoreRuntime.load(runtimePath: bridgeLib!);
-      var exercised = 0;
-      for (final entry in _cores.entries) {
+      for (final entry in staged.entries) {
         final lib = _dylib(entry.key);
-        if (lib.isEmpty) continue; // not built yet on this machine
-        exercised++;
         final Pointer<Void> session = bridge.loadSession(lib);
         try {
           expect(bridge.init(session), isTrue, reason: entry.key);
@@ -62,7 +67,6 @@ void main() {
           bridge.unload(session);
         }
       }
-      expect(exercised, greaterThan(0), reason: 'no staged cores found');
     },
   );
 
