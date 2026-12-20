@@ -2367,6 +2367,11 @@ uint64_t ezcore_serialization_flags(ezcore_session *s) {
   return s->serialization_quirks;
 }
 
+const char *ezcore_game_save_dir(ezcore_session *s) {
+  if (!s || !s->game_loaded || !s->game_save_dir[0]) return NULL;
+  return s->game_save_dir;
+}
+
 /* ---- Core Options & Capability Surface ---- */
 
 /* Returns the version that the host reported to the core via

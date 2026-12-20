@@ -927,6 +927,7 @@ if(PYTHON3_EXECUTABLE)
             test_ezplay.EzplayTest.test_battery_reads_legacy_sram
             test_ezplay.EzplayTest.test_zero_filled_sram_is_not_battery_evidence
             test_ezplay.EzplayTest.test_erased_flash_is_not_battery_evidence
+            test_ezplay.EzplayTest.test_file_based_save_survives_a_restart
             test_ezplay.EzplayTest.test_battery_session_runs_scripted_input
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/test)
   set_tests_properties(ezplay_legacy_sram PROPERTIES

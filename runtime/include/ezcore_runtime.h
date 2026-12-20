@@ -293,6 +293,15 @@ size_t ezcore_serialize_size(ezcore_session *s);
 bool ezcore_serialize(ezcore_session *s, void *out, size_t size);
 bool ezcore_unserialize(ezcore_session *s, const void *data, size_t size);
 
+/* The per-game save directory the core was given through
+ * RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, inside the location passed to
+ * ezcore_set_dirs. Cores that save by file (the SNES core writes <game>.srm)
+ * put their files there, so a frontend backs up this folder, not one file
+ * name it guessed. Returns NULL when no game is loaded or no save location
+ * was configured -- the core was then answered with the working directory.
+ * The string belongs to the session and lives until ezcore_unload. */
+const char *ezcore_game_save_dir(ezcore_session *s);
+
 /* Serialization quirks the core declared through
  * RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS and this host kept. Bit values
  * are libretro's RETRO_SERIALIZATION_QUIRK_*: INCOMPLETE (the state works for
