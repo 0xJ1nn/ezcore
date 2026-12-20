@@ -9,6 +9,7 @@
 /// resident memory does not grow by anything near the file size.
 ///
 /// This file is a permanent test.
+library;
 
 import 'dart:io';
 
