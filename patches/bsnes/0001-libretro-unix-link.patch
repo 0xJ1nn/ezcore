@@ -1,5 +1,5 @@
 diff --git i/bsnes/target-libretro/GNUmakefile w/bsnes/target-libretro/GNUmakefile
-index 53ebb7dda..f6f4c9801 100644
+index 53ebb7dda..2965e5561 100644
 --- i/bsnes/target-libretro/GNUmakefile
 +++ w/bsnes/target-libretro/GNUmakefile
 @@ -17,7 +17,14 @@ objects := $(patsubst %,obj/%.o,$(objects))
@@ -9,12 +9,29 @@ index 53ebb7dda..f6f4c9801 100644
 -ifeq ($(platform),linux)
 +ifeq ($(platform),unix)
 +	# Non-desktop Unix hosts (Android, BSD-style toolchains) have no link
-+	# branch upstream. Link the same way as Linux, but take -lgomp out of
-+	# the command: $(options) already carries -fopenmp, and the compiler
-+	# driver picks the runtime that matches it (libgomp with GCC,
-+	# libomp with clang on Android).
++	# branch upstream. Link like Linux, but leave -lgomp out of the command:
++	# $(options) already carries -fopenmp, and the compiler driver then picks
++	# the runtime that matches it (libgomp with GCC, libomp with clang on
++	# Android).
 +	$(strip $(compiler) -o out/$(name).so -shared $(objects) -Wl,--no-undefined -Wl,--version-script=target-libretro/link.T -Wl,-Bdynamic $(options))
 +else ifeq ($(platform),linux)
  	$(strip $(compiler) -o out/$(name).so -shared $(objects) -Wl,--no-undefined -Wl,--version-script=target-libretro/link.T -lgomp -Wl,-Bdynamic $(options))
  else ifeq ($(platform),haiku)
  	$(strip $(compiler) -o out/$(name).so -shared $(objects) -Wl,--no-undefined -Wl,--version-script=target-libretro/link.T -lgomp -Wl,-Bdynamic $(options))
+diff --git i/nall/GNUmakefile w/nall/GNUmakefile
+index 246bf55b8..34ed50b30 100755
+--- i/nall/GNUmakefile
++++ w/nall/GNUmakefile
+@@ -78,6 +78,12 @@ ifeq ($(compiler),)
+   endif
+ endif
+ 
++# An explicit compiler from the environment wins: cross builds set CXX, and
++# the platform detection above would otherwise always choose the host g++.
++ifneq ($(CXX),)
++  compiler := $(CXX)
++endif
++
+ # build optimization levels
+ ifeq ($(build),debug)
+   flags += -Og -g -DBUILD_DEBUG
