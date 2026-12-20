@@ -17,6 +17,7 @@ All notable changes to ezCORE are documented here. The format follows
 
 ### Fixed
 
+- The test suite passes on any computer: the Add games screen is given its list of existing games folders, so a folder in the home directory of the person running the tests no longer changes their result. Nothing changes for players. [ios, android, macos, linux, windows]
 - The runtime's macOS GPU notes no longer claim that Apple silicon has no OpenGL or that the Vulkan cores work there for free: OpenGL is deprecated on Apple hardware but present, and Vulkan needs a bundled MoltenVK. The dispatch comment now also says the Apple backend serves iOS as well as macOS. No behaviour changes. [macos, ios]
 - An empty content file is now refused with the same JSON result every other refusal returns (a FAIL verdict, exit code 2 and the reason), and the play harness has tests for it and for a core that crashes mid-frame: a crash is reported as exit 9 with a JSON error, so the caller survives and only the core dies. [ios, android, macos, linux, windows]
 - The core matrix no longer records a macOS PLAYS for the Game Boy core that no stored session supports: the cell returns to BUILT, the last level a dated record shows, and its row date to 2026-11-22. [macos]
