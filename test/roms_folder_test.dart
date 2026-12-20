@@ -171,7 +171,7 @@ void main() {
       final state = makeState();
       state.games.add(game('g1'));
 
-      await tester.pumpWidget(MaterialApp(home: ImportScreen(state: state)));
+      await tester.pumpWidget(MaterialApp(home: ImportScreen(state: state, driveRoots: () => const [])));
       await tester.pumpAndSettle();
 
       // No dialog on open (the design has none).
@@ -201,7 +201,7 @@ void main() {
 
       // A fresh ImportScreen shows the watched card, still dialog-free.
       await tester.pumpWidget(const SizedBox());
-      await tester.pumpWidget(MaterialApp(home: ImportScreen(state: state)));
+      await tester.pumpWidget(MaterialApp(home: ImportScreen(state: state, driveRoots: () => const [])));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('roms-folder-create')), findsNothing);
       expect(find.text('Create an ezCORE ROMs folder'), findsNothing);
@@ -213,7 +213,7 @@ void main() {
       final state = makeState();
       state.games.add(game('g1'));
 
-      await tester.pumpWidget(MaterialApp(home: ImportScreen(state: state)));
+      await tester.pumpWidget(MaterialApp(home: ImportScreen(state: state, driveRoots: () => const [])));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('roms-folder-later')), findsNothing);
 
@@ -234,7 +234,7 @@ void main() {
 
       // Reopening never pops a dialog on its own.
       await tester.pumpWidget(const SizedBox());
-      await tester.pumpWidget(MaterialApp(home: ImportScreen(state: state)));
+      await tester.pumpWidget(MaterialApp(home: ImportScreen(state: state, driveRoots: () => const [])));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('roms-folder-later')), findsNothing);
     });
@@ -243,7 +243,7 @@ void main() {
         (tester) async {
       final state = makeState(); // games stay empty
 
-      await tester.pumpWidget(MaterialApp(home: ImportScreen(state: state)));
+      await tester.pumpWidget(MaterialApp(home: ImportScreen(state: state, driveRoots: () => const [])));
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('roms-folder-create')), findsNothing);
@@ -277,7 +277,7 @@ void main() {
           '${makeSrcDir('ezcore_scan').path}${Platform.pathSeparator}fixture.gba')
         ..writeAsBytesSync(bytes);
 
-      await tester.pumpWidget(MaterialApp(home: ImportScreen(state: state)));
+      await tester.pumpWidget(MaterialApp(home: ImportScreen(state: state, driveRoots: () => const [])));
       await tester.pumpAndSettle();
       // Prompt already answered — no dialog over the scan flow.
       expect(find.byKey(const Key('roms-folder-create')), findsNothing);
