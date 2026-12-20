@@ -57,6 +57,9 @@ static bool g_cheat_set_seen;
 #if defined(EZCORE_SYNTH_REQUIRE_DIR)
 static bool g_dir_ready;
 #endif
+#if defined(EZCORE_SYNTH_WRITE_DIRS)
+static char g_content_path[1200];
+#endif
 
 /* EZCORE_SYNTH_VOLATILE_FRAME renders one pixel differently on the first
  * frame after a snapshot is loaded. The difference lives in a render surface
@@ -185,6 +188,12 @@ void retro_set_input_poll(retro_input_poll_t cb) { input_poll_cb = cb; }
 void retro_set_input_state(retro_input_state_t cb) { input_state_cb = cb; }
 
 bool retro_load_game(const struct retro_game_info *game) {
+#if defined(EZCORE_SYNTH_WRITE_DIRS)
+    /* The content path, kept for the directory-answer record written on the
+     * first frame. */
+    if (game && game->path)
+        snprintf(g_content_path, sizeof(g_content_path), "%s", game->path);
+#endif
     (void)game;
 #ifdef EZCORE_SYNTH_TARGET_RATE
     /* Ask the host for the device rate the way a core with its own resampler
@@ -339,6 +348,44 @@ void retro_run(void) {
 
 #if defined(EZCORE_SYNTH_LEGACY_SRAM_INPUT)
     if (g_state.button_state) g_legacy_sram[0] = 0x5A;
+#endif
+
+#if defined(EZCORE_SYNTH_WRITE_DIRS)
+    /* A core that keeps its own files beside the ones the frontend names:
+     * mupen64plus wrote its ini into the working directory and a sweep found
+     * it in the repository root. With both directories answered, everything
+     * this fixture writes lands inside them and nothing in the cwd.
+     *
+     * The answers are also recorded next to the content, because the test has
+     * to see them when no directory is configured: writing into "." and
+     * writing into an absolute path then land in the same folder, so the
+     * location alone cannot tell the two answers apart. */
+    const char *sys_dir = NULL, *save_dir = NULL;
+    if (env_cb) {
+        env_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &sys_dir);
+        env_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &save_dir);
+    }
+    if (g_state.frame_counter == 0 && g_content_path[0]) {
+        char record[1200];
+        const char *slash = strrchr(g_content_path, '/');
+        int dir_len = slash ? (int)(slash - g_content_path) : 0;
+        snprintf(record, sizeof(record), "%.*s/synth-dir-answer.txt", dir_len,
+                 g_content_path);
+        FILE *rf = fopen(record, "wb");
+        if (rf) {
+            fprintf(rf, "system=%s\nsave=%s\n", sys_dir ? sys_dir : "(none)",
+                    save_dir ? save_dir : "(none)");
+            fclose(rf);
+        }
+    }
+    if (sys_dir && save_dir && g_state.frame_counter == 0) {
+        char path[1200];
+        FILE *f;
+        snprintf(path, sizeof(path), "%s/synth-system.cfg", sys_dir);
+        if ((f = fopen(path, "wb"))) { fputs("system\n", f); fclose(f); }
+        snprintf(path, sizeof(path), "%s/synth-save.dat", save_dir);
+        if ((f = fopen(path, "wb"))) { fputs("save\n", f); fclose(f); }
+    }
 #endif
 
     g_state.frame_counter++;

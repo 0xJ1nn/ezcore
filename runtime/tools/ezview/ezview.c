@@ -1618,7 +1618,7 @@ static void pump_events(void) {
 static void usage(void) {
   fprintf(stderr,
           "usage: ezview --core <libretro library> --content <file> [options]\n"
-          "  --system-dir D   system directory handed to cores (default .)\n"
+          "  --system-dir D   system directory handed to cores (default <out>/system)\n"
           "  --save-dir D     battery-save directory (default <out>/save)\n"
           "  --out D          output directory (default ./ezview-out)\n"
           "  --scale N        initial window scale (default 3)\n"
@@ -1896,6 +1896,7 @@ int main(int argc, char **argv) {
   }
 
   char save_dir_default[600];
+  char system_dir_default[600];
   if (!g_cli.save_dir) {
     snprintf(save_dir_default, sizeof(save_dir_default), "%s/save", g_cli.out_dir);
     if (!SDL_CreateDirectory(save_dir_default)) {
@@ -1905,7 +1906,20 @@ int main(int argc, char **argv) {
     }
     g_cli.save_dir = save_dir_default;
   }
-  if (!g_cli.system_dir) g_cli.system_dir = ".";
+  if (!g_cli.system_dir) {
+    /* Not ".": a core that writes its own data would put it in whatever
+     * folder ezview was started from, which for a scripted sweep is the
+     * repository. A per-run folder keeps every file the core makes together
+     * with the run's screenshots and log. */
+    snprintf(system_dir_default, sizeof(system_dir_default), "%s/system",
+             g_cli.out_dir);
+    if (!SDL_CreateDirectory(system_dir_default)) {
+      fprintf(stderr, "ezview: cannot create '%s': %s\n", system_dir_default,
+              SDL_GetError());
+      return 10;
+    }
+    g_cli.system_dir = system_dir_default;
+  }
 
   char log_path[600];
   snprintf(log_path, sizeof(log_path), "%s/log.txt", g_cli.out_dir);
