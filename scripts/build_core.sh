@@ -201,8 +201,19 @@ build_pocketbit() {
   # -Wl,/NODEFAULTLIB:, -fuse-ld=lld).
   local wargs=()
   if [ "$PLATFORM" = windows ]; then
-    wargs=(CC="$REAL_CC" CXX="$REAL_CXX" NATIVE_CC="$REAL_CC"
+    # NATIVE_CC: the boot-ROM compressor is a HOST program (its output is piped
+    # into a source file here), so it is built with the host compiler. The
+    # cross compiler would name it pb12.exe and produce a PE binary this shell
+    # cannot run; upstream looks it up as build/pb12 and would find nothing.
+    local native_cc="$REAL_CC"
+    [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ] && native_cc=cc
+    wargs=(CC="$REAL_CC" CXX="$REAL_CXX" NATIVE_CC="$native_cc"
            LDFLAGS="-static -Wl,--no-insert-timestamp")
+    if [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ]; then
+      # The link runs as `$(LD) ...` with LD = $(CC), so the wrapper's PE-safe
+      # link flags only reach it through LD on the command line.
+      wargs+=(LD="bash $ROOT/scripts/win-wrappers/cc")
+    fi
   fi
   MAKEBIN="$MAKEBIN" JOBS=1 \
     core_make "$SRC_DIR/SameBoy" libretro ${wargs[@]+"${wargs[@]}"}
@@ -306,18 +317,29 @@ build_geometry1() {
   # This makefile passes BUILD_DATE (a value with a space) through its own
   # quote-heavy recipe. With the Windows wrapper as CC (`bash <script>`) the
   # define reached the compiler malformed; the bare compiler is used here.
+  # On a Linux cross build the linker is the wrapper's business: the makefile
+  # adds an ELF version script to the shared link, which lld rejects, so the
+  # link goes through the wrapper (`-Wl` flags are dropped there) while the
+  # compile stays bare.
   # LDFLAGS goes in the environment, not on the make command line: a
   # command-line value would replace the makefile's own `-shared` and link an
   # executable, while an environment value is only the starting point.
   # BUILD_DATE defaults to `date`, so two builds of the same commit embedded
   # different bytes; use the commit date instead so a pin describes the source.
   if [ "$PLATFORM" = windows ]; then
-    local build_date
+    local build_date margs=()
     build_date="$(TZ=UTC git -C "$SRC_DIR/swanstation" log -1 \
       --date=format-local:'%Y-%m-%d %H:%M:%S' --format=%cd)"
-    CC="$REAL_CC" CXX="$REAL_CXX" LDFLAGS="-static -Wl,--no-insert-timestamp" \
+    if [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ]; then
+      # LD is a makefile assignment (`LD = $(CXX)`), so only a command-line
+      # value reaches the link.
+      margs=(LD="bash $ROOT/scripts/win-wrappers/cc --cxx")
+    fi
+    CC="$REAL_CC" CXX="$REAL_CXX" \
+      LDFLAGS="-static -Wl,--no-insert-timestamp" \
       BUILD_DATE="$build_date" \
-      core_make "$SRC_DIR/swanstation" -f Makefile.libretro
+      core_make "$SRC_DIR/swanstation" -f Makefile.libretro \
+        ${margs[@]+"${margs[@]}"}
   else
     core_make "$SRC_DIR/swanstation" -f Makefile.libretro
   fi
