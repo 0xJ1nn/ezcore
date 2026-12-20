@@ -197,6 +197,17 @@ class EzplayTest(unittest.TestCase):
         self.assertEqual(result["option_change"]["verdict"], "FAIL")
         self.assertEqual(result["checks"]["option_change"], "FAIL")
 
+    def test_option_change_gate_refuses_a_core_that_varies_between_runs(self):
+        """Two identical runs must agree, or the option's effect cannot be told
+        from the core's own noise."""
+        _, result = self._gate_result(
+            "synth_nondeterministic",
+            {"option_change": {"key": "tint", "from": "off", "to": "on"}})
+        self.assertEqual(result["option_change"]["verdict"], "FAIL")
+        self.assertIn("does not run the same way twice",
+                      result["option_change"]["reason"])
+        self.assertEqual(result["checks"]["option_change"], "FAIL")
+
     def test_save_cycles_gate_passes_when_state_survives(self):
         """A hundred save/load round trips must replay every frame identically."""
         _, result = self._gate_result("synth", {"save_cycles": True})

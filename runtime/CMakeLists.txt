@@ -373,6 +373,22 @@ target_include_directories(synth_option_cached_libretro PRIVATE
 if(APPLE)
   set_target_properties(synth_option_cached_libretro PROPERTIES SUFFIX ".dylib")
 endif()
+
+# A core that does not run the same way twice, seeded from the clock: the
+# option-change gate must refuse it instead of crediting the difference to
+# the option.
+add_library(synth_nondeterministic_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_nondeterministic_libretro PRIVATE
+  EZCORE_SYNTH_NONDETERMINISTIC
+)
+target_include_directories(synth_nondeterministic_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_nondeterministic_libretro PROPERTIES SUFFIX ".dylib")
+endif()
 add_library(synth_legacy_sram_zero_libretro SHARED
   test/synth_core/synth_test_core.c
 )
@@ -814,6 +830,7 @@ if(PYTHON3_EXECUTABLE)
             test_ezplay.EzplayTest.test_reset_gate_fails_on_a_core_that_ignores_it
             test_ezplay.EzplayTest.test_option_change_gate_sees_a_mid_session_change
             test_ezplay.EzplayTest.test_option_change_gate_fails_when_the_core_caches_the_value
+            test_ezplay.EzplayTest.test_option_change_gate_refuses_a_core_that_varies_between_runs
             test_ezplay.EzplayTest.test_save_cycles_gate_passes_when_state_survives
             test_ezplay.EzplayTest.test_save_cycles_gate_fails_when_state_does_not_survive
             test_ezplay.EzplayTest.test_unknown_check_key_is_refused

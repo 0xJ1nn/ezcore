@@ -27,6 +27,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include "libretro.h"
 
@@ -95,6 +96,11 @@ static double g_reported_sample_rate = (double)(SYNTH_CLOCK_RATE / 2u);
  * before GET_VARIABLE_UPDATE did: the frontend's later change never arrives. */
 static bool g_tint_cached;
 #endif
+#if defined(EZCORE_SYNTH_NONDETERMINISTIC)
+/* Kept outside the serialized state, like a clock or a global RNG: two
+ * sessions in one process render different frames from the same input. */
+static uint32_t g_run_seed = 1;
+#endif
 
 /* Declared before render_frame, which reads the option value through it. */
 static retro_environment_t       env_cb;
@@ -105,6 +111,10 @@ static void render_frame(uint32_t *buf) {
     if (g_cheat_reset_seen) g |= CHEAT_RESET_MARK;
     if (g_cheat_set_seen) g |= CHEAT_SET_MARK;
     uint8_t b = (uint8_t)((g_state.frame_counter / 16) & 0xFF);
+#if defined(EZCORE_SYNTH_NONDETERMINISTIC)
+    r ^= (uint8_t)g_run_seed;
+    b ^= (uint8_t)(g_run_seed >> 8);
+#endif
     uint32_t pixel = ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
     for (int i = 0; i < FRAME_CAP; i++) {
         buf[i] = pixel;
@@ -198,7 +208,8 @@ void retro_set_environment(retro_environment_t cb) {
         enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
         env_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt);
     }
-#if defined(EZCORE_SYNTH_OPTION_TINT) || defined(EZCORE_SYNTH_OPTION_CACHED)
+#if defined(EZCORE_SYNTH_OPTION_TINT) || defined(EZCORE_SYNTH_OPTION_CACHED) || \
+    defined(EZCORE_SYNTH_NONDETERMINISTIC)
     /* One boolean option whose value tints every frame, so a frontend that
      * changes it and a core that reads the change can be told apart by the
      * picture alone. */
@@ -232,6 +243,13 @@ void retro_set_input_state(retro_input_state_t cb) { input_state_cb = cb; }
 
 bool retro_load_game(const struct retro_game_info *game) {
     (void)game;
+#if defined(EZCORE_SYNTH_NONDETERMINISTIC)
+    /* Seeded from the clock, never serialized: the core behaves like one
+     * whose RNG or clock is process-global rather than part of its state,
+     * so two sessions render different frames from the same input. The
+     * running counter keeps a same-tick clock read from repeating a seed. */
+    g_run_seed = g_run_seed * 1664525u + (uint32_t)clock() + (uint32_t)time(NULL);
+#endif
 #if defined(EZCORE_SYNTH_OPTION_CACHED)
     /* Read the option once, at load time, and never ask again. */
     if (env_cb) {

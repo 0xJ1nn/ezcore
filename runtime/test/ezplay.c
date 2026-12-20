@@ -1291,91 +1291,92 @@ static int check_reset(const context_t *ctx, result_t *r) {
   return 0;
 }
 
+/* Runs one option session and writes its last frame's digest. `second` NULL
+ * keeps `first` for the whole run; otherwise the first half of the frames run
+ * with `first`, the option is then set to `second`, and the rest run with it.
+ * Sets *reason and returns an exit code when the session could not run. */
+static int run_option_session(const context_t *ctx, const char *first,
+                              const char *second, char digest[65],
+                              const char **reason) {
+  int frames = ctx->spec->frames < 120 ? ctx->spec->frames : 120;
+  int half = second ? frames / 2 : frames;
+  int rc = 0;
+  ezcore_session *s = open_session(ctx, &rc);
+  if (!s) {
+    *reason = "session could not be opened";
+    return rc;
+  }
+  if (!ezcore_set_core_option(s, ctx->spec->option_key, first)) {
+    ezcore_unload(s);
+    *reason = "the core does not register the option the spec names";
+    return 0;
+  }
+  unsigned prev_keys[MAX_KEYS] = {0};
+  for (int i = 0; i < frames; i++) {
+    if (i == half && second &&
+        !ezcore_set_core_option(s, ctx->spec->option_key, second)) {
+      ezcore_unload(s);
+      *reason = "the core does not register the option the spec names";
+      return 0;
+    }
+    apply_input(s, &ctx->input[i], prev_keys);
+    ezcore_run_frame(s);
+    int16_t sink[AUDIO_BUF_FRAMES * 2];
+    ezcore_audio_drain(s, sink, AUDIO_BUF_FRAMES);
+  }
+  frame_digest(s, digest, NULL);
+  ezcore_unload(s);
+  return 0;
+}
+
 /* Core option: a value set through the runtime must reach the core.
  * The spec names the option and its two values; a core that caches its options
- * at load time and never reads GET_VARIABLE_UPDATE keeps the old picture. */
+ * at load time and never reads GET_VARIABLE_UPDATE keeps the old picture.
+ * The reference session runs twice first: a core that does not run the same
+ * way twice (a clock or a global RNG seeds it) would otherwise pass on noise
+ * alone, since any two runs of it differ. */
 static int check_option_change(const context_t *ctx, result_t *r) {
   if (!ctx->spec->option_change) {
     r->option_verdict = "SKIP";
     return 0;
   }
-  int frames = ctx->spec->frames < 120 ? ctx->spec->frames : 120;
-  int half = frames / 2;
-  char reference[65] = {0}, changed[65] = {0};
+  char reference[65] = {0}, control[65] = {0}, changed[65] = {0};
   const char *values[2] = {ctx->spec->option_value, ctx->spec->option_value2};
   if (!ctx->spec->option_key[0] || !values[0][0] || !values[1][0]) {
     r->option_verdict = "FAIL";
     r->option_reason = "spec names no option key or value";
     return 0;
   }
-  /* Reference session: keep the first value for the whole run. */
-  {
-    int rc = 0;
-    ezcore_session *s = open_session(ctx, &rc);
-    if (!s) {
-      r->option_verdict = "FAIL";
-      r->option_reason = "session could not be opened";
-      return rc;
-    }
-    if (!ezcore_set_core_option(s, ctx->spec->option_key, values[0])) {
-      ezcore_unload(s);
-      r->option_verdict = "FAIL";
-      r->option_reason = "the core does not register the option the spec names";
-      return 0;
-    }
-    unsigned prev_keys[MAX_KEYS] = {0};
-    for (int i = 0; i < frames; i++) {
-      apply_input(s, &ctx->input[i], prev_keys);
-      ezcore_run_frame(s);
-      int16_t sink[AUDIO_BUF_FRAMES * 2];
-      ezcore_audio_drain(s, sink, AUDIO_BUF_FRAMES);
-    }
-    frame_digest(s, reference, NULL);
-    ezcore_unload(s);
+  const char *reason = NULL;
+  int rc = 0;
+  /* The same session twice: the two last frames must agree. */
+  for (int pass = 0; pass < 2 && !reason; pass++) {
+    rc = run_option_session(ctx, values[0], NULL,
+                            pass == 0 ? reference : control, &reason);
+    if (rc) break;
   }
-  if (!reference[0]) {
+  if (reason) {
+    r->option_verdict = "FAIL";
+    r->option_reason = reason;
+    return rc;
+  }
+  if (!reference[0] || !control[0]) {
     r->option_verdict = "FAIL";
     r->option_reason = "no frame pixels";
     return 0;
   }
-  /* Changed session: run half the frames with the first value, switch to the
-   * second value mid-session, run the rest. A core that reads the option only
-   * at load time or never honours GET_VARIABLE_UPDATE keeps the old picture. */
-  {
-    int rc = 0;
-    ezcore_session *s = open_session(ctx, &rc);
-    if (!s) {
-      r->option_verdict = "FAIL";
-      r->option_reason = "session could not be opened";
-      return rc;
-    }
-    if (!ezcore_set_core_option(s, ctx->spec->option_key, values[0])) {
-      ezcore_unload(s);
-      r->option_verdict = "FAIL";
-      r->option_reason = "the core does not register the option the spec names";
-      return 0;
-    }
-    unsigned prev_keys[MAX_KEYS] = {0};
-    for (int i = 0; i < half; i++) {
-      apply_input(s, &ctx->input[i], prev_keys);
-      ezcore_run_frame(s);
-      int16_t sink[AUDIO_BUF_FRAMES * 2];
-      ezcore_audio_drain(s, sink, AUDIO_BUF_FRAMES);
-    }
-    if (!ezcore_set_core_option(s, ctx->spec->option_key, values[1])) {
-      ezcore_unload(s);
-      r->option_verdict = "FAIL";
-      r->option_reason = "the core does not register the option the spec names";
-      return 0;
-    }
-    for (int i = half; i < frames; i++) {
-      apply_input(s, &ctx->input[i], prev_keys);
-      ezcore_run_frame(s);
-      int16_t sink[AUDIO_BUF_FRAMES * 2];
-      ezcore_audio_drain(s, sink, AUDIO_BUF_FRAMES);
-    }
-    frame_digest(s, changed, NULL);
-    ezcore_unload(s);
+  if (strcmp(reference, control) != 0) {
+    r->option_verdict = "FAIL";
+    r->option_reason = "the core does not run the same way twice, "
+                       "so the change cannot be judged";
+    return 0;
+  }
+  /* Changed session: half the frames with the first value, then the second. */
+  rc = run_option_session(ctx, values[0], values[1], changed, &reason);
+  if (reason) {
+    r->option_verdict = "FAIL";
+    r->option_reason = reason;
+    return rc;
   }
   if (!changed[0]) {
     r->option_verdict = "FAIL";
