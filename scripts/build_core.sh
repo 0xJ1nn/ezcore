@@ -513,12 +513,41 @@ PY
   fi
   # TARGET_ARCH=arm64 (macOS only): the Makefile misdetects arm64
   # (contains "64") as x86_64 and injects -msse/-msse2. Override wins.
-  extra=""
+  local extra=()
   case "$PLATFORM" in
-    macos|ios) extra="TARGET_ARCH=arm64" ;;
+    macos|ios) extra=(TARGET_ARCH=arm64) ;;
   esac
-  # shellcheck disable=SC2086
-  core_make "$SRC_DIR/ppsspp/libretro" $extra
+  if [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ]; then
+    # The Windows branch assigns CC = gcc and CXX = g++ unconditionally, so
+    # the cross compiler only reaches it as a command-line value. The link
+    # also adds an ELF version script, which lld rejects, so LD goes through
+    # the wrapper while the compile keeps the bare compiler.
+    #
+    # Windows.h, Winsock2.h, D3Dcommon.h and friends are spelled with capitals
+    # in the sources, and resolve only on the case-insensitive Windows
+    # filesystem; the MinGW sysroot's headers are lowercase. The shim directory
+    # holds one-liner headers of each capitalised spelling that include the
+    # real one, and lives outside the repository.
+    local shim="$HOME/.cache/ezcore-work/win-case-shim"
+    mkdir -p "$shim"
+    local caps=(
+      AclAPI D3Dcommon D3Dcompiler DirectXMath Errors InitGuid Inspectable
+      SDKDDKVer ShlObj Uxtheme Vssym32 Wbemidl Windows Windowsx WindowsX
+      WinError Winsock2 WinSock2 WinUser WS2tcpip XAudio2 XInput
+    )
+    local cap
+    for cap in "${caps[@]}"; do
+      printf '#include <%s.h>\n' "$(echo "$cap" | tr 'A-Z' 'a-z')" > "$shim/$cap.h"
+    done
+    # The prebuilt FFmpeg import libraries are MSVC archives, which lld cannot
+    # link against the MinGW runtime, so the libretro Windows branch's
+    # unconditional FFMPEGLDFLAGS is emptied; only the optional AVI recording
+    # is left out.
+    extra=("CC=$REAL_CC -I$shim -Wno-incompatible-function-pointer-types"
+           "CXX=$REAL_CXX -I$shim"
+           "LD=bash $ROOT/scripts/win-wrappers/cc --cxx" "FFMPEGLDFLAGS=")
+  fi
+  core_make "$SRC_DIR/ppsspp/libretro" ${extra[@]+"${extra[@]}"}
   out="ppsspp_libretro.$LIB_SUFFIX"
   [ "$PLATFORM" = ios ] && out="ppsspp_libretro_ios.dylib"
   stage portcomp "$SRC_DIR/ppsspp/libretro/$out"
