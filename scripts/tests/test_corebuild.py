@@ -369,12 +369,31 @@ class DriverArgumentTest(unittest.TestCase):
 
     def test_unknown_held_and_undeclared_cores_are_refused(self):
         for cid, reason in (("no-such-core", "no-such-core"),
-                            ("citra_hold", "hold"), ("gw", "ios-arm64")):
-            platform = "ios" if cid == "gw" else "linux"
+                            ("citra_hold", "hold"),
+                            ("geometry1", "ios-arm64")):
+            platform = "ios" if cid == "geometry1" else "linux"
             rc, out = self.quiet(["--platform", platform, "--core", cid,
                                   "--dry-run"])
             self.assertEqual(rc, 2, out)
             self.assertIn(reason, out.lower())
+
+    def test_ios_dry_run_plans_every_ios_core(self):
+        catalog = cb.load_json(cb.CATALOG)
+        recipes = cb.load_recipes(cb.RECIPES)
+        ios = sorted(cid for cid, rec in recipes.items()
+                     if "ios-arm64" in rec.get("platforms", []))
+        self.assertGreaterEqual(len(ios), 16)
+        for cid in ios:
+            with self.subTest(core=cid):
+                # Nothing is downloaded on iOS, whatever the delivery says.
+                self.assertNotEqual(catalog[cid]["delivery"]["ios"], "download")
+                rc, out = self.quiet(["--platform", "ios", "--core", cid,
+                                      "--dry-run"])
+                self.assertEqual(rc, 0, out)
+                self.assertIn(f"dry-run {cid} ios-arm64:", out)
+                self.assertIn(recipes[cid]["pin"], out)
+                self.assertIn(f"{cid}-", out)
+                self.assertNotIn("REFUSED", out)
 
     def test_a_build_choice_is_required(self):
         rc, out = self.quiet(["--platform", "linux", "--dry-run"])

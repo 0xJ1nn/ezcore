@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -157,6 +158,31 @@ void main() {
         try {
           expect(service.canSaveState, isFalse);
           expect(service.saveState(), isNull);
+        } finally {
+          service.close();
+        }
+      },
+    );
+
+    test(
+      'large content that cannot be mapped is refused, not read whole',
+      skip: _built ? null : 'runtime/synth core not built',
+      () async {
+        final service = EmulationService(runtime: _runtime());
+        final dir = Directory.systemTemp.createTempSync('ezcore_unmappable');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final file = File('${dir.path}/locked.iso');
+        final raf = file.openSync(mode: FileMode.write);
+        raf.truncateSync(maxInMemoryContentBytes + 1); // sparse: no disk
+        raf.closeSync();
+        // Unreadable, so it can be neither mapped nor read.
+        Process.runSync('chmod', ['000', file.path]);
+        try {
+          await expectLater(
+            service.start(corePath: synthLib!, romPath: file.path),
+            throwsA(isA<EmulationException>().having(
+                (e) => e.message, 'message', contains('too large'))),
+          );
         } finally {
           service.close();
         }

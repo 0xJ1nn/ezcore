@@ -168,5 +168,24 @@ expect_check_fail "unparsable Info.plist" \
 expect_check_fail "empty tree" 'rm -rf "$d"; mkdir -p "$d"'
 
 echo
+echo "== a staged set over budget is refused before any bundle is written =="
+BUDGET="$WORK/tight-budget.json"
+printf '{"schema": 1, "total_mib": 0.000001}\n' > "$BUDGET"
+OVER="$WORK/over-stage"
+mkdir -p "$OVER/nesbyte"
+macho "$OVER/nesbyte/nesbyte_libretro_ios.dylib"
+printf '%s' "$(head -c 4096 /dev/zero | tr '\0' 'x')" >> "$OVER/nesbyte/nesbyte_libretro_ios.dylib"
+OVEROUT="$WORK/over-out"
+if EZCORE_STAGED_IOS="$OVER" EZCORE_IOS_BUDGET="$BUDGET" bash "$SCRIPT" --out "$OVEROUT" >"$WORK/over-log" 2>&1; then
+  bad "over-budget set refused" "the run succeeded: $(cat "$WORK/over-log")"
+else
+  ok "over-budget set refused"
+fi
+grep -q "over budget" "$WORK/over-log" \
+  && ok "the refusal names the budget" || bad "budget message" "$(cat "$WORK/over-log")"
+[ -d "$OVEROUT" ] && [ -n "$(ls -A "$OVEROUT" 2>/dev/null)" ] \
+  && bad "nothing written" "$OVEROUT is not empty" || ok "nothing written"
+
+echo
 echo "passed=$pass failed=$fail"
 [ "$fail" -eq 0 ]
