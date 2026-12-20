@@ -94,6 +94,27 @@ static char *ezcore_strdup(const char *s) {
   return copy;
 }
 
+/* Frees one option array, including every string it owns. */
+static void free_option_array(struct ezcore_core_option *options,
+                              unsigned count) {
+  for (unsigned i = 0; i < count; i++) {
+    struct ezcore_core_option *co = &options[i];
+    free(co->key);
+    free(co->desc);
+    free(co->value);
+    free(co->default_value);
+    if (co->values) {
+      for (unsigned j = 0; j < co->num_values; j++) free(co->values[j]);
+      free(co->values);
+    }
+    if (co->labels) {
+      for (unsigned j = 0; j < co->num_values; j++) free(co->labels[j]);
+      free(co->labels);
+    }
+  }
+  free(options);
+}
+
 struct ezcore_session {
   void *handle;
   char core_path[1024];
@@ -498,22 +519,7 @@ static void ezcore_battery_write(const char *path, const unsigned char *data,
 
 static void ezcore_free_core_options(ezcore_session *s) {
   if (!s->core_options) return;
-  for (unsigned i = 0; i < s->num_core_options; i++) {
-    struct ezcore_core_option *co = &s->core_options[i];
-    free(co->key);
-    free(co->desc);
-    free(co->value);
-    free(co->default_value);
-    if (co->values) {
-      for (unsigned j = 0; j < co->num_values; j++) free(co->values[j]);
-      free(co->values);
-    }
-    if (co->labels) {
-      for (unsigned j = 0; j < co->num_values; j++) free(co->labels[j]);
-      free(co->labels);
-    }
-  }
-  free(s->core_options);
+  free_option_array(s->core_options, s->num_core_options);
   s->core_options = NULL;
   s->num_core_options = 0;
 }
@@ -565,19 +571,49 @@ static void clear_input(ezcore_session *s) {
   s->pointer_pressed = false;
 }
 
-/* Replace the session's option set with [count] zeroed entries. Every
+/* Replace the session's option set with [count] zeroed entries. The old set
+ * is handed back through [previous] so the caller can carry the player's
+ * current values into the new definitions and free it afterwards. Every
  * registration path (legacy variables, v1, v1 INTL, v2, v2 INTL) goes
- * through it, so a core that re-registers through another API overwrites
- * the previous set exactly as it does in RetroArch. */
-static bool store_option_set(unsigned count) {
+ * through it, because a core may re-register while a game is loading. */
+static bool begin_option_set(unsigned count,
+                             struct ezcore_core_option **previous,
+                             unsigned *previous_count) {
   if (!g_active) return false;
-  ezcore_free_core_options(g_active);
+  *previous = g_active->core_options;
+  *previous_count = g_active->num_core_options;
+  g_active->core_options = NULL;
+  g_active->num_core_options = 0;
   if (count == 0) return true;
   g_active->core_options =
       (struct ezcore_core_option *)calloc(count, sizeof(*g_active->core_options));
   if (!g_active->core_options) return false;
   g_active->num_core_options = count;
   return true;
+}
+
+/* Keeps the player's current value for [co] when the previous set had the
+ * same key and the new definition still allows that value. Otherwise the
+ * option keeps its new default. */
+static void carry_over_value(const struct ezcore_core_option *previous,
+                             unsigned previous_count,
+                             struct ezcore_core_option *co) {
+  for (unsigned i = 0; i < previous_count; i++) {
+    const struct ezcore_core_option *old = &previous[i];
+    if (!old->key || !co->key || strcmp(old->key, co->key) != 0) continue;
+    if (!old->value) return;
+    /* A definition that lists no values restricts nothing, so the old
+     * choice is kept; one that lists values must still offer it. */
+    bool allowed = co->num_values == 0;
+    for (unsigned j = 0; j < co->num_values; j++)
+      if (co->values[j] && strcmp(co->values[j], old->value) == 0)
+        allowed = true;
+    if (allowed) {
+      free(co->value);
+      co->value = ezcore_strdup(old->value);
+    }
+    return;
+  }
 }
 
 /* Deep-copy one option's value list. Shared by the v1 and v2 structs:
@@ -598,27 +634,43 @@ static void copy_option_values(struct ezcore_core_option *co,
   }
 }
 
+/* A definition that leaves default_value NULL means its first value is the
+ * default (libretro.h, retro_core_option_definition::default_value). */
+static const char *option_default(const char *declared,
+                                  char *const *values) {
+  if (declared) return declared;
+  return values && values[0] ? values[0] : NULL;
+}
+
 /* Deep-copy a v2 option set into the active session. Shared by
  * SET_CORE_OPTIONS_V2 and SET_CORE_OPTIONS_V2_INTL. */
 static bool store_core_options_v2(const struct retro_core_options_v2 *opts) {
   /* The core retains ownership of all strings; we duplicate them so they
    * survive beyond the env_cb call. */
   if (!g_active) return false;
-  if (!opts || !opts->definitions) return store_option_set(0);
+  struct ezcore_core_option *previous = NULL;
+  unsigned previous_count = 0;
   /* definitions is terminated by a zeroed-out struct (key == NULL) */
   unsigned count = 0;
-  while (count < 1024 && opts->definitions[count].key) count++;
-  if (!store_option_set(count)) return false;
+  if (opts && opts->definitions)
+    while (count < 1024 && opts->definitions[count].key) count++;
+  if (!begin_option_set(count, &previous, &previous_count)) {
+    free_option_array(previous, previous_count);
+    return false;
+  }
   for (unsigned i = 0; i < count; i++) {
     const struct retro_core_option_v2_definition *d = &opts->definitions[i];
     struct ezcore_core_option *co = &g_active->core_options[i];
     co->key = ezcore_strdup(d->key);
     co->desc = ezcore_strdup(d->desc);
-    co->default_value = ezcore_strdup(d->default_value);
-    co->value = ezcore_strdup(d->default_value); /* init current = default */
-    co->visible = true; /* libretro.h: everything is visible by default */
     copy_option_values(co, d->values);
+    co->default_value =
+        ezcore_strdup(option_default(d->default_value, co->values));
+    co->value = ezcore_strdup(co->default_value); /* init current = default */
+    co->visible = true; /* libretro.h: everything is visible by default */
+    carry_over_value(previous, previous_count, co);
   }
+  free_option_array(previous, previous_count);
   return true;
 }
 
@@ -626,20 +678,28 @@ static bool store_core_options_v2(const struct retro_core_options_v2 *opts) {
  * SET_CORE_OPTIONS_INTL) into the session. */
 static bool store_core_options_v1(const struct retro_core_option_definition *defs) {
   if (!g_active) return false;
-  if (!defs) return store_option_set(0);
+  struct ezcore_core_option *previous = NULL;
+  unsigned previous_count = 0;
   unsigned count = 0;
-  while (count < 1024 && defs[count].key) count++;
-  if (!store_option_set(count)) return false;
+  if (defs)
+    while (count < 1024 && defs[count].key) count++;
+  if (!begin_option_set(count, &previous, &previous_count)) {
+    free_option_array(previous, previous_count);
+    return false;
+  }
   for (unsigned i = 0; i < count; i++) {
     const struct retro_core_option_definition *d = &defs[i];
     struct ezcore_core_option *co = &g_active->core_options[i];
     co->key = ezcore_strdup(d->key);
     co->desc = ezcore_strdup(d->desc);
-    co->default_value = ezcore_strdup(d->default_value);
-    co->value = ezcore_strdup(d->default_value);
-    co->visible = true;
     copy_option_values(co, d->values);
+    co->default_value =
+        ezcore_strdup(option_default(d->default_value, co->values));
+    co->value = ezcore_strdup(co->default_value);
+    co->visible = true;
+    carry_over_value(previous, previous_count, co);
   }
+  free_option_array(previous, previous_count);
   return true;
 }
 
@@ -648,10 +708,15 @@ static bool store_core_options_v1(const struct retro_core_option_definition *def
  * the first value is the default. The array ends at a NULL key. */
 static bool store_legacy_variables(const struct retro_variable *vars) {
   if (!g_active) return false;
-  if (!vars) return store_option_set(0);
+  struct ezcore_core_option *previous = NULL;
+  unsigned previous_count = 0;
   unsigned count = 0;
-  while (count < 1024 && vars[count].key) count++;
-  if (!store_option_set(count)) return false;
+  if (vars)
+    while (count < 1024 && vars[count].key) count++;
+  if (!begin_option_set(count, &previous, &previous_count)) {
+    free_option_array(previous, previous_count);
+    return false;
+  }
   for (unsigned i = 0; i < count; i++) {
     struct ezcore_core_option *co = &g_active->core_options[i];
     co->key = ezcore_strdup(vars[i].key);
@@ -674,7 +739,10 @@ static bool store_legacy_variables(const struct retro_variable *vars) {
       if (*p == '|') nv++;
     co->values = (char **)calloc(nv + 1, sizeof(char *));
     co->labels = (char **)calloc(nv + 1, sizeof(char *));
-    if (!co->values) return false;
+    if (!co->values) {
+      free_option_array(previous, previous_count);
+      return false;
+    }
     const char *at = spec;
     for (unsigned j = 0; j < nv; j++) {
       const char *bar = strchr(at, '|');
@@ -687,21 +755,40 @@ static bool store_legacy_variables(const struct retro_variable *vars) {
       at = bar ? bar + 1 : at + len;
     }
     co->num_values = nv;
-    co->default_value = nv ? ezcore_strdup(co->values[0]) : ezcore_strdup(NULL);
+    co->default_value = nv ? ezcore_strdup(co->values[0]) : NULL;
     co->value = ezcore_strdup(co->default_value);
+    carry_over_value(previous, previous_count, co);
   }
+  free_option_array(previous, previous_count);
   return true;
 }
 
-/* Ask the core to re-compute which options it hides. Runs with the session
- * active: the callback talks back to env_cb. */
+/* Ask the core to re-compute which options it hides. The callback calls
+ * back into env_cb, i.e. it runs core code, so it may only run on the thread
+ * that runs frames. When the runtime-owned loop drives this session the app
+ * reaches this function from another thread, and taking the run lock would
+ * serialise it but still run the core on the wrong thread -- so it is queued
+ * to the loop instead, like every other core call from outside it. On the
+ * loop's own thread (a value set through the control queue) it runs here,
+ * between two frames. With no loop there is only one thread and it runs. */
 static bool run_option_display_callback(ezcore_session *s) {
   if (!s || !s->options_update_display) return false;
-  ezcore_session *prev = g_active;
-  g_active = s;
-  bool changed = s->options_update_display();
-  g_active = prev;
-  return changed;
+  ezcore_loop *loop = ezcore_session_loop(s);
+  if (loop && ezcore_loop_thread_is_current(loop)) {
+    ezcore_session *prev = g_active;
+    g_active = s;
+    bool changed = s->options_update_display();
+    g_active = prev;
+    return changed;
+  }
+  if (loop) {
+    bool result = false;
+    uint64_t token = ezcore_loop_control_option_display(loop);
+    if (!token) return false;
+    ezcore_loop_control_wait(loop, token, 2000, &result);
+    return result;
+  }
+  return false;
 }
 
 /* Every environment call by name, so a declined one can be reported. */

@@ -267,6 +267,18 @@ uint64_t ezcore_loop_control_cheat_set(ezcore_loop *loop, unsigned index,
                                         bool enabled, const char *code);
 uint64_t ezcore_loop_control_option(ezcore_loop *loop, const char *key,
                                      const char *value);
+
+/* Runs the core's option-visibility callback on the loop thread, between two
+ * frames, and reports what it returned. A core registered that callback
+ * because its options hide and show by context; running it anywhere but the
+ * thread that runs frames would enter the core concurrently with a frame. */
+uint64_t ezcore_loop_control_option_display(ezcore_loop *loop);
+
+/* The loop driving [s], or NULL when the session runs without one. A host
+ * call that enters the core must not do so concurrently with a loop's
+ * frames; these two say whether the caller is already on the loop's thread. */
+ezcore_loop *ezcore_session_loop(ezcore_session *s);
+bool ezcore_loop_thread_is_current(ezcore_loop *loop);
 bool ezcore_loop_control_wait(ezcore_loop *loop, uint64_t token,
                               uint32_t timeout_ms, bool *result);
 bool ezcore_loop_stats(ezcore_loop *loop, ezcore_loop_statistics *out);
