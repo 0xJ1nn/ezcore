@@ -806,13 +806,17 @@ static void ezcore_restore_save_dir(const char *dir, const char *archive) {
   save_member members[EZCORE_SAVE_ARCHIVE_MEMBERS];
   unsigned count = 0;
   if (!read_archive(archive, members, &count)) return;
-  bool ok = ezcore_make_dirs(dir);
-  for (unsigned i = 0; ok && i < count; i++) {
+  if (!ezcore_make_dirs(dir)) {
+    emit_log(3, "[ezcore] cannot restore a battery save into: %s\n", dir);
+    free_members(members, count);
+    return;
+  }
+  for (unsigned i = 0; i < count; i++) {
     char path[1200], tmp[1200];
     int n = snprintf(path, sizeof(path), "%s/%s", dir, members[i].name);
     int m = snprintf(tmp, sizeof(tmp), "%s.ezload", path);
     if (n <= 0 || (size_t)n >= sizeof(path) || m <= 0 || (size_t)m >= sizeof(tmp)) {
-      ok = false;
+      emit_log(3, "[ezcore] cannot restore a battery save into: %s\n", dir);
       break;
     }
     FILE *existing = fopen(path, "rb");
@@ -825,10 +829,10 @@ static void ezcore_restore_save_dir(const char *dir, const char *archive) {
     if (f && fclose(f) != 0) wrote = false;
     if (!wrote || !ezcore_file_replace(tmp, path)) {
       remove(tmp);
-      ok = false;
+      emit_log(3, "[ezcore] cannot restore a battery save into: %s\n", dir);
+      break;
     }
   }
-  if (!ok) emit_log(2, "[ezcore] ignoring a damaged battery archive: %s\n", archive);
   free_members(members, count);
 }
 
