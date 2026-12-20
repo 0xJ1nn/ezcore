@@ -71,6 +71,8 @@ class CoreDiscovery {
     // manifest.json that the bundled catalog does not know. The staged copy
     // was pin-verified at install time; re-verified here like any core.
     // Validation failures surface as errors keyed by id, never throw.
+    // A fresh install has no cores folder yet: nothing to find there.
+    if (!await root.exists()) return paths;
     await for (final entity in root.list(followLinks: false)) {
       if (entity is! Directory) continue;
       final manifestFile = File('${entity.path}/manifest.json');
