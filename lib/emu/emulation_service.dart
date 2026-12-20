@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
 import 'dart:ffi';
+import 'dart:io';
 import 'dart:typed_data';
 
 import '../models/memory_region.dart';
@@ -13,6 +14,11 @@ const int _kMemoryDescriptorConst = 1 << 0;
 /// Largest region a snapshot keeps. Matches the runtime's own ceiling for
 /// believable save memory; a core that announces more is not trusted.
 const int kMaxMemoryRegionBytes = 16 * 1024 * 1024;
+
+/// Largest content read into memory when it cannot be mapped: the same 512 MiB
+/// ceiling the runtime has for one content payload. Bigger content is disc
+/// images, which are mapped from their file instead.
+const int maxInMemoryContentBytes = 512 * 1024 * 1024;
 
 class EmulationException implements Exception {
   const EmulationException(this.message);
@@ -59,10 +65,15 @@ class EmulationService {
   /// read their options only inside `retro_load_game` (the renderer choice
   /// is the usual case), so a value applied after the game loads would not
   /// take effect until the core happened to re-read it.
+  ///
+  /// Content reaches the core without being read whole into the app: a
+  /// `need_fullpath` core gets [romPath] and no bytes, and every other core
+  /// gets the file mapped from [romPath] when the runtime can map (falling
+  /// back to [rom] otherwise).
   Future<void> start({
     required String corePath,
     required String romPath,
-    required Uint8List rom,
+    Uint8List? rom,
     Map<String, String> coreOptions = const {},
   }) async {
     if (isRunning) {
@@ -81,7 +92,29 @@ class EmulationService {
         }
       }
       rejectedCoreOptions = List.unmodifiable(rejected);
-      if (!runtime.loadGame(candidate, romPath, rom)) {
+      // The mapping is the memory-safe path for real content. When there is
+      // nothing to map (a pseudo-file such as /dev/null, or an older
+      // runtime), a small file is read instead; a large one is refused
+      // rather than loaded whole into the heap.
+      final mapped = runtime.loadGameFromFile(candidate, romPath);
+      var loaded = mapped;
+      if (loaded == null || !loaded) {
+        final small = File(romPath).lengthSync() <= maxInMemoryContentBytes;
+        final bytes = rom ?? (small ? await File(romPath).readAsBytes() : null);
+        if (bytes != null) {
+          loaded = runtime.loadGame(candidate, romPath, bytes);
+        } else if (File(romPath).lengthSync() == 0) {
+          // A pseudo-file with no bytes: the core gets the path alone, as a
+          // need_fullpath core would.
+          loaded = runtime.loadGame(candidate, romPath, Uint8List(0));
+        } else {
+          throw EmulationException(
+            '$romPath is too large to load without mapping it, '
+            'and this runtime cannot map it',
+          );
+        }
+      }
+      if (!loaded) {
         throw const EmulationException('Core rejected the content');
       }
       _session = candidate;

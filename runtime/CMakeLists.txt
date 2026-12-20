@@ -82,6 +82,7 @@ add_library(ezcore_runtime SHARED
   src/ezcore_audio.c
   src/ezcore_video.c
   src/ezcore_loop.c
+  src/ezcore_content_map.c
   src/ezcore_gpu.c
   src/ezcore_gpu_vulkan.c
   src/ezcore_video_texture.c
@@ -329,6 +330,66 @@ target_compile_definitions(synth_legacy_sram_libretro PRIVATE
 target_include_directories(synth_legacy_sram_libretro PRIVATE
   ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
+# A core that ignores retro_reset: the reset gate must fail on it, or the gate
+# proves nothing.
+add_library(synth_reset_ignored_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_reset_ignored_libretro PRIVATE
+  EZCORE_SYNTH_RESET_IGNORED
+)
+target_include_directories(synth_reset_ignored_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_reset_ignored_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
+# A core with one tint option, read every frame: the option-change gate passes
+# on it and must fail on a core that never reads the value.
+add_library(synth_option_tint_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_option_tint_libretro PRIVATE
+  EZCORE_SYNTH_OPTION_TINT
+)
+target_include_directories(synth_option_tint_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_option_tint_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
+# A core that registers the same option but reads it once at load time: the
+# option-change gate must fail on it, or a cached value would pass.
+add_library(synth_option_cached_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_option_cached_libretro PRIVATE
+  EZCORE_SYNTH_OPTION_CACHED
+)
+target_include_directories(synth_option_cached_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_option_cached_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
+# A core that does not run the same way twice, seeded from the clock: the
+# option-change gate must refuse it instead of crediting the difference to
+# the option.
+add_library(synth_nondeterministic_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_nondeterministic_libretro PRIVATE
+  EZCORE_SYNTH_NONDETERMINISTIC
+)
+target_include_directories(synth_nondeterministic_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_nondeterministic_libretro PROPERTIES SUFFIX ".dylib")
+endif()
 add_library(synth_legacy_sram_zero_libretro SHARED
   test/synth_core/synth_test_core.c
 )
@@ -461,6 +522,22 @@ if(APPLE)
   set_target_properties(synth_all_ports_fail_load_libretro PROPERTIES SUFFIX ".dylib")
 endif()
 
+# --- Synthetic core that only accepts content carrying a marker byte deep
+# inside it. Used by test_content_map: a successful load proves the core saw
+# the whole mapped 4 GiB image, not a truncated window or a null buffer.
+add_library(synth_content_magic_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_content_magic_libretro PRIVATE
+  EZCORE_SYNTH_CONTENT_MAGIC=0x5A
+)
+target_include_directories(synth_content_magic_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_content_magic_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
 # --- Tests ---
 add_executable(test_abi test/test_abi.c)
 target_link_libraries(test_abi PRIVATE ezcore_runtime)
@@ -506,6 +583,13 @@ add_dependencies(test_loadgame_input
   synth_all_ports_libretro
   synth_all_ports_fail_load_libretro
 )
+
+# Large content: a sparse 4 GiB image loads through a file mapping, the core
+# sees the whole image, and the process's memory stays bounded.
+add_executable(test_content_map test/test_content_map.c)
+target_link_libraries(test_content_map PRIVATE ezcore_runtime)
+target_include_directories(test_content_map PRIVATE include)
+add_dependencies(test_content_map synth_content_magic_libretro)
 
 enable_testing()
 add_test(NAME abi_version COMMAND test_abi)
@@ -700,6 +784,11 @@ add_test(NAME loadgame_clears_buttons
   $<TARGET_FILE:synth_all_ports_libretro>
   $<TARGET_FILE:synth_all_ports_fail_load_libretro>)
 
+# Large content: the core is handed the whole mapped image and memory stays
+# bounded (the fixture is sparse, so the test costs no disk or RAM).
+add_test(NAME content_map_loads_large_image
+  COMMAND test_content_map $<TARGET_FILE:synth_content_magic_libretro>)
+
 # Regression coverage for cores that omit each optional cheat symbol.
 add_test(NAME optional_cheat_symbols_none
   COMMAND test_optional_cheats
@@ -788,6 +877,22 @@ if(PYTHON3_EXECUTABLE)
             test_ezplay.EzplayTest.test_battery_session_runs_scripted_input
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/test)
   set_tests_properties(ezplay_legacy_sram PROPERTIES
+    ENVIRONMENT "EZPLAY_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}")
+  # The gates the harness runs itself: each passes on the fixture that
+  # honours it and fails on the one that does not, and a typo in the spec's
+  # checks object is refused rather than silently passing.
+  add_test(NAME ezplay_gates
+    COMMAND ${PYTHON3_EXECUTABLE} -m unittest
+            test_ezplay.EzplayTest.test_reset_gate_passes_on_a_core_that_restarts
+            test_ezplay.EzplayTest.test_reset_gate_fails_on_a_core_that_ignores_it
+            test_ezplay.EzplayTest.test_option_change_gate_sees_a_mid_session_change
+            test_ezplay.EzplayTest.test_option_change_gate_fails_when_the_core_caches_the_value
+            test_ezplay.EzplayTest.test_option_change_gate_refuses_a_core_that_varies_between_runs
+            test_ezplay.EzplayTest.test_save_cycles_gate_passes_when_state_survives
+            test_ezplay.EzplayTest.test_save_cycles_gate_fails_when_state_does_not_survive
+            test_ezplay.EzplayTest.test_unknown_check_key_is_refused
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/test)
+  set_tests_properties(ezplay_gates PROPERTIES
     ENVIRONMENT "EZPLAY_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}")
   # Bad content is a verdict, not a dead harness: an empty file and a core
   # that faults both return JSON on stdout, which the app can read.
@@ -889,17 +994,20 @@ else()
   set(EZCORE_CORES_ROOT
       "${CMAKE_SOURCE_DIR}/../native/cores-${EZCORE_HOST_PLAT}-${EZCORE_HOST_ARCH}")
 endif()
-if(EXISTS "${CMAKE_SOURCE_DIR}/../native/test-roms/cpu_instrs.gb")
+if(EXISTS "${CMAKE_SOURCE_DIR}/../native/test-roms/cpu_instrs.gb" AND
+   EXISTS "${EZCORE_CORES_ROOT}/pocketbit/pocketbit_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}")
   add_test(NAME boot_pocketbit COMMAND test_core_boot
     "${EZCORE_CORES_ROOT}/pocketbit/pocketbit_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}"
     "${CMAKE_SOURCE_DIR}/../native/test-roms/cpu_instrs.gb")
 endif()
-if(EXISTS "${CMAKE_SOURCE_DIR}/../native/test-roms/test.gba")
+if(EXISTS "${CMAKE_SOURCE_DIR}/../native/test-roms/test.gba" AND
+   EXISTS "${EZCORE_CORES_ROOT}/advancebit/advancebit_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}")
   add_test(NAME boot_advancebit COMMAND test_core_boot
     "${EZCORE_CORES_ROOT}/advancebit/advancebit_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}"
     "${CMAKE_SOURCE_DIR}/../native/test-roms/test.gba")
 endif()
-if(EXISTS "${CMAKE_SOURCE_DIR}/../native/test-roms/ezcore_nes_minimal.nes")
+if(EXISTS "${CMAKE_SOURCE_DIR}/../native/test-roms/ezcore_nes_minimal.nes" AND
+   EXISTS "${EZCORE_CORES_ROOT}/nesbyte/nesbyte_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}")
   add_test(NAME boot_nesbyte COMMAND test_core_boot
     "${EZCORE_CORES_ROOT}/nesbyte/nesbyte_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}"
     "${CMAKE_SOURCE_DIR}/../native/test-roms/ezcore_nes_minimal.nes")

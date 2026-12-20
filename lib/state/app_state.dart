@@ -706,10 +706,18 @@ class AppState extends ChangeNotifier {
   Future<void> declineEzcoreRomsFolder() =>
       setSetting(romsFolderPromptKey, true);
 
+  /// Game files bigger than this stay where they are instead of being
+  /// copied into the managed "ezCORE ROMs" folder: a disc image is many
+  /// gigabytes, the copy would double it on a phone, and the file works in
+  /// place. Matches the runtime's own ceiling for one content payload.
+  static const int copyIntoRomsFolderMaxBytes = 512 * 1024 * 1024;
+
   /// Copies files in [paths] into the managed folder and returns the
   /// paths to import from. Identity for directories (scanned in place),
-  /// missing paths (per-item errors must survive), and files already
-  /// inside the folder. A same-name collision with identical content
+  /// missing paths (per-item errors must survive), files already
+  /// inside the folder, and files larger than
+  /// [copyIntoRomsFolderMaxBytes] (a disc image stays where it is and is
+  /// scanned there). A same-name collision with identical content
   /// reuses the existing copy (SHA-256, not just size); different
   /// content gets a ` (2)` suffix. No-op without an opted-in folder.
   Future<List<String>> copyGamesIntoRomsFolder(Iterable<String> paths) async {
@@ -725,7 +733,8 @@ class AppState extends ChangeNotifier {
       final src = File(p);
       if (p.startsWith(inside) ||
           !src.existsSync() ||
-          FileSystemEntity.isDirectorySync(p)) {
+          FileSystemEntity.isDirectorySync(p) ||
+          src.lengthSync() > copyIntoRomsFolderMaxBytes) {
         out.add(p);
         continue;
       }

@@ -8,6 +8,11 @@ All notable changes to ezCORE are documented here. The format follows
 
 ### Added
 - Quick save and Fast-forward controller bindings now work in the player: the button chosen in Settings triggers the same action as the on-screen and pause-menu controls, and while it is bound the game does not also receive it. A binding left unset shows Off and does nothing. [ios, android, macos, linux, windows]
+- Disc images larger than 512 MiB now import and launch: each format has its own limit (8 GiB for disc and container images, 512 MiB for cartridges and descriptors), the long hash runs in small chunks instead of holding the file, files too big to copy stay where they are, and a core receives the image through a file mapping, so a 4 GiB image costs a few dozen MiB of memory instead of 4 GiB. A file still over its format's limit is refused with a message naming the limit. [ios, android, macos, linux, windows]
+- Every core the catalog offers on iOS now has an iOS build path: the recipes for the GBA, LCD-handheld and Supervision cores declare the arm64 dylib, and all iOS make builds share one compiler, SDK and deployment floor read from the toolchain pin, so an upstream makefile's own iOS block can no longer replace them. A core with no iOS platform upstream records that target as unavailable with the reason instead of silently dropping it. [ios]
+- The iOS core set is held to an install-size budget: `cores/ios-budget.json` records the ceiling, `scripts/ios_size_budget.py` reports each staged core and the total, and the iOS bundling scripts refuse to write frameworks when the set is over it. [ios]
+- The Cores screen on iOS says in one sentence that every core is included with the app and that Apple does not allow downloading cores. [ios]
+- The play harness gates three more things a player does: `reset` (a soft reset must return the core to its boot state, compared with a fresh session), `option_change` (a core option set mid-session must reach the core and change the picture) and `save_cycles` (a snapshot loaded and saved again a hundred times must reproduce every replayed frame). A spec key the harness does not know is refused instead of silently passing. [ios, android, macos, linux, windows]
 - The runtime names, once per session, every frontend feature a core asks for that it does not offer yet, so the log shows what a core is missing (rotation, rumble, disc control and the rest).
 
 - Cheats are a full feature rather than typed codes: import a `.cht` file from disk, keep the files you use in a cheat folder you can pick from later, export any game's list back to a file, and search the running core's memory for a value you can see on screen. A search narrows by equal, greater, less, changed or unchanged at 8, 16 or 32 bits, and a found address becomes a code for the formats that write plain addresses (Action Replay DS, Gecko, GBA CodeBreaker, CWCheat) which is applied through the same cheat entry point as every other code. [ios, android, macos, linux, windows]
@@ -17,6 +22,7 @@ All notable changes to ezCORE are documented here. The format follows
 - `ezcore_set_log_callback` lets a host receive the runtime's and the core's log lines as they are written. [ios, android, macos, linux, windows]
 
 ### Fixed
+- A core boot test is registered only when its core library is built, so a checkout that has the test program but not the core no longer reports a test that can only fail. [linux, macos, windows]
 
 - Looking for installed cores no longer fails when the cores folder does not exist yet. [ios, android, macos, linux, windows]
 - The libretro header the runtime is built against is pinned to one commit. It used to be whatever upstream published that day. [ios, android, macos, linux, windows]

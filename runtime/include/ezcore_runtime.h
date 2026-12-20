@@ -41,6 +41,14 @@ void ezcore_unload(ezcore_session *s);
 bool ezcore_init(ezcore_session *s);
 bool ezcore_load_game(ezcore_session *s, const char *rom_path,
                    const void *data, size_t size);
+/* Load content from a file without reading it into the heap: the runtime
+ * maps the file copy-on-write (from `content_offset`, 0 for the whole file)
+ * and hands the core a view of the mapping. A core that reports
+ * need_fullpath gets the path and no data, as with ezcore_load_game. The
+ * mapping lives until ezcore_unload. Returns false when the file cannot be
+ * mapped or the core refuses the content. */
+bool ezcore_load_game_from_file(ezcore_session *s, const char *rom_path,
+                                size_t content_offset);
 void ezcore_run_frame(ezcore_session *s);
 /* Soft-reset the currently loaded game. Safe only after load_game. */
 void ezcore_reset(ezcore_session *s);

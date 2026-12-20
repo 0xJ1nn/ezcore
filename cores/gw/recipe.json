@@ -16,6 +16,7 @@
   ],
   "outputs": {
     "android-arm64": "gw_libretro.so",
+    "ios-arm64": "gw_libretro_ios.dylib",
     "linux-x64": "gw_libretro.so",
     "macos-arm64": "gw_libretro.dylib",
     "windows-x64": "gw_libretro.dll"
@@ -30,6 +31,7 @@
   ],
   "platforms": [
     "macos-arm64",
+    "ios-arm64",
     "android-arm64",
     "linux-x64",
     "windows-x64"
@@ -41,6 +43,7 @@
   "source_dir": "gw-libretro",
   "strip": {
     "android-arm64": "llvm-strip -g",
+    "ios-arm64": "strip -x",
     "linux-x64": "strip -g",
     "macos-arm64": "strip -x",
     "windows-x64": "llvm-strip -g"

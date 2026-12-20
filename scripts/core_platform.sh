@@ -83,8 +83,9 @@ export PYTHON="${PYTHON:-python3}"
 # compiles but rarely for the link, leaving minos == SDK (uninstallable on
 # older devices, rejected next to the app target). Rewrites LC_BUILD_VERSION
 # in place; unsigned at this stage so no signature is disturbed.
-# Floor is 15.0 (Xcode 27 minimum; keep in sync with ios/Podfile).
-IOS_MINOS="15.0"
+# The floor is the one pin every build leg reads (toolchain.json), so the app,
+# the cores and the Podfile cannot quietly disagree.
+IOS_MINOS="$(python3 "$ROOT/scripts/toolchain_pin.py" get ios_deployment_target)"
 ios_fix_min_version() { # file
   [ "$PLATFORM" = ios ] || return 0
   local sdk
