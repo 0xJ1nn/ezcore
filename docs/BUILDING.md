@@ -132,7 +132,10 @@ The driver checks those files before it touches a source tree, checks out the
 recorded commit, then calls `scripts/build_core.sh` for the build itself. It
 packages the staged library with its manifest, licence and source record into
 `dist/cores/<platform>/` and writes SHA-256 sums to `index.json`. Held cores
-and cores gated from distribution have no recipe and cannot be selected.
+and cores gated from distribution have no recipe and cannot be selected. A
+recipe can also record a target as unavailable with a reason (for example a
+core whose upstream makefile has no iOS platform): the driver then refuses
+that target by name instead of treating the core as buildable there.
 
 ```bash
 python3 scripts/corebuild.py --validate-recipes

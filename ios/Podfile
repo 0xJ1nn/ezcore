@@ -1,6 +1,6 @@
 # Xcode 27 supports iOS 15.0+ only; keep in sync with
-# IPHONEOS_DEPLOYMENT_TARGET in Runner.xcodeproj and IOS_MINOS in
-# scripts/core_platform.sh.
+# IPHONEOS_DEPLOYMENT_TARGET in Runner.xcodeproj and the ios_deployment_target
+# pin in toolchain.json, which every core script reads.
 platform :ios, '15.0'
 
 # CocoaPods analytics sends network stats synchronously affecting flutter build latency.

@@ -14,6 +14,9 @@ SRC="${SRCROOT}/../native/cores-ios-arm64"
 APP="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
 FWROOT="$APP/Frameworks"
 [ -d "$SRC" ] || exit 0
+# The archive's install size is a product limit, not a build detail: refuse
+# before writing anything when the staged set is over the committed budget.
+python3 "${SRCROOT}/../scripts/ios_size_budget.py" "$SRC"
 mkdir -p "$FWROOT"
 rm -rf "$APP/ezcore-cores"
 

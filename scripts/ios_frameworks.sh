@@ -32,6 +32,11 @@
 #               disagrees with its location. Used by CI and by the release
 #               gate so a broken bundle set can never reach an archive.
 #
+# Before writing, the staged set is measured against cores/ios-budget.json by
+# scripts/ios_size_budget.py: an over-budget set stops the build here, because
+# the archive's install size is a product limit and not a build detail.
+# EZCORE_IOS_BUDGET names a different budget file.
+#
 # WHY minos IS ALREADY HANDLED ELSEWHERE
 # --------------------------------------
 # scripts/core_platform.sh:74 (ios_fix_min_version) already rewrites each
@@ -70,7 +75,8 @@ if ! command -v xcrun >/dev/null 2>&1; then
 fi
 
 SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
-IOS_MINOS="15.0"   # keep in sync with IOS_MINOS in scripts/core_platform.sh
+# The one floor pin every leg reads (scripts/core_platform.sh reads it too).
+IOS_MINOS="$(python3 "$ROOT/scripts/toolchain_pin.py" get ios_deployment_target)"
 BIN_ID="ezcore.core"
 
 note() { printf '%s\n' "$*"; }
@@ -214,6 +220,12 @@ if [ ! -d "$STAGED" ]; then
   echo "  Build them first:  scripts/build_core.sh ios" >&2
   exit 1
 fi
+# The archive's install size is a product limit, not a build detail: refuse
+# before writing any bundle when the staged set is over the committed budget.
+# EZCORE_IOS_BUDGET points the gate at another budget file (a test or a
+# tighter trial); the committed file is the default.
+python3 "$ROOT/scripts/ios_size_budget.py" "$STAGED" \
+  ${EZCORE_IOS_BUDGET:+--budget "$EZCORE_IOS_BUDGET"}
 
 note "staged: $STAGED"
 note "bundles: $OUT"
