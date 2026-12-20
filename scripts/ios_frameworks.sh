@@ -32,6 +32,11 @@
 #               disagrees with its location. Used by CI and by the release
 #               gate so a broken bundle set can never reach an archive.
 #
+# Before writing, the staged set is measured against cores/ios-budget.json by
+# scripts/ios_size_budget.py: an over-budget set stops the build here, because
+# the archive's install size is a product limit and not a build detail.
+# EZCORE_IOS_BUDGET names a different budget file.
+#
 # WHY minos IS ALREADY HANDLED ELSEWHERE
 # --------------------------------------
 # scripts/core_platform.sh:74 (ios_fix_min_version) already rewrites each

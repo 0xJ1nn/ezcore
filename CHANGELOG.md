@@ -7,6 +7,9 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Every core the catalog offers on iOS now has an iOS build path: the recipes for the GBA, LCD-handheld and Supervision cores declare the arm64 dylib, and all iOS make builds share one compiler, SDK and deployment floor read from the toolchain pin, so an upstream makefile's own iOS block can no longer replace them. A core with no iOS platform upstream records that target as unavailable with the reason instead of silently dropping it. [ios]
+- The iOS core set is held to an install-size budget: `cores/ios-budget.json` records the ceiling, `scripts/ios_size_budget.py` reports each staged core and the total, and the iOS bundling scripts refuse to write frameworks when the set is over it. [ios]
+- The Cores screen on iOS says in one sentence that every core is included with the app and that Apple does not allow downloading cores. [ios]
 - The runtime names, once per session, every frontend feature a core asks for that it does not offer yet, so the log shows what a core is missing (rotation, rumble, disc control and the rest).
 
 - Cheats are a full feature rather than typed codes: import a `.cht` file from disk, keep the files you use in a cheat folder you can pick from later, export any game's list back to a file, and search the running core's memory for a value you can see on screen. A search narrows by equal, greater, less, changed or unchanged at 8, 16 or 32 bits, and a found address becomes a code for the formats that write plain addresses (Action Replay DS, Gecko, GBA CodeBreaker, CWCheat) which is applied through the same cheat entry point as every other code. [ios, android, macos, linux, windows]
