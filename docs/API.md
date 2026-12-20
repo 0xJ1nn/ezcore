@@ -278,6 +278,26 @@ started without a save directory persist nothing.
 
 ---
 
+#### `ezcore_load_game_from_file`
+
+```c
+bool ezcore_load_game_from_file(ezcore_session *s, const char *rom_path,
+                                size_t content_offset);
+```
+
+Loads a game from a file without reading it into the heap. The runtime maps the file read-only, starting at `content_offset` (0 for the whole file), and hands the core a view of the mapping, so memory costs the pages the core touches rather than the file size. A core that reports `need_fullpath` gets the path and no data, exactly as with `ezcore_load_game`. The mapping lives until `ezcore_unload`.
+
+**Parameters:**
+- `s` — session pointer
+- `rom_path` — path to the content file
+- `content_offset` — where the content starts inside the file (a disc's data track, a container header); 0 is the whole file
+
+**Returns:** `true` on success, `false` when the file cannot be opened or mapped, or the core refuses the content.
+
+**Thread safety:** Not thread-safe. Call from the emulation thread, after `ezcore_init`.
+
+---
+
 ### Execution
 
 #### `ezcore_run_frame`

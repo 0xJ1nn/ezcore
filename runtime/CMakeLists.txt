@@ -82,6 +82,7 @@ add_library(ezcore_runtime SHARED
   src/ezcore_audio.c
   src/ezcore_video.c
   src/ezcore_loop.c
+  src/ezcore_content_map.c
   src/ezcore_gpu.c
   src/ezcore_gpu_vulkan.c
   src/ezcore_video_texture.c
@@ -521,6 +522,22 @@ if(APPLE)
   set_target_properties(synth_all_ports_fail_load_libretro PROPERTIES SUFFIX ".dylib")
 endif()
 
+# --- Synthetic core that only accepts content carrying a marker byte deep
+# inside it. Used by test_content_map: a successful load proves the core saw
+# the whole mapped 4 GiB image, not a truncated window or a null buffer.
+add_library(synth_content_magic_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_content_magic_libretro PRIVATE
+  EZCORE_SYNTH_CONTENT_MAGIC=0x5A
+)
+target_include_directories(synth_content_magic_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_content_magic_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
 # --- Tests ---
 add_executable(test_abi test/test_abi.c)
 target_link_libraries(test_abi PRIVATE ezcore_runtime)
@@ -566,6 +583,13 @@ add_dependencies(test_loadgame_input
   synth_all_ports_libretro
   synth_all_ports_fail_load_libretro
 )
+
+# Large content: a sparse 4 GiB image loads through a file mapping, the core
+# sees the whole image, and the process's memory stays bounded.
+add_executable(test_content_map test/test_content_map.c)
+target_link_libraries(test_content_map PRIVATE ezcore_runtime)
+target_include_directories(test_content_map PRIVATE include)
+add_dependencies(test_content_map synth_content_magic_libretro)
 
 enable_testing()
 add_test(NAME abi_version COMMAND test_abi)
@@ -759,6 +783,11 @@ add_test(NAME loadgame_clears_buttons
   COMMAND test_loadgame_input
   $<TARGET_FILE:synth_all_ports_libretro>
   $<TARGET_FILE:synth_all_ports_fail_load_libretro>)
+
+# Large content: the core is handed the whole mapped image and memory stays
+# bounded (the fixture is sparse, so the test costs no disk or RAM).
+add_test(NAME content_map_loads_large_image
+  COMMAND test_content_map $<TARGET_FILE:synth_content_magic_libretro>)
 
 # Regression coverage for cores that omit each optional cheat symbol.
 add_test(NAME optional_cheat_symbols_none
@@ -965,17 +994,20 @@ else()
   set(EZCORE_CORES_ROOT
       "${CMAKE_SOURCE_DIR}/../native/cores-${EZCORE_HOST_PLAT}-${EZCORE_HOST_ARCH}")
 endif()
-if(EXISTS "${CMAKE_SOURCE_DIR}/../native/test-roms/cpu_instrs.gb")
+if(EXISTS "${CMAKE_SOURCE_DIR}/../native/test-roms/cpu_instrs.gb" AND
+   EXISTS "${EZCORE_CORES_ROOT}/pocketbit/pocketbit_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}")
   add_test(NAME boot_pocketbit COMMAND test_core_boot
     "${EZCORE_CORES_ROOT}/pocketbit/pocketbit_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}"
     "${CMAKE_SOURCE_DIR}/../native/test-roms/cpu_instrs.gb")
 endif()
-if(EXISTS "${CMAKE_SOURCE_DIR}/../native/test-roms/test.gba")
+if(EXISTS "${CMAKE_SOURCE_DIR}/../native/test-roms/test.gba" AND
+   EXISTS "${EZCORE_CORES_ROOT}/advancebit/advancebit_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}")
   add_test(NAME boot_advancebit COMMAND test_core_boot
     "${EZCORE_CORES_ROOT}/advancebit/advancebit_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}"
     "${CMAKE_SOURCE_DIR}/../native/test-roms/test.gba")
 endif()
-if(EXISTS "${CMAKE_SOURCE_DIR}/../native/test-roms/ezcore_nes_minimal.nes")
+if(EXISTS "${CMAKE_SOURCE_DIR}/../native/test-roms/ezcore_nes_minimal.nes" AND
+   EXISTS "${EZCORE_CORES_ROOT}/nesbyte/nesbyte_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}")
   add_test(NAME boot_nesbyte COMMAND test_core_boot
     "${EZCORE_CORES_ROOT}/nesbyte/nesbyte_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}"
     "${CMAKE_SOURCE_DIR}/../native/test-roms/ezcore_nes_minimal.nes")
