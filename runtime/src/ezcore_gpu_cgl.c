@@ -15,20 +15,25 @@
  *
  *  - rcp64 references no vkCreateInstance and 3199 GL symbols, and dualscreen
  *    15, so both are GL. They are the two cores this backend would unblock.
- *  - The four Vulkan cores (geometry1, powercube, portcomp, dreamarc) are
- *    unblocked by the portable Vulkan backend, which needs no macOS-specific
- *    code at all: libvulkan.dylib is resolved through the loader. So macOS gets
- *    Vulkan first for free, and this file is the smaller remaining job.
+ *  - The four Vulkan cores (geometry1, powercube, portcomp, dreamarc) are NOT
+ *    unblocked by the portable Vulkan backend on Apple hardware: resolving
+ *    libvulkan.dylib through the loader only works when a Vulkan
+ *    implementation exists, and Apple ships none. The practical one is
+ *    MoltenVK, a Vulkan Portability layer over Metal that would be a new
+ *    vendored dependency signed and distributed with the app -- a maintainer
+ *    decision, not a free win. Each of those cores also has a GL path that it
+ *    falls back to when Vulkan is refused.
  *
  * To implement: NSOpenGLContext / CGL, resolve GL through
  * NSOpenGLContext::getProcAddress: (never link OpenGL.framework for the reason
  * in ezcore_gpu_egl.c), and share the FBO builder with the EGL path so the two
  * cannot drift.
  *
- * The sharp edge: macOS 10.14+ deprecates OpenGL. Apple Silicon has no OpenGL
- * at all. So on an M-series Mac this backend can only ever serve whatever the
- * core can do without GL -- which is a reason Vulkan is the long-run path on
- * Apple hardware, not an implementation detail to defer.
+ * The sharp edge: since macOS 10.14 OpenGL is deprecated, so it stays at
+ * version 4.1 and gets no new work from Apple. It is deprecated, not absent:
+ * Apple silicon Macs run that same 4.1 driver, so this backend still serves
+ * GL cores there -- the deprecated path is why a Metal context (or MoltenVK
+ * for the Vulkan cores) is the long-run direction on Apple hardware.
  */
 #include "ezcore_gpu_internal.h"
 

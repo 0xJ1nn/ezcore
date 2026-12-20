@@ -6,8 +6,9 @@
  * Everything above it -- env_cb in runtime.c, and the C test harness -- talks
  * to ezcore_gpu.h and never names a backend. CMake compiles exactly one of
  * ezcore_gpu_egl.c (Linux/Android), ezcore_gpu_wgl.c (Windows) or
- * ezcore_gpu_cgl.c (macOS) plus ezcore_gpu_vulkan.c, which is portable
- * because it goes through the Vulkan loader rather than linking libvulkan.
+ * ezcore_gpu_cgl.c (Apple: macOS and iOS) plus ezcore_gpu_vulkan.c, which is
+ * portable because it goes through the Vulkan loader rather than linking
+ * libvulkan.
  *
  * The fallback here is what keeps the promise in ezcore_gpu.h honest: if no
  * platform backend is compiled in, every entry point reports
