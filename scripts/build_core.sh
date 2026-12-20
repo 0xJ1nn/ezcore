@@ -318,6 +318,14 @@ build_geometry1() {
     CC="$REAL_CC" CXX="$REAL_CXX" LDFLAGS="-static -Wl,--no-insert-timestamp" \
       BUILD_DATE="$build_date" \
       core_make "$SRC_DIR/swanstation" -f Makefile.libretro
+  elif [ "$PLATFORM" = android ]; then
+    # The makefile guesses CPU_ARCH from the build computer (`uname -m`,
+    # x86_64 here), so it compiled the x64 recompiler against the arm64
+    # compiler. State the target: aarch64 selects the vixl include paths
+    # and the arm64 recompiler sources. PTHREAD_FLAGS= drops -lpthread,
+    # which the NDK does not have (bionic libc covers it).
+    core_make "$SRC_DIR/swanstation" -f Makefile.libretro CPU_ARCH=aarch64 \
+      PTHREAD_FLAGS=
   else
     core_make "$SRC_DIR/swanstation" -f Makefile.libretro
   fi
@@ -461,7 +469,16 @@ build_dualscreen() {
     || git -C "$SRC_DIR/melonDS" fetch --depth 1 origin "$DUALSCREEN_SHA"
   git -C "$SRC_DIR/melonDS" checkout -q --detach "$DUALSCREEN_SHA"
   require_interpreter_ios dualscreen
-  core_make "$SRC_DIR/melonDS"
+  # The makefile picks its JIT backend from `uname -m` of the build
+  # computer, so an x86_64 host built the x64 JIT against the arm64
+  # compiler (and omitted the arm64 JIT sources). ARCH=arm64 selects the
+  # aarch64 recompiler; the ARM64XEmitter's cache-flush asm is arm64-only.
+  # LIBS= empties the unix branch's -lpthread -lrt (no such NDK libraries;
+  # bionic libc covers both) after its -lGL probe, which is skipped for a
+  # non-x86 ARCH.
+  local margs=()
+  [ "$PLATFORM" = android ] && margs=(ARCH=arm64 LIBS=)
+  core_make "$SRC_DIR/melonDS" ${margs[@]+"${margs[@]}"}
   stage dualscreen "$SRC_DIR/melonDS/melonds_libretro.$LIB_SUFFIX"
 }
 
@@ -555,7 +572,20 @@ build_rcp64() {
   case "$PLATFORM" in
     macos|linux|ios) sys=(SYSTEM_LIBPNG=1 SYSTEM_ZLIB=1) ;;
   esac
-  core_make "$SRC_DIR/mupen64plus-nx" ${sys[@]+"${sys[@]}"} ${sw[@]+"${sw[@]}"}
+  # Android: the makefile's unix branch would detect this x86_64 build
+  # computer and pass -msse/-msse2 for the x86 dynarec. ARCH=aarch64 and
+  # WITH_DYNAREC=aarch64 select the arm64 recompiler instead (the target
+  # Makefile has no android branch for arm64: its `android` block pins the
+  # 32-bit ARMv7 gcc). FORCE_GLES3 gives the GLES3 GL loader the Android
+  # makefile uses. LDFLAGS replaces the makefile's own link line, so it
+  # restates the shared-link flags and links only NDK libraries: no
+  # -lpthread (bionic libc covers it), and GLESv3 for the GL entry points.
+  local andr=()
+  if [ "$PLATFORM" = android ]; then
+    andr=(ARCH=aarch64 WITH_DYNAREC=aarch64 FORCE_GLES3=1 STRINGS=llvm-strings
+      LDFLAGS="-shared -Wl,--version-script=$SRC_DIR/mupen64plus-nx/libretro/link.T -Wl,--no-undefined -Wl,--warn-common -llog -lEGL -lGLESv3")
+  fi
+  core_make "$SRC_DIR/mupen64plus-nx" ${sys[@]+"${sys[@]}"} ${sw[@]+"${sw[@]}"} ${andr[@]+"${andr[@]}"}
   echo "$flags_want" > "$flags_mark"
   stage rcp64 "$SRC_DIR/mupen64plus-nx/mupen64plus_next_libretro.$LIB_SUFFIX"
 }

@@ -17,6 +17,7 @@
     "LICENSE.md"
   ],
   "outputs": {
+    "android-arm64": "swanstation_libretro.so",
     "ios-arm64": "swanstation_libretro_ios.dylib",
     "linux-x64": "swanstation_libretro.so",
     "macos-arm64": "swanstation_libretro.dylib",
@@ -43,6 +44,7 @@
   },
   "source_dir": "swanstation",
   "strip": {
+    "android-arm64": "llvm-strip -g",
     "ios-arm64": "strip -x",
     "linux-x64": "strip -g",
     "macos-arm64": "strip -x",
