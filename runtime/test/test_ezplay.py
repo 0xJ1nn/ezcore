@@ -540,5 +540,73 @@ class EzplayTest(unittest.TestCase):
         self.assertIn("missing", (proc.stderr + proc.stdout).lower())
 
 
+    def test_empty_content_is_a_fail_verdict_with_json(self):
+        """An empty file is refused with the same JSON shape as any other
+        refusal: the app reads stdout, not just the exit code."""
+        self.assertTrue(ezplay_bin().is_file(), f"build ezplay first: {ezplay_bin()}")
+        self.assertTrue(synth_core().is_file(), f"build the synthetic core: {synth_core()}")
+        spec = RUNTIME / "test" / "ezplay_spec_synth.json"
+        with tempfile.TemporaryDirectory() as d:
+            content = Path(d) / "empty.synth"
+            content.write_bytes(b"")
+            proc = subprocess.run(
+                [str(ezplay_bin()),
+                 "--core", str(synth_core()),
+                 "--content", str(content),
+                 "--system-dir", d,
+                 "--save-dir", d,
+                 "--spec", str(spec)],
+                capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 2, proc.stderr[-800:])
+        result = json.loads(proc.stdout)
+        self.assertEqual(result["verdict"], "FAIL")
+        self.assertEqual(result["exit_code"], 2)
+        self.assertIn("is empty", result["error"])
+
+    def test_crashing_core_is_a_crash_verdict_not_a_dead_harness(self):
+        """A core that faults mid-frame is reported as exit 9 with JSON, so a
+        caller survives it; only the core dies."""
+        self.assertTrue(ezplay_bin().is_file(), f"build ezplay first: {ezplay_bin()}")
+        core = build_dir() / f"libcrash_libretro{lib_suffix()}"
+        self.assertTrue(core.is_file(), f"build the crash core first: {core}")
+        # The crash core names .crash as its only extension, and the spec's
+        # system decides which extensions the harness accepts, so the spec
+        # here is the crash core's own minimal one.
+        spec_data = {
+            "system": "crash",
+            "core": "crash",
+            "frames": 30,
+            "input": [],
+            "checks": {
+                "video_changes_after_input": False,
+                "min_colours": 1,
+                "audio_rms_min": "n/a",
+                "speed_min": 0,
+                "save_state_roundtrip": "n/a",
+                "battery_save_roundtrip": "n/a",
+                "fast_forward": {"2x": 0, "4x": 0},
+                "cheat": False,
+            },
+        }
+        with tempfile.TemporaryDirectory() as d:
+            content = Path(d) / "fixture.crash"
+            content.write_text("Synthetic harness fixture. Not game content.\n")
+            spec = Path(d) / "spec.json"
+            spec.write_text(json.dumps(spec_data))
+            env = dict(os.environ, EZCORE_CRASH_AFTER="3")
+            proc = subprocess.run(
+                [str(ezplay_bin()),
+                 "--core", str(core),
+                 "--content", str(content),
+                 "--system-dir", d,
+                 "--save-dir", d,
+                 "--spec", str(spec)],
+                capture_output=True, text=True, timeout=120, env=env)
+        self.assertEqual(proc.returncode, 9, proc.stderr[-800:])
+        result = json.loads(proc.stdout)
+        self.assertEqual(result["verdict"], "FAIL")
+        self.assertIn("core crashed with signal", result["error"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
