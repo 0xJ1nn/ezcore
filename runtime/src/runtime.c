@@ -152,6 +152,22 @@ struct ezcore_session {
   char save_path[1024];
   bool game_loaded;
   bool inited;
+  /* --- Live AV record, kept while a game runs ---
+   * What the picture and the sound are now, which is not what the core
+   * reported at load: a core may switch resolution, aspect, frame rate or
+   * orientation at any frame. base_* and fps start from
+   * retro_get_system_av_info and are replaced by SET_GEOMETRY and
+   * SET_SYSTEM_AV_INFO; aspect_ratio is the announced ratio, or width/height
+   * when the core announced none; rotation is SET_ROTATION's quarter turns.
+   * Answers to the core's own queries are recorded beside them so a
+   * frontend test can see what the core was told. */
+  unsigned base_w, base_h;
+  double fps;
+  double aspect_ratio;
+  double sample_rate;
+  unsigned rotation;
+  ezcore_av_query_answers av_answers;
+  bool av_answers_recorded;
   /* Content mapped from disk by ezcore_load_game_from_file, kept until
    * unload because the core may hold pointers into it for the session. */
   struct ezcore_content_map *content_map;
@@ -915,6 +931,68 @@ static void dir_or_cwd(char *dir, size_t len) {
   snprintf(dir, len, ".");
 }
 
+/* Rate the frontend targets, in Hz, reported to a core that asks
+ * (RETRO_ENVIRONMENT_GET_TARGET_REFRESH_RATE). The runtime has no display of
+ * its own, so the host sets it; 60 is the rate every release target's screen
+ * runs at when nothing says otherwise. */
+static float g_target_refresh_rate = 60.0f;
+
+/* ---- Live AV record -----------------------------------------------------
+ *
+ * A core may change its picture size, aspect, frame rate or orientation at
+ * any frame (a resolution switch, a vertical arcade game, overscan). Those
+ * changes arrive as environment calls, and the record below is what the rest
+ * of the frontend reads afterwards: the app player, the run loop's pacing and
+ * the video texture. Without it every consumer kept the values read once at
+ * load, so the picture was cropped, stretched or sideways for the rest of the
+ * session.
+ */
+
+/* Fills whatever the record still lacks from the core's own report. Only
+ * called once loading or resetting is over: several cores crash when AV info
+ * is queried before content is loaded. A value the core already announced
+ * during load is kept, because a getter frequently reports the maximum
+ * geometry while the announcement is the current one. */
+static void av_record_fill_from_core(ezcore_session *s) {
+  if (!s || !s->retro_get_system_av_info) return;
+  struct retro_system_av_info av;
+  memset(&av, 0, sizeof(av));
+  s->retro_get_system_av_info(&av);
+  if (!s->base_w || !s->base_h) {
+    s->base_w = av.geometry.base_width;
+    s->base_h = av.geometry.base_height;
+  }
+  if (s->fps <= 0.0) s->fps = av.timing.fps;
+  if (s->sample_rate <= 0.0) s->sample_rate = av.timing.sample_rate;
+  if (s->aspect_ratio <= 0.0 && s->base_h) {
+    s->aspect_ratio = (double)s->base_w / (double)s->base_h;
+  }
+}
+
+/* Drops everything a session knows about its AV state. Used when content
+ * loads and when the core is reset, so a stale announcement from the last
+ * session cannot outlive it. */
+static void av_record_clear(ezcore_session *s) {
+  s->base_w = s->base_h = 0;
+  s->fps = 0.0;
+  s->aspect_ratio = 0.0;
+  s->sample_rate = 0.0;
+  s->rotation = 0;
+  memset(&s->av_answers, 0, sizeof(s->av_answers));
+  s->av_answers_recorded = false;
+}
+
+/* Applies a geometry announcement (SET_GEOMETRY, SET_SYSTEM_AV_INFO). */
+static void av_record_set_geometry(ezcore_session *s,
+                                   const struct retro_game_geometry *geo) {
+  if (!s || !geo || geo->base_width == 0 || geo->base_height == 0) return;
+  s->base_w = geo->base_width;
+  s->base_h = geo->base_height;
+  s->aspect_ratio = geo->aspect_ratio > 0.0f
+                        ? (double)geo->aspect_ratio
+                        : (double)geo->base_width / (double)geo->base_height;
+}
+
 static bool env_cb(unsigned cmd, void *data) {
   switch (cmd) {
     case RETRO_ENVIRONMENT_GET_CAN_DUPE:
@@ -947,6 +1025,59 @@ static bool env_cb(unsigned cmd, void *data) {
       if (!data) return false;
       *(unsigned *)data = g_target_sample_rate;
       return true;
+    case RETRO_ENVIRONMENT_GET_OVERSCAN:
+      /* Overscan stays on: the core's full picture is drawn and the player
+       * fits it, so nothing a core puts in the overscan border is cropped.
+       * The record keeps the answer for a frontend that wants to know what
+       * the core was told. */
+      if (g_active) {
+        g_active->av_answers.overscan_asked = true;
+        g_active->av_answers.overscan = true;
+        g_active->av_answers_recorded = true;
+      }
+      if (data) *(bool *)data = true;
+      return true;
+    case RETRO_ENVIRONMENT_GET_TARGET_REFRESH_RATE:
+      /* The rate the frontend aims to display at, which a core uses to choose
+       * among its own refresh rates. `data` is a float OUT-param. */
+      if (!data) return false;
+      *(float *)data = g_target_refresh_rate;
+      if (g_active) {
+        g_active->av_answers.refresh_asked = true;
+        g_active->av_answers.target_refresh_rate = g_target_refresh_rate;
+        g_active->av_answers_recorded = true;
+      }
+      return true;
+    case RETRO_ENVIRONMENT_SET_ROTATION: {
+      /* Quarter turns counter-clockwise, applied to the displayed picture.
+       * The frame buffer keeps its own size; a frontend that ignored this
+       * showed a vertical arcade game on its side. */
+      if (!g_active || !data) return false;
+      unsigned rotation = *(const unsigned *)data;
+      if (rotation > 3) return false;
+      g_active->rotation = rotation;
+      return true;
+    }
+    case RETRO_ENVIRONMENT_SET_GEOMETRY: {
+      /* A new viewport without reinitialising the video driver. */
+      if (!g_active || !data) return false;
+      av_record_set_geometry(g_active,
+                             (const struct retro_game_geometry *)data);
+      return true;
+    }
+    case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: {
+      /* New video and audio parameters, possibly a new frame rate and sample
+       * rate. The run loop reads the record to re-time its pacing and the
+       * audio device reads it to keep the sound in step with the picture. */
+      if (!g_active || !data) return false;
+      const struct retro_system_av_info *av =
+          (const struct retro_system_av_info *)data;
+      av_record_set_geometry(g_active, &av->geometry);
+      if (av->timing.fps > 0.0) g_active->fps = av->timing.fps;
+      if (av->timing.sample_rate > 0.0)
+        g_active->sample_rate = av->timing.sample_rate;
+      return true;
+    }
     case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: {
       enum retro_pixel_format fmt = *(const enum retro_pixel_format *)data;
       if (fmt != RETRO_PIXEL_FORMAT_0RGB1555 &&
@@ -1663,6 +1794,9 @@ bool ezcore_init(ezcore_session *s) {
 bool ezcore_load_game(ezcore_session *s, const char *rom_path, const void *data,
                    size_t size) {
   if (!s) return false;
+  /* A load replaces the content, so the AV record of the previous one -- its
+   * geometry, frame rate, rotation and recorded answers -- goes first. */
+  av_record_clear(s);
   struct retro_game_info info = {rom_path, data, size, NULL};
   bool ok = s->retro_load_game(&info);
   if (ok) clear_input(s);
@@ -1698,6 +1832,10 @@ bool ezcore_load_game(ezcore_session *s, const char *rom_path, const void *data,
     }
   }
   s->game_loaded = ok;
+  /* The AV record starts fresh for this content and takes whatever the core
+   * announced while loading; the rest comes from its own report now that
+   * loading is over and querying is safe. */
+  if (ok) av_record_fill_from_core(s);
   return ok;
 }
 
@@ -1765,7 +1903,12 @@ void ezcore_run_frame(ezcore_session *s) {
 void ezcore_reset(ezcore_session *s) {
   if (!s || !s->game_loaded || !s->retro_reset) return;
   clear_input(s);
+  /* A reset returns the core to its boot state, so an AV change the previous
+   * run announced is gone with it: rotation back to upright, then the core's
+   * own report is read again for geometry, rate and sample rate. */
+  av_record_clear(s);
   s->retro_reset();
+  av_record_fill_from_core(s);
 }
 
 const char *ezcore_core_name(ezcore_session *s) { return s ? s->name : "?"; }
@@ -1773,31 +1916,45 @@ const char *ezcore_core_version(ezcore_session *s) { return s ? s->version : "?"
 
 /* Requires a loaded game: several cores (e.g. mGBA) dereference active
  * content here and segfault when called pre-load. Frontends must only
- * query geometry after ezcore_load_game succeeds. */
+ * query geometry after ezcore_load_game succeeds. Answers from the live AV
+ * record, which follows the core's own SET_GEOMETRY / SET_SYSTEM_AV_INFO
+ * announcements, so a resolution switch is reported without asking the core. */
 void ezcore_system_geometry(ezcore_session *s, unsigned *w, unsigned *h,
                          double *fps) {
-  if (!s) return;
-  if (!s->game_loaded) {
+  if (!s || !s->game_loaded) {
     if (w) *w = 0;
     if (h) *h = 0;
     if (fps) *fps = 0;
     return;
   }
-  struct retro_system_av_info av;
-  memset(&av, 0, sizeof(av));
-  s->retro_get_system_av_info(&av);
-  if (w) *w = av.geometry.base_width;
-  if (h) *h = av.geometry.base_height;
-  if (fps) *fps = av.timing.fps;
+  if (w) *w = s->base_w;
+  if (h) *h = s->base_h;
+  if (fps) *fps = s->fps;
+}
+
+void ezcore_aspect_ratio(ezcore_session *s, double *ratio) {
+  if (ratio) *ratio = s && s->game_loaded ? s->aspect_ratio : 0.0;
+}
+
+double ezcore_current_fps(ezcore_session *s) {
+  return s && s->game_loaded ? s->fps : 0.0;
+}
+
+unsigned ezcore_rotation(ezcore_session *s) {
+  return s && s->game_loaded ? s->rotation : 0;
+}
+
+bool ezcore_last_av_answers(ezcore_session *s, ezcore_av_query_answers *out) {
+  if (out) memset(out, 0, sizeof(*out));
+  if (!s || !s->game_loaded || !s->av_answers_recorded) return false;
+  if (out) *out = s->av_answers;
+  return true;
 }
 
 /* Sample rate from AV timing (valid after load_game). Returns 0 if unavailable. */
 double ezcore_sample_rate(ezcore_session *s) {
   if (!s || !s->game_loaded) return 0.0;
-  struct retro_system_av_info av;
-  memset(&av, 0, sizeof(av));
-  s->retro_get_system_av_info(&av);
-  return av.timing.sample_rate;
+  return s->sample_rate;
 }
 
 void ezcore_cheat_reset(ezcore_session *s) {

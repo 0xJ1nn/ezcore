@@ -628,7 +628,8 @@ static void run_loop(void *arg) {
   ezcore_audio *paced_audio = NULL;
   uint64_t audio_cursor = 0;
   uint64_t mono_deadline = 0;
-  const double period = 1.0 / loop->fps;
+  double period = 1.0 / loop->fps;
+  double paced_fps = loop->fps;
 
   while (!atomic_load_explicit(&loop->stop, memory_order_acquire)) {
     /* Controls run even while paused: save/load/reset must work with the game
@@ -680,6 +681,27 @@ static void run_loop(void *arg) {
 
     if (atomic_load_explicit(&loop->stop, memory_order_acquire)) break;
     if (atomic_load_explicit(&loop->paused, memory_order_acquire)) continue;
+
+    /* Follow the core's current frame rate. A core that switches it mid-run
+     * (a resolution change, a PAL game) would otherwise be paced at the rate
+     * it had at load: too fast or too slow, and its audio drifts against the
+     * device either way. Read on this thread, the only one that runs the core
+     * or applies controls to it. */
+    double core_fps = ezcore_current_fps(loop->session);
+    if (core_fps > 0.0 && core_fps != paced_fps) {
+      paced_fps = core_fps;
+      period = 1.0 / paced_fps;
+      mono_deadline = 0;   /* the old deadline belongs to the old rate */
+      /* The core's frames now hold a different amount of time, so the
+       * resampler's ratio is stale: re-time it from the rate it reports now.
+       * Without this the sound drifts (or pitches) after a PAL switch even
+       * though the picture is paced correctly. */
+      if (paced_audio) {
+        double rate = ezcore_sample_rate(loop->session);
+        if (rate > 0.0)
+          ezcore_audio_set_input_rate(paced_audio, (uint32_t)(rate + 0.5));
+      }
+    }
 
     uint32_t count = atomic_load_explicit(&loop->fast_forward, memory_order_relaxed);
     if (count < 1) count = 1;

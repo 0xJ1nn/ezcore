@@ -364,6 +364,57 @@ Queries the system AV info for the currently loaded game. Returns base width, ba
 
 **Important:** Must only be called after `ezcore_load_game` succeeds. Several cores crash on pre-load AV queries.
 
+**Following the core:** the values start from what the core reported through `retro_get_system_av_info` at load and are replaced whenever the core announces a change through `RETRO_ENVIRONMENT_SET_GEOMETRY` or `RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO` (a resolution switch, a PAL frame rate, overscan). `ezcore_reset` reads the core's report again.
+
+---
+
+#### `ezcore_aspect_ratio`
+
+```c
+void ezcore_aspect_ratio(ezcore_session *s, double *ratio);
+```
+
+The display aspect ratio the core last announced, or width divided by height when it announced none. `0.0` when no game is loaded.
+
+---
+
+#### `ezcore_current_fps`
+
+```c
+double ezcore_current_fps(ezcore_session *s);
+```
+
+The frame rate the core is running at right now, following mid-session changes; `0.0` when no game is loaded. The run loop paces on it.
+
+---
+
+#### `ezcore_rotation`
+
+```c
+unsigned ezcore_rotation(ezcore_session *s);
+```
+
+Rotation requested through `RETRO_ENVIRONMENT_SET_ROTATION`, in quarter turns counter-clockwise: 0 upright, 1 left, 2 upside down, 3 right. A frontend applies it to the displayed picture; the frame buffer keeps its own size. Cleared by `ezcore_reset`.
+
+---
+
+#### `ezcore_last_av_answers`
+
+```c
+typedef struct {
+  bool overscan_asked;
+  bool overscan;
+  bool refresh_asked;
+  float target_refresh_rate;
+} ezcore_av_query_answers;
+
+bool ezcore_last_av_answers(ezcore_session *s, ezcore_av_query_answers *out);
+```
+
+Copies what the core learned from the two questions the frontend owns
+(`GET_OVERSCAN`, `GET_TARGET_REFRESH_RATE`). Returns false with `out` zeroed
+when no game is loaded or the core has asked neither yet.
+
 ---
 
 #### `ezcore_sample_rate`
@@ -373,13 +424,14 @@ double ezcore_sample_rate(ezcore_session *s);
 ```
 
 Returns the audio sample rate from the core's AV timing. `0.0` when no game
-is loaded.
+is loaded. Follows `SET_SYSTEM_AV_INFO`, so a core that changes its rate
+mid-session is reported at the new one.
 
 **Parameters:**
 - `s` — session pointer
 
-**Thread safety:** Not thread-safe — queries the core
-(`retro_get_system_av_info`) directly, so it must run on the emulation thread.
+**Thread safety:** Not thread-safe — the value is kept current on the
+emulation thread, so read it from there.
 
 ---
 
@@ -1245,6 +1297,10 @@ The Flutter layer checks all return values and surfaces errors to the user.
 | `ezcore_core_name` | Thread-safe (read-only) |
 | `ezcore_core_version` | Thread-safe (read-only) |
 | `ezcore_system_geometry` | Not thread-safe (call from emulation thread) |
+| `ezcore_aspect_ratio` | Not thread-safe (call from emulation thread) |
+| `ezcore_current_fps` | Not thread-safe (call from emulation thread) |
+| `ezcore_rotation` | Not thread-safe (call from emulation thread) |
+| `ezcore_last_av_answers` | Not thread-safe (call from emulation thread) |
 | `ezcore_frame_pixels` | Not thread-safe (call from emulation thread) |
 | `ezcore_audio_drain` | Not thread-safe (serialise against `ezcore_run_frame`) |
 | `ezcore_reset` | Not thread-safe (emulation thread) |

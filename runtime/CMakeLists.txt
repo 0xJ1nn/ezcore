@@ -538,6 +538,23 @@ if(APPLE)
   set_target_properties(synth_content_magic_libretro PROPERTIES SUFFIX ".dylib")
 endif()
 
+# --- Synthetic core whose geometry, frame rate and rotation change mid-session
+# (a resolution switch, a vertical arcade game). It also asks the frontend for
+# overscan and its target refresh rate, so the answers a real core depends on
+# are checked rather than assumed.
+add_library(synth_dynamic_av_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_dynamic_av_libretro PRIVATE
+  EZCORE_SYNTH_DYNAMIC_AV
+)
+target_include_directories(synth_dynamic_av_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_dynamic_av_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
 # --- Tests ---
 add_executable(test_abi test/test_abi.c)
 target_link_libraries(test_abi PRIVATE ezcore_runtime)
@@ -701,6 +718,18 @@ add_dependencies(test_target_sample_rate synth_target_rate_libretro
 add_test(NAME target_sample_rate COMMAND test_target_sample_rate
          $<TARGET_FILE:synth_target_rate_libretro>
          $<TARGET_FILE:synth_libretro>)
+
+# The core changes its picture size, frame rate, aspect and rotation while the
+# game runs, and asks for overscan and the target refresh rate. The runtime
+# must follow every one of those through its own AV record rather than keeping
+# the values it read at load time, or the picture is cropped, stretched or
+# sideways for the rest of the session.
+add_executable(test_dynamic_av test/test_dynamic_av.c)
+target_include_directories(test_dynamic_av PRIVATE include)
+target_link_libraries(test_dynamic_av PRIVATE ezcore_runtime)
+add_dependencies(test_dynamic_av synth_dynamic_av_libretro)
+add_test(NAME dynamic_av COMMAND test_dynamic_av
+         $<TARGET_FILE:synth_dynamic_av_libretro>)
 
 # GPU context seam test (the GPU render-context design). Exercises a real GLES3 context
 # and a real Vulkan device where the host has them, and SKIPS with a printed
