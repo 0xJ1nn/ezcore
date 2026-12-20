@@ -17,6 +17,7 @@ All notable changes to ezCORE are documented here. The format follows
 
 ### Fixed
 
+- The Add games review no longer lets its file list run under the summary panel in a narrow desktop window; below the two-column width it stacks instead. [ios, android, macos, linux, windows]
 - The Atari 2600, PSP and LRPS2 cores can be packaged again: their build recipes now name the licence file each upstream project actually ships, where the build used to finish compiling and then stop with "no upstream licence file found". [ios, android, macos, linux]
 - The ezview debug player's control channel drives all four controller ports: `press`/`hold` take an optional port (1 to 4) and `release` takes the same one, so a four-pad session can be scripted and a button can never be released on the wrong player and stay held. [macos, linux, windows]
 - A core that keeps its own files now has a defined place for them: with system or save folders configured it writes into them, and when a host configures none the runtime answers with the current directory made absolute instead of ".", a path that stays valid if the process changes directory later. The ezview debug player also defaults to a per-run `<out>/system` folder rather than the folder it was started from. An N64 core wrote its `mupen64plus.ini` into whichever directory a sweep ran in, which put a core's file in the repository root. [ios, android, macos, linux, windows]
