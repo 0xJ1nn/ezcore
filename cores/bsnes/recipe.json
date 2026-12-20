@@ -1,0 +1,59 @@
+{
+  "build": {
+    "args": {
+      "default": [
+        "target=libretro",
+        "local=false"
+      ]
+    },
+    "dir": "bsnes",
+    "jobs": 2,
+    "system": "make",
+    "target": "default"
+  },
+  "hooks": [],
+  "id": "bsnes",
+  "license_files": [
+    "LICENSE.txt",
+    "GPLv3.txt"
+  ],
+  "outputs": {
+    "android-arm64": "bsnes_libretro.so",
+    "ios-arm64": "bsnes_libretro_ios.dylib",
+    "linux-x64": "bsnes_libretro.so",
+    "macos-arm64": "bsnes_libretro.dylib",
+    "windows-x64": "bsnes_libretro.dll"
+  },
+  "patches": [
+    {
+      "path": "patches/bsnes/0001-libretro-unix-link.patch",
+      "repo": "."
+    }
+  ],
+  "pin": "11fa5e7608b6cc887d900541feef38a5947a8c6f",
+  "pin_verified": false,
+  "pinned_targets": [
+    "linux-x64"
+  ],
+  "platforms": [
+    "macos-arm64",
+    "ios-arm64",
+    "android-arm64",
+    "linux-x64",
+    "windows-x64"
+  ],
+  "schema": 1,
+  "sign": {
+    "macos-arm64": "adhoc-codesign"
+  },
+  "source_dir": "bsnes",
+  "strip": {
+    "android-arm64": "llvm-strip -g",
+    "ios-arm64": "strip -x",
+    "linux-x64": "strip -g",
+    "macos-arm64": "strip -x",
+    "windows-x64": "llvm-strip -g"
+  },
+  "submodules": false,
+  "upstream": "https://github.com/bsnes-emu/bsnes.git"
+}

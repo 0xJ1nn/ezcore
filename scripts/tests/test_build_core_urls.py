@@ -65,6 +65,19 @@ class BuildCoreRecipeTest(unittest.TestCase):
         self.assertIn('fetch --depth 1 origin "$DUALSCREEN_SHA"', body)
         self.assertIn(f'--detach "$DUALSCREEN_SHA"', body)
 
+    def test_snes_recipe_builds_the_upstream_bsnes_at_a_pin(self):
+        # The SNES recipe is bsnes (bsnes-emu/bsnes), not the retired
+        # bsnes-mercury fork: only the upstream tree is maintained, and it is
+        # the one with a libretro target that builds for every release target.
+        text = script_text()
+        pin = re.search(r"^BSNES_SHA=([0-9a-f]{40})$", text, re.MULTILINE)
+        self.assertIsNotNone(pin, "the SNES source has no commit pin")
+        body = function_body(text, "build_bsnes")
+        self.assertIn("https://github.com/bsnes-emu/bsnes.git", body)
+        self.assertIn('fetch --depth 1 origin "$BSNES_SHA"', body)
+        self.assertIn('--detach "$BSNES_SHA"', body)
+        self.assertNotIn("bsnes-mercury", body)
+
     def test_held_cores_have_no_source(self):
         text = script_text()
         held = sorted(p.name for p in (ROOT / "cores").glob("*_hold"))
