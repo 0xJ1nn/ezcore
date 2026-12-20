@@ -46,7 +46,7 @@
 
 #define MAX_INPUTS 64
 #define MAX_CHECKPOINTS 512
-/* The window a save/load cycle gate replays after each round trip (LP-116):
+/* The window a save/load cycle gate replays after each round trip:
  * short enough that a hundred cycles stay fast, long enough that a state
  * diverging on a later frame is caught. */
 #define SAVE_CYCLES_WINDOW 8
@@ -440,9 +440,9 @@ typedef struct {
   double ff2, ff4;
   int cheat;              /* 0 skip, 1 optional, 2 mandatory */
   char cheat_code[128];
-  /* The rest of a player's feature set (LP-116): each is a gate the harness
+  /* The rest of a player's feature set: each is a gate the harness
    * runs itself, with the same true / false / "n/a" meaning as above. */
-  bool reset;             /* soft reset, then the frame must differ */
+  bool reset;             /* soft reset, then the frame must equal a fresh session */
   bool option_change;     /* a core option change must reach the core */
   bool save_cycles;       /* 100 save/load cycles must reproduce every frame */
   char option_key[64];
@@ -1241,7 +1241,7 @@ static int check_cheat(const context_t *ctx, result_t *r) {
   return 0;
 }
 
-/* Reset (LP-116): a soft reset must return the core to its just-booted state.
+/* Reset: a soft reset must return the core to its just-booted state.
  * The check runs N frames in a fresh session for the reference picture, then
  * runs N frames, resets, runs N more in the same session: the last frame must
  * match the reference. A core that ignores retro_reset (or resets only part of
@@ -1291,7 +1291,7 @@ static int check_reset(const context_t *ctx, result_t *r) {
   return 0;
 }
 
-/* Core option (LP-116): a value set through the runtime must reach the core.
+/* Core option: a value set through the runtime must reach the core.
  * The spec names the option and its two values; a core that caches its options
  * at load time and never reads GET_VARIABLE_UPDATE keeps the old picture. */
 static int check_option_change(const context_t *ctx, result_t *r) {
@@ -1300,15 +1300,16 @@ static int check_option_change(const context_t *ctx, result_t *r) {
     return 0;
   }
   int frames = ctx->spec->frames < 120 ? ctx->spec->frames : 120;
-  int probe = frames / 2;
-  char first[65] = {0}, second[65] = {0};
+  int half = frames / 2;
+  char reference[65] = {0}, changed[65] = {0};
   const char *values[2] = {ctx->spec->option_value, ctx->spec->option_value2};
   if (!ctx->spec->option_key[0] || !values[0][0] || !values[1][0]) {
     r->option_verdict = "FAIL";
     r->option_reason = "spec names no option key or value";
     return 0;
   }
-  for (int pass = 0; pass < 2; pass++) {
+  /* Reference session: keep the first value for the whole run. */
+  {
     int rc = 0;
     ezcore_session *s = open_session(ctx, &rc);
     if (!s) {
@@ -1316,7 +1317,7 @@ static int check_option_change(const context_t *ctx, result_t *r) {
       r->option_reason = "session could not be opened";
       return rc;
     }
-    if (!ezcore_set_core_option(s, ctx->spec->option_key, values[pass])) {
+    if (!ezcore_set_core_option(s, ctx->spec->option_key, values[0])) {
       ezcore_unload(s);
       r->option_verdict = "FAIL";
       r->option_reason = "the core does not register the option the spec names";
@@ -1329,25 +1330,69 @@ static int check_option_change(const context_t *ctx, result_t *r) {
       int16_t sink[AUDIO_BUF_FRAMES * 2];
       ezcore_audio_drain(s, sink, AUDIO_BUF_FRAMES);
     }
-    frame_digest(s, pass == 0 ? first : second, NULL);
+    frame_digest(s, reference, NULL);
     ezcore_unload(s);
   }
-  if (!first[0] || !second[0]) {
+  if (!reference[0]) {
     r->option_verdict = "FAIL";
     r->option_reason = "no frame pixels";
     return 0;
   }
-  bool changed = strcmp(first, second) != 0;
-  r->option_verdict = changed ? "PASS" : "FAIL";
-  if (!changed) r->option_reason = "changing the option did not change the picture";
+  /* Changed session: run half the frames with the first value, switch to the
+   * second value mid-session, run the rest. A core that reads the option only
+   * at load time or never honours GET_VARIABLE_UPDATE keeps the old picture. */
+  {
+    int rc = 0;
+    ezcore_session *s = open_session(ctx, &rc);
+    if (!s) {
+      r->option_verdict = "FAIL";
+      r->option_reason = "session could not be opened";
+      return rc;
+    }
+    if (!ezcore_set_core_option(s, ctx->spec->option_key, values[0])) {
+      ezcore_unload(s);
+      r->option_verdict = "FAIL";
+      r->option_reason = "the core does not register the option the spec names";
+      return 0;
+    }
+    unsigned prev_keys[MAX_KEYS] = {0};
+    for (int i = 0; i < half; i++) {
+      apply_input(s, &ctx->input[i], prev_keys);
+      ezcore_run_frame(s);
+      int16_t sink[AUDIO_BUF_FRAMES * 2];
+      ezcore_audio_drain(s, sink, AUDIO_BUF_FRAMES);
+    }
+    if (!ezcore_set_core_option(s, ctx->spec->option_key, values[1])) {
+      ezcore_unload(s);
+      r->option_verdict = "FAIL";
+      r->option_reason = "the core does not register the option the spec names";
+      return 0;
+    }
+    for (int i = half; i < frames; i++) {
+      apply_input(s, &ctx->input[i], prev_keys);
+      ezcore_run_frame(s);
+      int16_t sink[AUDIO_BUF_FRAMES * 2];
+      ezcore_audio_drain(s, sink, AUDIO_BUF_FRAMES);
+    }
+    frame_digest(s, changed, NULL);
+    ezcore_unload(s);
+  }
+  if (!changed[0]) {
+    r->option_verdict = "FAIL";
+    r->option_reason = "no frame pixels";
+    return 0;
+  }
+  bool differs = strcmp(reference, changed) != 0;
+  r->option_verdict = differs ? "PASS" : "FAIL";
+  if (!differs) r->option_reason = "changing the option mid-session did not change the picture";
   return 0;
 }
 
-/* Save/load cycles (LP-116): a hundred round trips must leave the emulation
- * exactly where it was. One snapshot is taken, then loaded and saved again
+/* Save/load cycles: a hundred round trips must leave the emulation exactly
+ * where it was. One snapshot is taken, then loaded and saved again
  * SAVE_CYCLES times, comparing every frame with the first run's. A core whose
- * state does not survive a round trip diverges and is caught here rather than
- * after the player has lost an hour of progress. */
+ * state does not survive a round trip diverges here rather than after the
+ * player has lost an hour of progress. */
 #define SAVE_CYCLES 100
 
 static int check_save_cycles(const context_t *ctx, result_t *r) {
