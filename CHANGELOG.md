@@ -7,6 +7,7 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Disc images larger than 512 MiB now import and launch: each format has its own limit (8 GiB for disc and container images, 512 MiB for cartridges and descriptors), the long hash runs in small chunks instead of holding the file, files too big to copy stay where they are, and a core receives the image through a file mapping, so a 4 GiB image costs a few dozen MiB of memory instead of 4 GiB. A file still over its format's limit is refused with a message naming the limit. [ios, android, macos, linux, windows]
 - The runtime names, once per session, every frontend feature a core asks for that it does not offer yet, so the log shows what a core is missing (rotation, rumble, disc control and the rest).
 
 - Cheats are a full feature rather than typed codes: import a `.cht` file from disk, keep the files you use in a cheat folder you can pick from later, export any game's list back to a file, and search the running core's memory for a value you can see on screen. A search narrows by equal, greater, less, changed or unchanged at 8, 16 or 32 bits, and a found address becomes a code for the formats that write plain addresses (Action Replay DS, Gecko, GBA CodeBreaker, CWCheat) which is applied through the same cheat entry point as every other code. [ios, android, macos, linux, windows]
