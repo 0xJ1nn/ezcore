@@ -17,6 +17,7 @@ All notable changes to ezCORE are documented here. The format follows
 
 ### Fixed
 
+- The ezview debug player's control channel drives all four controller ports: `press`/`hold` take an optional port (1 to 4) and `release` takes the same one, so a four-pad session can be scripted and a button can never be released on the wrong player and stay held. [macos, linux, windows]
 - A core that keeps its own files now has a defined place for them: with system or save folders configured it writes into them, and when a host configures none the runtime answers with the current directory made absolute instead of ".", a path that stays valid if the process changes directory later. The ezview debug player also defaults to a per-run `<out>/system` folder rather than the folder it was started from. An N64 core wrote its `mupen64plus.ini` into whichever directory a sweep ran in, which put a core's file in the repository root. [ios, android, macos, linux, windows]
 - The test suite passes on any computer: the Add games screen is given its list of existing games folders, so a folder in the home directory of the person running the tests no longer changes their result. Nothing changes for players. [ios, android, macos, linux, windows]
 - The runtime's macOS GPU notes no longer claim that Apple silicon has no OpenGL or that the Vulkan cores work there for free: OpenGL is deprecated on Apple hardware but present, and Vulkan needs a bundled MoltenVK. The dispatch comment now also says the Apple backend serves iOS as well as macOS. No behaviour changes. [macos, ios]

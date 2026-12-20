@@ -206,7 +206,9 @@ static SDL_Gamepad *g_gamepad;
 static uint32_t g_button_mask;   /* port 0 union, bit = RETRO_DEVICE_ID_JOYPAD_* */
 static uint32_t g_keyboard_mask;
 static uint32_t g_gamepad_mask;
-static uint32_t g_command_mask;
+/* One command mask per port: the control channel can drive all four, which is
+ * what a four-player session or a multi-tap core needs. */
+static uint32_t g_command_masks[4];
 static bool g_quit;
 static int g_exit_code;
 
@@ -407,17 +409,23 @@ static bool button_from_name(const char *name, unsigned *id) {
  * key that is not held only clears the keyboard's bit, so it can never cancel
  * a button held through the control channel or a pad. */
 static void sync_button_mask(void) {
-  uint32_t want = g_keyboard_mask | g_gamepad_mask | g_command_mask;
+  uint32_t want = g_keyboard_mask | g_gamepad_mask | g_command_masks[0];
   uint32_t changed = want ^ g_button_mask;
-  if (!changed) return;
   g_button_mask = want;
   if (g_loop) {
-    for (unsigned id = 0; id < 16; id++) {
+    /* Port 0 is the keyboard/gamepad/command union; the other three ports are
+     * driven by the control channel alone. Publishing every port each time is
+     * cheap: the loop copies the atomics once per frame. */
+    for (unsigned id = 0; id < 16 && changed; id++) {
       if (!(changed & (1u << id))) continue;
       ezcore_loop_set_button(g_loop, 0, id, (want & (1u << id)) != 0);
     }
+    for (unsigned port = 1; port < 4; port++)
+      for (unsigned id = 0; id < 16; id++)
+        ezcore_loop_set_button(g_loop, port, id,
+                               (g_command_masks[port] & (1u << id)) != 0);
   }
-  g_overlay_dirty = true;
+  if (changed) g_overlay_dirty = true;
 }
 
 /* Writes a bit into one source mask and republishes the union. The loop copies
@@ -435,8 +443,9 @@ static void set_button_bit(unsigned id, bool down) {
   set_source_bit(&g_keyboard_mask, id, down);
 }
 
-static void press_button(unsigned id, bool down) {
-  set_source_bit(&g_command_mask, id, down);
+static void press_port(unsigned port, unsigned id, bool down) {
+  if (port >= 4) return;
+  set_source_bit(&g_command_masks[port], id, down);
 }
 
 /* Keyboard: arrows are the d-pad, Z/X/A/S the face buttons, Q/W the shoulders,
@@ -1162,13 +1171,21 @@ static void handle_command(char *line) {
       return;
     }
     if (frames == 0) frames = 1;
+    /* Optional fourth word: the player the button is for, 1 to 4. A four-pad
+     * session needs it; without it the command drives player one, as before. */
+    uint64_t port_num = 1;
+    if (n >= 4 && (!parse_u64(tokens[3], &port_num) || port_num < 1 || port_num > 4)) {
+      reply_error("port must be 1 to 4");
+      return;
+    }
+    const unsigned port = (unsigned)(port_num - 1);
     uint64_t base = 0, reached = 0;
     refresh_stats();
     base = g_stats_valid ? g_stats.frames_run : 0;
-    press_button(id, true);
+    press_port(port, id, true);
     bool ok = wait_frames(base + frames, 5000, &reached);
     /* `press` is a tap; `hold` leaves the button down until `release`. */
-    if (strcmp(cmd, "press") == 0) press_button(id, false);
+    if (strcmp(cmd, "press") == 0) press_port(port, id, false);
     if (!ok && !g_quit) {
       reply_error("the loop did not advance %llu frames in time",
                   (unsigned long long)frames);
@@ -1177,8 +1194,9 @@ static void handle_command(char *line) {
     reply_begin();
     printf(",\"button\":");
     json_string(stdout, g_button_names[id < 16 ? id : 0].name);
-    printf(",\"frames\":%llu,\"held\":%s", (unsigned long long)frames,
-           strcmp(cmd, "hold") == 0 ? "true" : "false");
+    printf(",\"frames\":%llu,\"held\":%s,\"port\":%u",
+           (unsigned long long)frames,
+           strcmp(cmd, "hold") == 0 ? "true" : "false", port + 1);
     reply_end();
     return;
   }
@@ -1189,7 +1207,14 @@ static void handle_command(char *line) {
       reply_error("unknown button '%s'", n < 2 ? "" : tokens[1]);
       return;
     }
-    press_button(id, false);
+    /* An optional port, matching press/hold: a button released on the wrong
+     * player would stay held forever. */
+    uint64_t port_num = 1;
+    if (n >= 3 && (!parse_u64(tokens[2], &port_num) || port_num < 1 || port_num > 4)) {
+      reply_error("port must be 1 to 4");
+      return;
+    }
+    press_port((unsigned)(port_num - 1), id, false);
     reply_begin();
     printf(",\"button\":");
     json_string(stdout, g_button_names[id < 16 ? id : 0].name);
