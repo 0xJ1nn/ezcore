@@ -157,6 +157,12 @@ windows_toolchain() {
   if [ "$cross" = 1 ]; then
     EZCORE_WINDOWS_CROSS=1
     export EZCORE_WINDOWS_CROSS
+    # The cross tools, not this host's Linux compiler: they take the same
+    # flags and link against the MinGW sysroot's import libraries.
+    REAL_CC="$(command -v x86_64-w64-mingw32-gcc)"
+    REAL_CXX="$(command -v x86_64-w64-mingw32-g++)"
+    AR="${AR:-$(command -v x86_64-w64-mingw32-ar)}"
+    RANLIB="${RANLIB:-$(command -v x86_64-w64-mingw32-ranlib)}"
   fi
   # Absolute compiler paths: the wrapper may be reached through a sub-make
   # whose environment is not the one this shell exported.

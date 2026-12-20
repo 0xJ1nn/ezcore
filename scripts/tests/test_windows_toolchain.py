@@ -44,6 +44,11 @@ class WindowsToolchainTest(unittest.TestCase):
         path.chmod(0o755)
         return path
 
+    def fake_cross(self):
+        for name in ("x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-g++",
+                     "x86_64-w64-mingw32-ar", "x86_64-w64-mingw32-ranlib"):
+            self.fake(name)
+
     def run_probe(self, path=None, env=None):
         full_env = {"PATH": f"{path or self.bin}:/usr/bin:/bin",
                     "ROOT": str(ROOT), "EZCORE_PLATFORM": "windows"}
@@ -57,16 +62,17 @@ class WindowsToolchainTest(unittest.TestCase):
 
     def test_linux_host_with_the_cross_compiler_cross_builds(self):
         self.fake("uname", "#!/bin/sh\necho Linux\n")
-        self.fake("x86_64-w64-mingw32-gcc")
+        self.fake_cross()
         out = self.run_probe()
         self.assertEqual(out["cross"], "1")
-        self.assertEqual(out["real_cc"], str(self.bin / "gcc"))
+        self.assertEqual(out["real_cc"], str(self.bin / "x86_64-w64-mingw32-gcc"))
 
     def test_mingw_host_keeps_its_native_compiler(self):
         self.fake("uname", "#!/bin/sh\necho MINGW64_NT-10.0\n")
-        self.fake("x86_64-w64-mingw32-gcc")
+        self.fake_cross()
         out = self.run_probe()
         self.assertEqual(out["cross"], "0")
+        self.assertEqual(out["real_cc"], str(self.bin / "gcc"))
 
     def test_linux_host_without_the_cross_compiler_does_not_cross_build(self):
         self.fake("uname", "#!/bin/sh\necho Linux\n")
@@ -75,7 +81,7 @@ class WindowsToolchainTest(unittest.TestCase):
 
     def test_explicit_real_cc_wins(self):
         self.fake("uname", "#!/bin/sh\necho Linux\n")
-        self.fake("x86_64-w64-mingw32-gcc")
+        self.fake_cross()
         out = self.run_probe(env={"REAL_CC": "/opt/toolchain/bin/gcc"})
         self.assertEqual(out["cross"], "0")
         self.assertEqual(out["real_cc"], "/opt/toolchain/bin/gcc")
