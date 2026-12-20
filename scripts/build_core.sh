@@ -499,6 +499,12 @@ build_cardcon() {
   # NOT safe here — this makefile accumulates $(fpic) $(SHARED) into
   # LDFLAGS, and wiping it produced an executable link (missing _start).
   extra="SYSTEM_ZLIB=1"
+  if [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ]; then
+    # A cross build links against the llvm-mingw sysroot, which has no zlib
+    # library or header, so the vendored copy is used as it is on Apple
+    # targets. pkg-config describes this Linux host, not the PE target.
+    extra=""
+  fi
   if [ "$PLATFORM" = android ]; then
     export LIBRARY_PATH="$ROOT/scripts/android-stubs${LIBRARY_PATH:+:$LIBRARY_PATH}"
   fi

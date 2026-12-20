@@ -148,6 +148,23 @@ its pinned cross toolchain on Linux). The driver warns when it selects a pin
 without a verified artifact; refresh those pins from the commits that produced
 a release before shipping it.
 
+### Windows cores on a Linux host
+
+`--platform windows` cross-compiles the Windows cores with the pinned
+llvm-mingw release (`toolchain.json`, `llvm_mingw`). Install it under
+`~/.cache/ezcore-work/llvm-mingw`, put its `bin` directory on `PATH`, and the
+driver builds the PE DLLs with the same recipes a Windows host uses:
+
+```bash
+export PATH="$HOME/.cache/ezcore-work/llvm-mingw/bin:$PATH"
+python3 scripts/corebuild.py --platform windows --core gw --jobs 2
+```
+
+The artifacts are x86-64 PE DLLs, checked with `llvm-readobj`; nothing loads
+them on Linux, so a Windows result here is BUILT, not BOOTS. A Windows host
+keeps using its MSYS2 MinGW-w64 GCC exactly as before, and only that host can
+run a DLL.
+
 ## Core Tiers
 
 | Tier | Cores | Platforms |
