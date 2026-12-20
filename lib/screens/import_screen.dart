@@ -24,7 +24,12 @@ import '../widgets/orbit_widgets.dart';
 /// review what was found. The screen only presents the real importer: every
 /// row, count and status comes from [ContentImporter] and the live catalog.
 class ImportScreen extends StatefulWidget {
-  const ImportScreen({super.key, required this.state, this.scanFixture});
+  const ImportScreen({
+    super.key,
+    required this.state,
+    this.scanFixture,
+    this.driveRoots = ContentImporter.driveRoots,
+  });
 
   final AppState state;
 
@@ -33,6 +38,10 @@ class ImportScreen extends StatefulWidget {
   /// real importer stays the only source of results.
   @visibleForTesting
   final ImportScanFixture? scanFixture;
+
+  /// Lists the games folders this device already has. Tests pass their own so
+  /// the home folder of the machine they run on does not decide the result.
+  final List<String> Function() driveRoots;
 
   @override
   State<ImportScreen> createState() => _ImportScreenState();
@@ -143,7 +152,7 @@ class _ImportScreenState extends State<ImportScreen>
   /// The watched folder the first card points at, if there is one.
   String? get _watchedFolder {
     if (state.romFolders.isNotEmpty) return state.romFolders.first;
-    final roots = ContentImporter.driveRoots();
+    final roots = widget.driveRoots();
     return roots.isEmpty ? null : roots.first;
   }
 
@@ -167,7 +176,7 @@ class _ImportScreenState extends State<ImportScreen>
   }
 
   Future<void> _pickRemovable() async {
-    final roots = ContentImporter.driveRoots();
+    final roots = widget.driveRoots();
     if (roots.isEmpty) {
       setState(() => error =
           'No removable drive connected. Choose a folder instead.');
@@ -832,7 +841,7 @@ class _ImportScreenState extends State<ImportScreen>
   }
 
   String get _driveDescription {
-    final roots = ContentImporter.driveRoots();
+    final roots = widget.driveRoots();
     if (roots.isEmpty) return 'No removable drive connected';
     return 'Look for games on a card or drive you’ve plugged in';
   }
