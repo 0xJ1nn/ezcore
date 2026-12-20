@@ -187,8 +187,10 @@ class PlayerController extends ChangeNotifier {
     // itself, publishes through the desktop texture bridge, and owns the audio
     // device, so the player neither reads frames per tick nor plays PCM. The
     // explicit `timer` setting keeps the per-frame timer as an escape hatch;
-    // the other targets never take this branch.
-    if (nativeFrameLoopRequested(_settings)) {
+    // the other targets never take this branch. The loop shows its picture only
+    // through a texture, so without one the timer has to deliver the frames.
+    final hasTexture = usingTexture || videoTexture.textureId != null;
+    if (hasTexture && nativeFrameLoopRequested(_settings)) {
       NativeLoopSession? candidate;
       try {
         candidate = _loopProbe(
@@ -219,7 +221,7 @@ class PlayerController extends ChangeNotifier {
     // A loop-driven desktop session shows the runtime's texture; the stage
     // still needs an image for layout, so a black frame at the core's geometry
     // stands in and the texture supplies every visible pixel.
-    if (_usingNativeLoop && videoTexture.textureId != null && frame == null) {
+    if (_usingNativeLoop && frame == null) {
       await _setTexturePlaceholder(
         (info['width'] as num?)?.toInt() ?? 0,
         (info['height'] as num?)?.toInt() ?? 0,

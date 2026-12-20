@@ -21,6 +21,7 @@ REQUIRED = (
     "ndk",
     "cmake",
     "xcode_minimum",
+    "ios_deployment_target",
     "mingw",
     "llvm_mingw",
     "msvc",

@@ -31,6 +31,7 @@
 #ifndef _WIN32
 #include <pthread.h>
 #endif
+#include <time.h>
 
 #include "libretro.h"
 
@@ -60,6 +61,9 @@ static bool g_serialization_ready;
 static bool g_cheat_set_seen;
 #if defined(EZCORE_SYNTH_REQUIRE_DIR)
 static bool g_dir_ready;
+#endif
+#if defined(EZCORE_SYNTH_WRITE_DIRS)
+static char g_content_path[1200];
 #endif
 
 /* EZCORE_SYNTH_VOLATILE_FRAME renders one pixel differently on the first
@@ -94,16 +98,54 @@ static unsigned char g_legacy_sram[4096];
 static double g_reported_sample_rate = (double)(SYNTH_CLOCK_RATE / 2u);
 #endif
 
+#if defined(EZCORE_SYNTH_OPTION_CACHED)
+/* A core that reads its options once and caches them, the way a core written
+ * before GET_VARIABLE_UPDATE did: the frontend's later change never arrives. */
+static bool g_tint_cached;
+#endif
+#if defined(EZCORE_SYNTH_NONDETERMINISTIC)
+/* Kept outside the serialized state, like a clock or a global RNG: two
+ * sessions in one process render different frames from the same input. */
+static uint32_t g_run_seed = 1;
+#endif
+
+/* Declared before render_frame, which reads the option value through it. */
+static retro_environment_t       env_cb;
+
 static void render_frame(uint32_t *buf) {
     uint8_t r = (uint8_t)(g_state.frame_counter & 0xFF);
     uint8_t g = (uint8_t)((g_state.frame_counter / 2) & 0x3F);
     if (g_cheat_reset_seen) g |= CHEAT_RESET_MARK;
     if (g_cheat_set_seen) g |= CHEAT_SET_MARK;
     uint8_t b = (uint8_t)((g_state.frame_counter / 16) & 0xFF);
+#if defined(EZCORE_SYNTH_NONDETERMINISTIC)
+    r ^= (uint8_t)g_run_seed;
+    b ^= (uint8_t)(g_run_seed >> 8);
+#endif
     uint32_t pixel = ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
     for (int i = 0; i < FRAME_CAP; i++) {
         buf[i] = pixel;
     }
+#if defined(EZCORE_SYNTH_OPTION_TINT)
+    /* The option's live value, read every frame through GET_VARIABLE, so a
+     * frontend that only stores a new value fails this gate and one that hands
+     * it to the core passes. */
+    if (env_cb) {
+        struct retro_variable var = {"tint", NULL};
+        if (env_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value &&
+            !strcmp(var.value, "on")) {
+            for (int i = 0; i < FRAME_CAP; i++) buf[i] ^= 0x00FF00FFu;
+        }
+    }
+#endif
+#if defined(EZCORE_SYNTH_OPTION_CACHED)
+    /* A core that reads its options once and caches them, the way a core
+     * written before GET_VARIABLE_UPDATE did: the frontend's later change
+     * never arrives. */
+    if (g_tint_cached) {
+        for (int i = 0; i < FRAME_CAP; i++) buf[i] ^= 0x00FF00FFu;
+    }
+#endif
 #if defined(EZCORE_SYNTH_VOLATILE_FRAME)
     if (g_volatile_frame_after_load) {
         buf[0] ^= 1u;
@@ -123,7 +165,6 @@ static retro_audio_sample_t      audio_sample_cb;
 static retro_audio_sample_batch_t audio_batch_cb;
 static retro_input_poll_t        input_poll_cb;
 static retro_input_state_t       input_state_cb;
-static retro_environment_t       env_cb;
 
 /* EZCORE_SYNTH_DISPLAY_CALLBACK: the visibility callback answers whether it
  * runs on the thread that runs frames. */
@@ -188,6 +229,25 @@ void retro_set_environment(retro_environment_t cb) {
         enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
         env_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt);
     }
+#if defined(EZCORE_SYNTH_OPTION_TINT) || defined(EZCORE_SYNTH_OPTION_CACHED) || \
+    defined(EZCORE_SYNTH_NONDETERMINISTIC)
+    /* One boolean option whose value tints every frame, so a frontend that
+     * changes it and a core that reads the change can be told apart by the
+     * picture alone. */
+    static struct retro_core_option_v2_definition defs[] = {
+        {
+            .key = "tint",
+            .desc = "Tint",
+            .values = {{"off", "Off"}, {"on", "On"}, {NULL, NULL}},
+            .default_value = "off",
+        },
+        {NULL},
+    };
+    static struct retro_core_options_v2 v2 = {NULL, defs};
+    if (env_cb(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, NULL)) {
+        env_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &v2);
+    }
+#endif
     /* EZCORE_SYNTH_DISPLAY_CALLBACK: register a visibility callback that
      * answers whether it runs on the frame thread. The loop test calls
      * ezcore_update_core_option_display from another thread and reads the
@@ -213,7 +273,28 @@ void retro_set_input_poll(retro_input_poll_t cb) { input_poll_cb = cb; }
 void retro_set_input_state(retro_input_state_t cb) { input_state_cb = cb; }
 
 bool retro_load_game(const struct retro_game_info *game) {
+#if defined(EZCORE_SYNTH_WRITE_DIRS)
+    /* The content path, kept for the directory-answer record written on the
+     * first frame. */
+    if (game && game->path)
+        snprintf(g_content_path, sizeof(g_content_path), "%s", game->path);
+#endif
     (void)game;
+#if defined(EZCORE_SYNTH_NONDETERMINISTIC)
+    /* Seeded from the clock, never serialized: the core behaves like one
+     * whose RNG or clock is process-global rather than part of its state,
+     * so two sessions render different frames from the same input. The
+     * running counter keeps a same-tick clock read from repeating a seed. */
+    g_run_seed = g_run_seed * 1664525u + (uint32_t)clock() + (uint32_t)time(NULL);
+#endif
+#if defined(EZCORE_SYNTH_OPTION_CACHED)
+    /* Read the option once, at load time, and never ask again. */
+    if (env_cb) {
+        struct retro_variable var = {"tint", NULL};
+        if (env_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+            g_tint_cached = !strcmp(var.value, "on");
+    }
+#endif
 #ifdef EZCORE_SYNTH_TARGET_RATE
     /* Ask the host for the device rate the way a core with its own resampler
      * does. A false answer leaves the crystal rate in place, which is the
@@ -324,6 +405,11 @@ void retro_reset(void) {
     g_state.audio_sample_counter = 0;
     g_cheat_reset_seen = false;
     g_cheat_set_seen = false;
+#if defined(EZCORE_SYNTH_RESET_IGNORED)
+    /* A core that accepts the call and does nothing: the play harness's reset
+     * gate must notice that the picture never restarted. */
+    g_state.frame_counter = 1000;
+#endif
 }
 
 /* Only compiled into the EZCORE_SYNTH_ALL_PORTS variant. Reads two buttons
@@ -368,6 +454,44 @@ void retro_run(void) {
 
 #if defined(EZCORE_SYNTH_LEGACY_SRAM_INPUT)
     if (g_state.button_state) g_legacy_sram[0] = 0x5A;
+#endif
+
+#if defined(EZCORE_SYNTH_WRITE_DIRS)
+    /* A core that keeps its own files beside the ones the frontend names:
+     * mupen64plus wrote its ini into the working directory and a sweep found
+     * it in the repository root. With both directories answered, everything
+     * this fixture writes lands inside them and nothing in the cwd.
+     *
+     * The answers are also recorded next to the content, because the test has
+     * to see them when no directory is configured: writing into "." and
+     * writing into an absolute path then land in the same folder, so the
+     * location alone cannot tell the two answers apart. */
+    const char *sys_dir = NULL, *save_dir = NULL;
+    if (env_cb) {
+        env_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &sys_dir);
+        env_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &save_dir);
+    }
+    if (g_state.frame_counter == 0 && g_content_path[0]) {
+        char record[1200];
+        const char *slash = strrchr(g_content_path, '/');
+        int dir_len = slash ? (int)(slash - g_content_path) : 0;
+        snprintf(record, sizeof(record), "%.*s/synth-dir-answer.txt", dir_len,
+                 g_content_path);
+        FILE *rf = fopen(record, "wb");
+        if (rf) {
+            fprintf(rf, "system=%s\nsave=%s\n", sys_dir ? sys_dir : "(none)",
+                    save_dir ? save_dir : "(none)");
+            fclose(rf);
+        }
+    }
+    if (sys_dir && save_dir && g_state.frame_counter == 0) {
+        char path[1200];
+        FILE *f;
+        snprintf(path, sizeof(path), "%s/synth-system.cfg", sys_dir);
+        if ((f = fopen(path, "wb"))) { fputs("system\n", f); fclose(f); }
+        snprintf(path, sizeof(path), "%s/synth-save.dat", save_dir);
+        if ((f = fopen(path, "wb"))) { fputs("save\n", f); fclose(f); }
+    }
 #endif
 
     g_state.frame_counter++;

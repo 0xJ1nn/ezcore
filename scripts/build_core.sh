@@ -36,10 +36,19 @@ clone() { # repo dest (shallow, pinned branch/tag when known)
   git clone --depth 1 ${ref:+--branch "$ref"} "$repo" "$dest"
 }
 
+# The documented environment coverage counts commands in this header, so the
+# header must not move by itself.
+LIBRETRO_COMMON_PIN=0dba3604873f41c37cd166dfb700a335743cc343
+
 fetch_headers() {
-  clone https://github.com/libretro/libretro-common.git \
-    "$ROOT/runtime/external/libretro-common"
-  test -f "$ROOT/runtime/external/libretro-common/include/libretro.h"
+  local dest="$ROOT/runtime/external/libretro-common"
+  [ -d "$dest/.git" ] || git init -q "$dest"
+  if [ "$(git -C "$dest" rev-parse -q --verify HEAD || true)" != "$LIBRETRO_COMMON_PIN" ]; then
+    git -C "$dest" fetch -q --depth 1 \
+      https://github.com/libretro/libretro-common.git "$LIBRETRO_COMMON_PIN"
+    git -C "$dest" checkout -q --detach FETCH_HEAD
+  fi
+  test -f "$dest/include/libretro.h"
   echo "OK: libretro.h vendored"
 }
 
@@ -116,14 +125,26 @@ core_make() { # dir [make-args...]
   local dir="$1"; shift
   local mp="${MAKE_PLATFORM_OVERRIDE:-$MAKE_PLATFORM}"
   MAKE_PLATFORM_OVERRIDE=""
+  # Most libretro makefiles assign CC unconditionally in their iOS block
+  # (`CC = clang -arch arm64 -isysroot $(IOSSDK)`), which discards the shared
+  # compiler and the deployment floor. A command-line assignment wins over
+  # both `=` and `+=` in the makefile, so the source stays unmodified and
+  # every iOS make core gets the same compiler, architecture, SDK and floor.
+  local iosargs=()
+  if [ "$PLATFORM" = ios ]; then
+    iosargs=(CC="clang -arch $ARCH -isysroot $IOSSDK -miphoneos-version-min=$IOS_MINOS"
+             CXX="clang++ -arch $ARCH -isysroot $IOSSDK -miphoneos-version-min=$IOS_MINOS")
+  fi
   local rc
   if command -v flock >/dev/null 2>&1; then
     # shellcheck disable=SC2086
-    flock "$dir/.ezcore-make.lock" "${MAKEBIN:-make}" -C "$dir" $mp -j"$JOBS" "$@"
+    flock "$dir/.ezcore-make.lock" "${MAKEBIN:-make}" -C "$dir" $mp -j"$JOBS" \
+      "$@" ${iosargs[@]+"${iosargs[@]}"}
     rc=$?
   else
     # shellcheck disable=SC2086
-    "${MAKEBIN:-make}" -C "$dir" $mp -j"$JOBS" "$@"
+    "${MAKEBIN:-make}" -C "$dir" $mp -j"$JOBS" "$@" \
+      ${iosargs[@]+"${iosargs[@]}"}
     rc=$?
   fi
   if [ $rc -eq 0 ]; then
@@ -256,8 +277,21 @@ build_advancebit() {
              "-DCMAKE_CXX_COMPILER=$(cygpath -w "$REAL_CXX")"
              "-DCMAKE_SHARED_LINKER_FLAGS=-static -Wl,--no-insert-timestamp")
   fi
+  # iOS: the libretro target is the only one this recipe stages, and it must
+  # be a device dylib (CMAKE_SYSTEM_NAME=iOS is what makes CMake use the
+  # iPhoneOS SDK instead of the host macOS one). The deployment floor and the
+  # install name come from the shared iOS layer, like every other core.
+  local iosargs=()
+  if [ "$PLATFORM" = ios ]; then
+    iosargs=(-DCMAKE_SYSTEM_NAME=iOS
+             "-DCMAKE_OSX_SYSROOT=$IOSSDK"
+             "-DCMAKE_OSX_DEPLOYMENT_TARGET=$IOS_MINOS"
+             -DCMAKE_OSX_ARCHITECTURES=arm64)
+    rm -rf "$SRC_DIR/mgba-libretro/build-$PLATFORM-$ARCH"
+  fi
   cmake -S "$SRC_DIR/mgba-libretro" -B "$SRC_DIR/mgba-libretro/build-$PLATFORM-$ARCH" \
     -G Ninja -DCMAKE_BUILD_TYPE=Release ${winargs[@]+"${winargs[@]}"} \
+    ${iosargs[@]+"${iosargs[@]}"} \
     -DBUILD_LIBRETRO=ON -DBUILD_QT=OFF -DBUILD_SDL=OFF -DBUILD_SUITE=OFF \
     -DBUILD_TEST=OFF -DBUILD_PYTHON=OFF -DBUILD_EXAMPLE=OFF \
     -DBUILD_PERF=OFF -DBUILD_CINEMA=OFF -DBUILD_HEADLESS=OFF
@@ -340,10 +374,12 @@ build_portcomp() {
     # branch, so `ios-arm64` is misdetected as a host arm64 build (GNU ld
     # flags, .so target). Exclude it from the generic branch.
     mk="$SRC_DIR/ppsspp/libretro/Makefile"
-    python3 - "$mk" <<'PY'
+    MINOS="$IOS_MINOS" python3 - "$mk" <<'PY'
+import os
 import re
 import sys
 p = sys.argv[1]
+MINOS = os.environ["MINOS"]
 s = open(p).read()
 s, n = re.subn(
     r"else ifneq \(,\$\(findstring arm64,\$\(platform\)\)\)",
@@ -351,10 +387,10 @@ s, n = re.subn(
     s, count=1)
 if n != 1:
     raise SystemExit("PPSSPP arm64 platform guard not found; refusing stale patch")
-# Upstream's iOS min-version is 5.0/8.0; our floor is 15.0 and thread_local
+# Upstream's iOS min-version is 5.0/8.0; our floor is the toolchain pin and thread_local
 # needs the modern target.
-s = s.replace("-miphoneos-version-min=5.0", "-miphoneos-version-min=15.0")
-s = s.replace("-miphoneos-version-min=8.0", "-miphoneos-version-min=15.0")
+s = s.replace("-miphoneos-version-min=5.0", "-miphoneos-version-min=" + MINOS)
+s = s.replace("-miphoneos-version-min=8.0", "-miphoneos-version-min=" + MINOS)
 # The generic branch adds a GNU ld flag that Apple's linker rejects.
 s = s.replace("LDFLAGS += -Wl,--gc-sections", "")
 open(p, "w").write(s)
@@ -462,7 +498,9 @@ build_dualscreen() {
   git -C "$SRC_DIR/melonDS" checkout -q --detach "$DUALSCREEN_SHA"
   require_interpreter_ios dualscreen
   core_make "$SRC_DIR/melonDS"
-  stage dualscreen "$SRC_DIR/melonDS/melonds_libretro.$LIB_SUFFIX"
+  out="melonds_libretro.$LIB_SUFFIX"
+  [ "$PLATFORM" = ios ] && out="melonds_libretro_ios.dylib"
+  stage dualscreen "$SRC_DIR/melonDS/$out"
 }
 
 build_joystick() {
@@ -557,7 +595,9 @@ build_rcp64() {
   esac
   core_make "$SRC_DIR/mupen64plus-nx" ${sys[@]+"${sys[@]}"} ${sw[@]+"${sw[@]}"}
   echo "$flags_want" > "$flags_mark"
-  stage rcp64 "$SRC_DIR/mupen64plus-nx/mupen64plus_next_libretro.$LIB_SUFFIX"
+  out="mupen64plus_next_libretro.$LIB_SUFFIX"
+  [ "$PLATFORM" = ios ] && out="mupen64plus_next_libretro_ios.dylib"
+  stage rcp64 "$SRC_DIR/mupen64plus-nx/$out"
 }
 
 build_dreamarc() {
@@ -576,7 +616,7 @@ build_dreamarc() {
     # MACOS dylib that the App Store rejects.
     export CFLAGS="-DIOS -DHAVE_OPENGLES3"
     export CXXFLAGS="-DIOS -DHAVE_OPENGLES3"
-    extra="-DIOS=ON -DUSE_GLES=ON -DUSE_VULKAN=OFF -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=$IOSSDK -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_OSX_ARCHITECTURES=arm64"
+    extra="-DIOS=ON -DUSE_GLES=ON -DUSE_VULKAN=OFF -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=$IOSSDK -DCMAKE_OSX_DEPLOYMENT_TARGET=$IOS_MINOS -DCMAKE_OSX_ARCHITECTURES=arm64"
     rm -rf "$SRC_DIR/flycast/build-$PLATFORM-$ARCH"
   fi
   # shellcheck disable=SC2086
@@ -724,7 +764,7 @@ if needle in s:
     open(p, "w").write(s.replace(needle, "#if defined(__APPLE__) && !defined(USE_SIGACTION_ON_APPLE)\n#include <TargetConditionals.h>", 1))
 PY
     export CXXFLAGS="$CFLAGS"
-    extra="-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_SYSTEM_PROCESSOR=arm64 -DENABLE_GENERIC=ON -DCMAKE_OSX_SYSROOT=$IOSSDK -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_OSX_ARCHITECTURES=arm64"
+    extra="-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_SYSTEM_PROCESSOR=arm64 -DENABLE_GENERIC=ON -DCMAKE_OSX_SYSROOT=$IOSSDK -DCMAKE_OSX_DEPLOYMENT_TARGET=$IOS_MINOS -DCMAKE_OSX_ARCHITECTURES=arm64"
     # The CURL CMake probe enables pipe2, but the SDK availability annotation
     # is enforced as an error after our warning override. Use plain pipe() on
     # iOS instead, which is available at our deployment target.
@@ -804,7 +844,7 @@ build_dualvu() {
   # machine is RAM-bound (the brief pins this). Raise only with RAM free.
   ioscmake=""
   if [ "$PLATFORM" = ios ]; then
-    ioscmake="-DTARGET_IOS=ON -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=$IOSSDK -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_OSX_ARCHITECTURES=arm64"
+    ioscmake="-DTARGET_IOS=ON -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=$IOSSDK -DCMAKE_OSX_DEPLOYMENT_TARGET=$IOS_MINOS -DCMAKE_OSX_ARCHITECTURES=arm64"
     rm -rf "$SRC_DIR/play/build-libretro"
   fi
   # shellcheck disable=SC2086
@@ -834,7 +874,9 @@ build_potator() {
     || git -C "$SRC_DIR/potator" fetch --depth 1 origin "$POTATOR_SHA"
   git -C "$SRC_DIR/potator" checkout -q --detach "$POTATOR_SHA"
   core_make "$SRC_DIR/potator/platform/libretro"
-  stage potator "$SRC_DIR/potator/platform/libretro/potator_libretro.$LIB_SUFFIX"
+  out="potator_libretro.$LIB_SUFFIX"
+  [ "$PLATFORM" = ios ] && out="potator_libretro_ios.dylib"
+  stage potator "$SRC_DIR/potator/platform/libretro/$out"
 }
 
 GW_SHA=91d599b951e7bfe7e040347f58667cba20074adc

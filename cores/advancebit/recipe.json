@@ -33,6 +33,7 @@
   ],
   "outputs": {
     "android-arm64": "build-android/mgba_libretro.so",
+    "ios-arm64": "build-ios-arm64/mgba_libretro.dylib",
     "linux-x64": "build-linux-x64/mgba_libretro.so",
     "macos-arm64": "build-macos-arm64/mgba_libretro.dylib",
     "windows-x64": "build-windows-x64/mgba_libretro.dll"
@@ -53,6 +54,7 @@
   ],
   "platforms": [
     "macos-arm64",
+    "ios-arm64",
     "android-arm64",
     "linux-x64",
     "windows-x64"
@@ -64,6 +66,7 @@
   "source_dir": "mgba-libretro",
   "strip": {
     "android-arm64": "llvm-strip -g",
+    "ios-arm64": "strip -x",
     "linux-x64": "strip -g",
     "macos-arm64": "strip -x",
     "windows-x64": "llvm-strip -g"

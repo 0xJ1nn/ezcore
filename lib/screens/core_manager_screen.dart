@@ -29,11 +29,20 @@ final String _hostPlatformKey = CorePathResolver.currentPlatformKey();
 /// Installed / Available tabs swap the catalog; installing a core from a file
 /// is a first-class action in the detail panel.
 class CoreManagerScreen extends StatefulWidget {
-  const CoreManagerScreen({super.key, required this.state, this.onBrowseCore});
+  const CoreManagerScreen({
+    super.key,
+    required this.state,
+    this.onBrowseCore,
+    this.isIOS,
+  });
   final AppState state;
 
   /// Shows the library for a core's games.
   final ValueChanged<String>? onBrowseCore;
+
+  /// Whether this device is an iPhone/iPad. Defaults to the running platform;
+  /// tests set it to check the iOS-only explanation without an Apple host.
+  final bool? isIOS;
 
   @override
   State<CoreManagerScreen> createState() => _CoreManagerScreenState();
@@ -204,6 +213,7 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
   }
 
   Widget _header({required bool small}) {
+    final ios = widget.isIOS ?? Platform.isIOS;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -215,6 +225,20 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
             fontSize: small ? Tokens.screenTitle * 0.85 : Tokens.screenTitle,
           ),
         ),
+        if (ios) ...[
+          const SizedBox(height: 8),
+          // Not a setting and not a promise: on iOS every core ships inside
+          // the app, so there is nothing to download and no toggle to offer.
+          Text(
+            'Every core here is included with the app; Apple does not allow '
+            'downloading cores.',
+            style: Tokens.body(
+              size: 13,
+              color: Tokens.muted,
+              height: 1.5,
+            ),
+          ),
+        ],
       ],
     );
   }
