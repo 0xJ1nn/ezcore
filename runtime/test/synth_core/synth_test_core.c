@@ -245,6 +245,16 @@ void retro_set_input_poll(retro_input_poll_t cb) { input_poll_cb = cb; }
 void retro_set_input_state(retro_input_state_t cb) { input_state_cb = cb; }
 
 bool retro_load_game(const struct retro_game_info *game) {
+#ifdef EZCORE_SYNTH_CONTENT_MAGIC
+    /* EZCORE_SYNTH_CONTENT_MAGIC: the content must carry this byte (set at
+     * offset 0x8000 of the generated fixture) and [game->size] must cover
+     * it. Proves the core sees the whole mapped file, tail included, not a
+     * copy truncated to a window. */
+    if (!game || !game->data || game->size <= 0x8000 ||
+        ((const uint8_t *)game->data)[0x8000] != EZCORE_SYNTH_CONTENT_MAGIC) {
+        return false;
+    }
+#endif
 #if defined(EZCORE_SYNTH_WRITE_DIRS)
     /* The content path, kept for the directory-answer record written on the
      * first frame. */

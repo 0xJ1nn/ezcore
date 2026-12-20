@@ -193,9 +193,12 @@ no symlinks, bidirectional set equality, per-file pins) rather than inventing a
 new one.
 
 **Layer 3 — Content and saves.** ROM plausibility checking already exists
-(`lib/services/rom_validator.dart`). P4 adds save-state integrity and explicit
-handling of untrusted save sources; P6 containment limits decoder exploits to
-a killable process.
+(`lib/services/rom_validator.dart`): per-format size limits, content
+identification and text/empty rejection. Content is handed to a core through
+a file mapping rather than a whole-file read, so a multi-gigabyte disc image
+costs the pages the core touches (see [`NATIVE_CONTENT.md`](NATIVE_CONTENT.md)).
+P4 adds save-state integrity and explicit handling of untrusted save sources;
+P6 containment limits decoder exploits to a killable process.
 
 **Cryptography:** do not hand-roll. Keep the SHA-256 pins that already work,
 use platform code signing where it is free, and make a real signature scheme

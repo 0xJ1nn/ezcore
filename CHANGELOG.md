@@ -7,6 +7,7 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Disc images larger than 512 MiB now import and launch: each format has its own limit (8 GiB for disc and container images, 512 MiB for cartridges and descriptors), the long hash runs in small chunks instead of holding the file, files too big to copy stay where they are, and a core receives the image through a file mapping, so a 4 GiB image costs a few dozen MiB of memory instead of 4 GiB. A file still over its format's limit is refused with a message naming the limit. [ios, android, macos, linux, windows]
 - Every core the catalog offers on iOS now has an iOS build path: the recipes for the GBA, LCD-handheld and Supervision cores declare the arm64 dylib, and all iOS make builds share one compiler, SDK and deployment floor read from the toolchain pin, so an upstream makefile's own iOS block can no longer replace them. A core with no iOS platform upstream records that target as unavailable with the reason instead of silently dropping it. [ios]
 - The iOS core set is held to an install-size budget: `cores/ios-budget.json` records the ceiling, `scripts/ios_size_budget.py` reports each staged core and the total, and the iOS bundling scripts refuse to write frameworks when the set is over it. [ios]
 - The Cores screen on iOS says in one sentence that every core is included with the app and that Apple does not allow downloading cores. [ios]
