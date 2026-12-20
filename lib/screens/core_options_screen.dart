@@ -3,8 +3,6 @@
 import 'package:flutter/material.dart';
 
 import '../state/app_state.dart';
-import '../theme/layout.dart';
-import '../theme/symbols.dart';
 import '../theme/tokens.dart';
 
 /// One core option as the core declared it, plus the player's choice.
@@ -149,8 +147,11 @@ class CoreOptionsSheet extends StatelessWidget {
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton(
+                  /* Every option, hidden ones included: their saved value
+                   * must not survive a reset just because the core hides
+                   * them right now. */
                   onPressed: () async {
-                    for (final option in shown) {
+                    for (final option in options!) {
                       if (gameId == null) {
                         await state.setCoreOptionOverride(coreId, option.key,
                             null);
@@ -225,6 +226,7 @@ class _OptionRow extends StatelessWidget {
             children: [
               for (final value in values)
                 _ValueChip(
+                  key: ValueKey('option-chip-${entry.key}-$value'),
                   label: value.isEmpty ? 'default' : value,
                   selected: value == chosen,
                   onTap: () => onChoose(value),
@@ -239,6 +241,7 @@ class _OptionRow extends StatelessWidget {
 
 class _ValueChip extends StatelessWidget {
   const _ValueChip({
+    super.key,
     required this.label,
     required this.selected,
     required this.onTap,

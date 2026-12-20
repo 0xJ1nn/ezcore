@@ -78,13 +78,16 @@ it.
 **The keystone gap (verified 2026-09-26; count re-verified 2026-11-25 — 102 was
 the number of unique `RETRO_ENVIRONMENT_*` defines in the vendored
 `runtime/external/libretro-common/include/libretro.h` at the last recorded
-check):** `env_cb` implements **23 of the 102** `RETRO_ENVIRONMENT_*` commands;
+check):** `env_cb` implements **28 of the 102** `RETRO_ENVIRONMENT_*` commands;
 everything else hits `default: return false` (`runtime/src/runtime.c:197`).
 Still unimplemented and relevant here: `GET_RUMBLE_INTERFACE`,
 `SET_GEOMETRY`, `SET_SYSTEM_AV_INFO`, `SET_PERFORMANCE_LEVEL`,
-`GET_LANGUAGE`, `SET_VARIABLES` (legacy options) and disk control. Landed
+`GET_LANGUAGE` and disk control. Landed
 since the previous revision of this file, and no longer "unimplemented":
-`SET_CORE_OPTIONS_V2*` (both v2 and intl variants), `SET_INPUT_DESCRIPTORS`,
+`SET_CORE_OPTIONS_V2*` (both v2 and intl variants), `SET_CORE_OPTIONS`,
+`SET_CORE_OPTIONS_INTL`, `SET_VARIABLES` (legacy options), `SET_VARIABLE`,
+`SET_CORE_OPTIONS_DISPLAY`, `SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK`,
+`SET_INPUT_DESCRIPTORS`,
 `SET_CONTROLLER_INFO`, and `SET_MEMORY_MAPS` (PRs #45/#48/#50); the GPU
 negotiation set `SET_HW_RENDER`, `GET_PREFERRED_HW_RENDER`,
 `GET_HW_RENDER_INTERFACE`, `SET_PROC_ADDRESS_CALLBACK` (#88); and

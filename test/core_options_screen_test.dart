@@ -74,7 +74,7 @@ void main() {
 
   testWidgets('choosing a value saves it for the core', (tester) async {
     final state = await _pump(tester);
-    await tester.tap(find.text('off').first);
+    await tester.tap(find.byKey(const ValueKey('option-chip-frameskip-off')));
     await tester.pumpAndSettle();
     expect(state.coreOptionsFor(coreId: 'demo', gameId: 'g'), {
       'internal_resolution': '2x',
@@ -84,7 +84,7 @@ void main() {
 
   testWidgets('with a game, a choice saves for that game only', (tester) async {
     final state = await _pump(tester, gameId: 'g');
-    await tester.tap(find.text('off').first);
+    await tester.tap(find.byKey(const ValueKey('option-chip-frameskip-off')));
     await tester.pumpAndSettle();
     expect(state.coreOptionsFor(coreId: 'demo', gameId: 'g'), {
       'internal_resolution': '2x',
