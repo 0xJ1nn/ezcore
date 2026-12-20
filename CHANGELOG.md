@@ -17,6 +17,7 @@ All notable changes to ezCORE are documented here. The format follows
 
 ### Fixed
 
+- On-screen controls now step aside while a controller is connected and come back when it disconnects, and a touch on the picture brings them back at once. A new setting, "Hide on-screen controls with a controller", keeps them on screen if the player prefers. [ios, android, macos, linux, windows]
 - The Add games review no longer lets its file list run under the summary panel in a narrow desktop window; below the two-column width it stacks instead. [ios, android, macos, linux, windows]
 - The Atari 2600, PSP and LRPS2 cores can be packaged again: their build recipes now name the licence file each upstream project actually ships, where the build used to finish compiling and then stop with "no upstream licence file found". [ios, android, macos, linux]
 - The ezview debug player's control channel drives all four controller ports: `press`/`hold` take an optional port (1 to 4) and `release` takes the same one, so a four-pad session can be scripted and a button can never be released on the wrong player and stay held. [macos, linux, windows]
