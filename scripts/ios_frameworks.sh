@@ -70,7 +70,8 @@ if ! command -v xcrun >/dev/null 2>&1; then
 fi
 
 SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
-IOS_MINOS="15.0"   # keep in sync with IOS_MINOS in scripts/core_platform.sh
+# The one floor pin every leg reads (scripts/core_platform.sh reads it too).
+IOS_MINOS="$(python3 "$ROOT/scripts/toolchain_pin.py" get ios_deployment_target)"
 BIN_ID="ezcore.core"
 
 note() { printf '%s\n' "$*"; }

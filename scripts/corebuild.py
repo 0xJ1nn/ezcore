@@ -551,6 +551,19 @@ def validate_recipe(recipe: dict, lock: dict, catalog: dict, toolchain: dict,
     if pinned is not None and (not isinstance(pinned, list)
                                or any(p not in platforms for p in pinned)):
         errors.append(f"{cid}: pinned_targets must be a subset of platforms")
+    # A target a recipe records as not buildable must say why, must not also
+    # claim to build it, and is refused by name instead of silently skipped.
+    unavailable = recipe.get("unavailable_targets") or {}
+    if not isinstance(unavailable, dict) or not all(
+            k in TARGETS and isinstance(v, str) and v.strip()
+            for k, v in unavailable.items()):
+        errors.append(f"{cid}: unavailable_targets must map targets to a reason")
+    else:
+        for key, reason in unavailable.items():
+            if key in (platforms or []):
+                errors.append(f"{cid}: {key} is both declared and unavailable")
+            if target == key:
+                errors.append(f"{cid}: {target} is not buildable: {reason}")
 
     patches = recipe.get("patches") or []
     if not isinstance(patches, list) or not all(
