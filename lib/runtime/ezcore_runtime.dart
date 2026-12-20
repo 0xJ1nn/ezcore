@@ -104,6 +104,19 @@ class EzCoreRuntime {
         .asFunction<
           bool Function(Pointer<Void>, Pointer<Uint8>, Pointer<Uint8>, int)
         >();
+    // Optional: a runtime built before the mapping entry point still loads
+    // content, through the copying path.
+    try {
+      _loadGameFromFile = _lib
+          .lookup<
+            NativeFunction<
+              Bool Function(Pointer<Void>, Pointer<Uint8>, IntPtr)
+            >
+          >('ezcore_load_game_from_file')
+          .asFunction<bool Function(Pointer<Void>, Pointer<Uint8>, int)>();
+    } on Object {
+      _loadGameFromFile = null;
+    }
     _runFrame = _lib
         .lookup<NativeFunction<Void Function(Pointer<Void>)>>(
           'ezcore_run_frame',
@@ -383,6 +396,7 @@ class EzCoreRuntime {
   late final double Function(Pointer<Void>) _sampleRate;
   late final bool Function(Pointer<Void>, Pointer<Uint8>, Pointer<Uint8>, int)
   _loadGame;
+  bool Function(Pointer<Void>, Pointer<Uint8>, int)? _loadGameFromFile;
   late final void Function(Pointer<Void>) _runFrame;
   late final Pointer<Uint32> Function(
     Pointer<Void>,
@@ -502,6 +516,39 @@ class EzCoreRuntime {
     } finally {
       _free(pathPtr);
       _free(dataPtr);
+    }
+  }
+
+  /// Loads content without a byte copy: [dataPtr] is the caller's native
+  /// buffer of [size] bytes, or null for a core that reads the file itself
+  /// (`need_fullpath`) and needs only [romPath].
+  bool loadGameFromBuffer(
+    Pointer<Void> session,
+    String romPath,
+    Pointer<Uint8>? dataPtr,
+    int size,
+  ) {
+    final pathPtr = _toNativeUtf8(romPath);
+    try {
+      return _loadGame(session, pathPtr, dataPtr ?? nullptr, size);
+    } finally {
+      _free(pathPtr);
+    }
+  }
+
+  /// Loads content from [path] without reading it into the app: the runtime
+  /// maps the file and hands the core a view of it, so a multi-gigabyte disc
+  /// image costs the pages the core touches, not its size. Returns null when
+  /// the runtime has no mapping entry point (an older build), so the caller
+  /// can fall back.
+  bool? loadGameFromFile(Pointer<Void> session, String path) {
+    final load = _loadGameFromFile;
+    if (load == null) return null;
+    final pathPtr = _toNativeUtf8(path);
+    try {
+      return load(session, pathPtr, 0);
+    } finally {
+      _free(pathPtr);
     }
   }
 

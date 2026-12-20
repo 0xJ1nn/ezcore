@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 
 import 'gamepad_linux.dart';
@@ -176,6 +177,12 @@ class GamepadService {
       _buttonCtrl.add(GamepadEvent(code, pressed, port: port));
     }
   }
+
+  /// Test-only: feeds one button event to every subscriber, the way a
+  /// connected pad's platform channel would.
+  @visibleForTesting
+  void testEmit(GamepadEvent event) =>
+      _emitButton(event.code, event.pressed, port: event.port);
 
   void _emitConnection(bool connected, String name) {
     connectedPad = connected ? name : null;

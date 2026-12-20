@@ -138,6 +138,15 @@ class _PlayerScreenState extends State<PlayerScreen>
   final _gamepads = GamepadService.shared;
   VoidCallback? _cancelPad;
   VoidCallback? _cancelAxis;
+  VoidCallback? _cancelConnection;
+
+  /// A pad is connected right now. Touch controls step aside while it is,
+  /// unless the player asked to keep them.
+  bool _padConnected = false;
+
+  /// Whether a connected controller hides the touch overlay (default on).
+  bool get _hideTouchWithPad =>
+      widget.state.settings['hideTouchWithPad'] as bool? ?? true;
 
   /// Staged vault cores (populated at startup by [CoreStagingService]).
   static String? _vaultCoresRoot() {
@@ -212,6 +221,14 @@ class _PlayerScreenState extends State<PlayerScreen>
       final r = e.retro;
       if (r == null || _menuOpen) return;
       _action(() => player.analog(e.port, r.$1, r.$2, (e.value * 32767).round()));
+    });
+    // A connected controller makes the touch overlay redundant, so it hides
+    // unless the player turned that off. Disconnecting brings it back, and so
+    // does touching the picture.
+    _padConnected = _gamepads.connectedPad != null;
+    _cancelConnection = _gamepads.onConnection((connected, _) {
+      if (!mounted) return;
+      setState(() => _padConnected = connected);
     });
     padVisible =
         widget.preview?.touchControls ??
@@ -543,6 +560,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     leaving = true;
     _cancelPad?.call();
     _cancelAxis?.call();
+    _cancelConnection?.call();
     _turboPulse.stop();
     _hudTimer?.cancel();
     _toastTimer?.cancel();
@@ -728,6 +746,21 @@ class _PlayerScreenState extends State<PlayerScreen>
         break;
     }
     if (_menuOpen) return;
+    // Settings can give a controller button to a host action. While it is
+    // bound the button belongs to that action, press or release, and the game
+    // never sees it.
+    final quickSave = _boundButton('quickSaveButton');
+    final fastForwardButton = _boundButton('fastForwardButton');
+    if (e.code == quickSave || e.code == fastForwardButton) {
+      if (e.pressed) {
+        if (e.code == quickSave) {
+          if (_canSave) unawaited(_action(_saveMoment, 'Snapshot saved'));
+        } else {
+          unawaited(_hostInput('fast_forward'));
+        }
+      }
+      return;
+    }
     final id = _padMap.retroIdFor(e.code);
     if (id == null) return;
     if (_turbo.contains(e.code)) {
@@ -741,6 +774,13 @@ class _PlayerScreenState extends State<PlayerScreen>
       return;
     }
     _action(() => player.button(id, e.pressed, port: e.port));
+  }
+
+  /// The controller button bound to a host action in Settings, or null when
+  /// the binding is unset.
+  String? _boundButton(String key) {
+    final raw = widget.state.settings[key];
+    return raw is String && padButtons.contains(raw) ? raw : null;
   }
 
   Future<void> _hostInput(String input) async {
@@ -1022,7 +1062,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         Layout.isPhone(family) && _layouts.custom(layout.id) == null
         ? phoneControls(layout, portrait: family == OrbitLayout.phonePortrait)
         : layout;
-    final showControls = padVisible && _running && !_menuOpen;
+    final showControls = padVisible && _running && !_menuOpen &&
+        !(_padConnected && _hideTouchWithPad);
     final frame = _frame;
     final failed = launchError ?? player.error;
     final place = _placement(size, layout, showControls, family);
@@ -1047,9 +1088,18 @@ class _PlayerScreenState extends State<PlayerScreen>
     final hasMenuControl = controlsLayout.controls.any((c) => c.id == 'menu');
 
     // Mouse always; touch only when the on-screen controls are hidden (the
-    // overlay owns touch otherwise, and routes picture touches itself).
+    // overlay owns touch otherwise, and routes picture touches itself). With
+    // a pad connected, a touch on the picture brings the overlay back for the
+    // rest of the session, so the controls are hidden, never unreachable.
     void route(PointerEvent e) {
       if (e.kind == PointerDeviceKind.mouse || !showControls) {
+        if (e.kind == PointerDeviceKind.touch &&
+            !showControls &&
+            padVisible &&
+            _padConnected &&
+            _hideTouchWithPad) {
+          setState(() => _padConnected = false);
+        }
         _onMouse(e, place.screen, size);
       }
     }

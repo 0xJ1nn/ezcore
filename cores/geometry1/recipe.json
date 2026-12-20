@@ -17,7 +17,6 @@
     "LICENSE.md"
   ],
   "outputs": {
-    "ios-arm64": "swanstation_libretro_ios.dylib",
     "linux-x64": "swanstation_libretro.so",
     "macos-arm64": "swanstation_libretro.dylib",
     "windows-x64": "swanstation_libretro.dll"
@@ -32,7 +31,6 @@
   ],
   "platforms": [
     "macos-arm64",
-    "ios-arm64",
     "linux-x64",
     "windows-x64",
     "android-arm64"
@@ -43,11 +41,13 @@
   },
   "source_dir": "swanstation",
   "strip": {
-    "ios-arm64": "strip -x",
     "linux-x64": "strip -g",
     "macos-arm64": "strip -x",
     "windows-x64": "llvm-strip -g"
   },
   "submodules": false,
+  "unavailable_targets": {
+    "ios-arm64": "upstream Makefile.libretro has no iOS platform (only unix, osx and win)"
+  },
   "upstream": "https://github.com/libretro/swanstation.git"
 }

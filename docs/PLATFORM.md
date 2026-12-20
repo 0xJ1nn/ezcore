@@ -78,7 +78,7 @@ it.
 **The keystone gap (verified 2026-09-26; count re-verified 2026-11-25 — 102 was
 the number of unique `RETRO_ENVIRONMENT_*` defines in the vendored
 `runtime/external/libretro-common/include/libretro.h` at the last recorded
-check):** `env_cb` implements **23 of the 102** `RETRO_ENVIRONMENT_*` commands;
+check):** `env_cb` implements **23 of the 104** `RETRO_ENVIRONMENT_*` commands;
 everything else hits `default: return false` (`runtime/src/runtime.c:197`).
 Still unimplemented and relevant here: `GET_RUMBLE_INTERFACE`,
 `SET_GEOMETRY`, `SET_SYSTEM_AV_INFO`, `SET_PERFORMANCE_LEVEL`,
@@ -193,9 +193,12 @@ no symlinks, bidirectional set equality, per-file pins) rather than inventing a
 new one.
 
 **Layer 3 — Content and saves.** ROM plausibility checking already exists
-(`lib/services/rom_validator.dart`). P4 adds save-state integrity and explicit
-handling of untrusted save sources; P6 containment limits decoder exploits to
-a killable process.
+(`lib/services/rom_validator.dart`): per-format size limits, content
+identification and text/empty rejection. Content is handed to a core through
+a file mapping rather than a whole-file read, so a multi-gigabyte disc image
+costs the pages the core touches (see [`NATIVE_CONTENT.md`](NATIVE_CONTENT.md)).
+P4 adds save-state integrity and explicit handling of untrusted save sources;
+P6 containment limits decoder exploits to a killable process.
 
 **Cryptography:** do not hand-roll. Keep the SHA-256 pins that already work,
 use platform code signing where it is free, and make a real signature scheme
