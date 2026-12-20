@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ezcore/controls/control_overlay.dart';
 import 'package:ezcore/emu/core_session_backend.dart';
@@ -766,6 +766,79 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byKey(const Key('player-flash')), findsNothing);
+    await _dispose(tester, state);
+  });
+
+  testWidgets('a connected controller hides the touch overlay until it leaves', (
+    tester,
+  ) async {
+    final state = _state();
+    await _pumpPlayer(
+      tester,
+      state: state,
+      size: const Size(390, 844),
+      frameSize: const Size(130, 194),
+      touch: true,
+    );
+    expect(find.byType(ControlOverlay), findsOneWidget);
+
+    // A pad connects: the touch board steps aside.
+    const channel = MethodChannel('ezcore/gamepad');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async => null,
+    );
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'ezcore/gamepad',
+      const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('connection', {'connected': true, 'name': 'Test Pad'}),
+      ),
+      (_) {},
+    );
+    await tester.pump();
+    expect(find.byType(ControlOverlay), findsNothing);
+
+    // It disconnects: the board comes back.
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'ezcore/gamepad',
+      const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('connection', {'connected': false, 'name': 'Test Pad'}),
+      ),
+      (_) {},
+    );
+    await tester.pump();
+    expect(find.byType(ControlOverlay), findsOneWidget);
+    await _dispose(tester, state);
+  });
+
+  testWidgets('a touch on the picture brings the controls back with a pad', (
+    tester,
+  ) async {
+    final state = _state();
+    await _pumpPlayer(
+      tester,
+      state: state,
+      size: const Size(390, 844),
+      frameSize: const Size(130, 194),
+      touch: true,
+    );
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'ezcore/gamepad',
+      const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('connection', {'connected': true, 'name': 'Test Pad'}),
+      ),
+      (_) {},
+    );
+    await tester.pump();
+    expect(find.byType(ControlOverlay), findsNothing);
+
+    await tester.tap(find.byKey(const Key('player-frame')));
+    await tester.pump();
+    expect(
+      find.byType(ControlOverlay),
+      findsOneWidget,
+      reason: 'hidden controls must stay reachable by touch',
+    );
     await _dispose(tester, state);
   });
 
