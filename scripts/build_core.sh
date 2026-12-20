@@ -514,7 +514,21 @@ build_dualscreen() {
     || git -C "$SRC_DIR/melonDS" fetch --depth 1 origin "$DUALSCREEN_SHA"
   git -C "$SRC_DIR/melonDS" checkout -q --detach "$DUALSCREEN_SHA"
   require_interpreter_ios dualscreen
-  core_make "$SRC_DIR/melonDS"
+  local margs=()
+  if [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ]; then
+    # melonDS defines FILE as its VFS RFILE type before including C++ headers.
+    # libc++'s <list> then reaches MinGW's wchar.h, which declares
+    # __acrt_iob_func with whatever FILE means at that point, and the C++
+    # stdio.h has already declared it with the real one: a conflicting
+    # declaration, not a missing symbol. Including wchar.h first fixes the
+    # order, and only the cross build needs it (it is the only one using
+    # libc++ and the mingw headers together). It rides on the compiler value,
+    # not CXXFLAGS, which a command-line value would replace wholesale.
+    margs=("CXX=bash $ROOT/scripts/win-wrappers/cc --cxx -include wchar.h"
+           "MELONDS_VERSION=$(sed -n 's/^MELONDS_VERSION *= *"\(.*\)"/\1/p' \
+             "$SRC_DIR/melonDS/Makefile.common")")
+  fi
+  core_make "$SRC_DIR/melonDS" ${margs[@]+"${margs[@]}"}
   stage dualscreen "$SRC_DIR/melonDS/melonds_libretro.$LIB_SUFFIX"
 }
 
