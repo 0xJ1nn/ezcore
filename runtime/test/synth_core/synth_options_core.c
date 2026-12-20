@@ -152,6 +152,13 @@ static struct retro_memory_map g_memory_map = {
 static retro_environment_t g_env_cb;
 static unsigned g_host_core_options_version = 0;
 
+/* Counts the host's calls to the visibility callback. */
+static int g_display_queries = 0;
+static bool update_display(void) {
+   g_display_queries++;
+   return false;
+}
+
 /* ---- Required libretro entry points ---- */
 
 unsigned retro_api_version(void) { return RETRO_API_VERSION; }
@@ -252,6 +259,18 @@ void retro_set_environment(retro_environment_t cb) {
                (void *)&g_core_options_intl);
    }
    /* If version == 0 (unhandled), no options are sent */
+
+   /* One option is hidden up front, and the core registers its own
+    * visibility callback, so the host has something to ask.
+    * EZCORE_SYNTH_OPTION_DISPLAY selects it. */
+   if (getenv("EZCORE_SYNTH_OPTION_DISPLAY")) {
+      struct retro_core_option_display hidden = { "test_frameskip", false };
+      g_env_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &hidden);
+      struct retro_core_options_update_display_callback cb = {
+         update_display,
+      };
+      g_env_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK, &cb);
+   }
 
    /* Input descriptors */
    g_env_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS,

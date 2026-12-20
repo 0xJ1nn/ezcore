@@ -241,6 +241,35 @@ int main(int argc, char **argv) {
   ezcore_unload(s);
   test_unsetenv("EZCORE_SYNTH_OPTIONS_V2_INTL");
 
+  /* === SET_CORE_OPTIONS_DISPLAY + UPDATE_DISPLAY_CALLBACK ===
+   * A core hides one option by context and registers the callback that
+   * re-computes visibility. The host must store the hidden flag, expose it,
+   * and be able to run the callback on demand. */
+  test_setenv("EZCORE_SYNTH_OPTION_DISPLAY", "1");
+  s = ezcore_load(core_path, err, sizeof(err));
+  CHECK(s != NULL, "options core loads (display)");
+  CHECK(ezcore_get_core_option_count(s) == 2, "display: both options stored");
+  CHECK(ezcore_get_core_option_visible(s, 0), "display: option 0 visible");
+  CHECK(!ezcore_get_core_option_visible(s, 1),
+        "display: the hidden option reports hidden");
+  CHECK(ezcore_get_core_option(s, 1, &key, &def, &val) &&
+            key && strcmp(key, "test_frameskip") == 0,
+        "display: a hidden option is still readable, only hidden");
+  CHECK(!ezcore_update_core_option_display(s),
+        "display: the callback runs and reports no change");
+  CHECK(!ezcore_get_core_option_visible(s, 1),
+        "display: a callback that changes nothing leaves the option hidden");
+  ezcore_unload(s);
+  test_unsetenv("EZCORE_SYNTH_OPTION_DISPLAY");
+
+  /* A core with no callback: update_display is false, not a crash. */
+  s = ezcore_load(core_path, err, sizeof(err));
+  CHECK(s != NULL, "options core loads (no callback)");
+  CHECK(!ezcore_update_core_option_display(s),
+        "no callback: update_display reports false");
+  CHECK(ezcore_get_core_option_visible(s, 0), "no callback: options visible");
+  ezcore_unload(s);
+
   /* === Unsupported frontend features are named in the log, once each ===
    * A core that asks for rotation or rumble must learn the host declined, and
    * whoever reads the log must see which feature the core wanted. */

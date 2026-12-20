@@ -306,6 +306,22 @@ bool ezcore_get_core_option(ezcore_session *s, unsigned index,
                             const char **key, const char **default_value,
                             const char **value);
 
+/* Whether the core currently wants option [index] shown. Cores hide and
+ * show options by context (a renderer choice that only matters for one
+ * backend), through SET_CORE_OPTIONS_DISPLAY or the callback they register
+ * with SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK. An out-of-range index or a
+ * NULL session is answered true: an option that does not exist is not a
+ * hidden one, and the caller already learns it is missing from
+ * ezcore_get_core_option. */
+bool ezcore_get_core_option_visible(ezcore_session *s, unsigned index);
+
+/* Runs the core's visibility callback, if it registered one, so it can
+ * re-hide or re-show options after a value changed. Call it after
+ * ezcore_set_core_option (and once after loading a game) and then re-read
+ * ezcore_get_core_option_visible. Returns true when the core reports that
+ * some option's visibility changed. */
+bool ezcore_update_core_option_display(ezcore_session *s);
+
 /* Set the current value of a core option by key.  The value is deep-copied
  * into runtime memory; the caller's string may be freed or reused afterwards.
  * Returns true when the key matched an existing option, false otherwise.
