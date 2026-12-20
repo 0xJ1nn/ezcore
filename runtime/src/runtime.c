@@ -30,6 +30,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(_WIN32)
+#include <direct.h>
+#else
+#include <unistd.h>
+#endif
 
 #include "libretro.h"
 
@@ -352,12 +357,15 @@ static void bridge_log(enum retro_log_level level, const char *fmt, ...) {
   if (g_log_cb) g_log_cb((int)level, buf, g_log_user);
 }
 
-/* Host-owned content directories. Defaults are CWD-relative; the embedding
- * app should call ezcore_set_dirs() before loading cores that save or need
- * system files (BIOS lives in the app-managed vault, never here). */
+/* Host-owned content directories. With folders configured, a core's own files
+ * go there. With none, the core is answered with the current directory as an
+ * absolute path, which stays valid if the process later changes directory.
+ * The embedding app calls ezcore_set_dirs() with per-core folders before
+ * loading a core that saves or needs system files (BIOS lives in the
+ * app-managed vault, never here). */
 void ezcore_set_dirs(const char *system_dir, const char *save_dir) {
-  if (system_dir) snprintf(g_system_dir, sizeof(g_system_dir), "%s", system_dir);
-  if (save_dir) snprintf(g_save_dir, sizeof(g_save_dir), "%s", save_dir);
+  snprintf(g_system_dir, sizeof(g_system_dir), "%s", system_dir ? system_dir : "");
+  snprintf(g_save_dir, sizeof(g_save_dir), "%s", save_dir ? save_dir : "");
 }
 
 /* Sets the rate reported to a core that asks the frontend for its target
@@ -889,6 +897,20 @@ static void env_declined(unsigned cmd) {
            name ? name : "unknown", cmd & ~(unsigned)RETRO_ENVIRONMENT_EXPERIMENTAL);
 }
 
+/* The answer for a host that configured no directory: the current directory,
+ * made absolute. Cores write into whatever they are given, and an absolute
+ * path stays valid if the process changes directory after asking, unlike a
+ * bare "." which would follow it to the new one. */
+static void dir_or_cwd(char *dir, size_t len) {
+  if (dir[0]) return;
+#if defined(_WIN32)
+  if (_fullpath(dir, ".", len)) return;
+#else
+  if (getcwd(dir, len)) return;
+#endif
+  snprintf(dir, len, ".");
+}
+
 static bool env_cb(unsigned cmd, void *data) {
   switch (cmd) {
     case RETRO_ENVIRONMENT_GET_CAN_DUPE:
@@ -898,15 +920,15 @@ static bool env_cb(unsigned cmd, void *data) {
     case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
       /* Required at init by several cores (mupen64plus strncpy's this
        * without a NULL check — returning false segfaults them). */
-      if (!g_system_dir[0]) snprintf(g_system_dir, sizeof(g_system_dir), ".");
+      dir_or_cwd(g_system_dir, sizeof(g_system_dir));
       if (data) *(const char **)data = g_system_dir;
       return true;
     case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
-      if (!g_save_dir[0]) snprintf(g_save_dir, sizeof(g_save_dir), ".");
+      dir_or_cwd(g_save_dir, sizeof(g_save_dir));
       if (data) *(const char **)data = g_save_dir;
       return true;
     case RETRO_ENVIRONMENT_GET_CORE_ASSETS_DIRECTORY:
-      if (!g_system_dir[0]) snprintf(g_system_dir, sizeof(g_system_dir), ".");
+      dir_or_cwd(g_system_dir, sizeof(g_system_dir));
       if (data) *(const char **)data = g_system_dir;
       return true;
     case RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE:

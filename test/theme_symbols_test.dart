@@ -89,7 +89,9 @@ void main() {
     for (final font in fonts) {
       loader.addFont(rootBundle.load(font['asset'] as String));
     }
-    await loader.load();
+    // The engine announces a loaded font with a message. Outside the fake
+    // clock it arrives before the icon is built, so no relayout is left over.
+    await tester.runAsync(loader.load);
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(

@@ -24,7 +24,12 @@ import '../widgets/orbit_widgets.dart';
 /// review what was found. The screen only presents the real importer: every
 /// row, count and status comes from [ContentImporter] and the live catalog.
 class ImportScreen extends StatefulWidget {
-  const ImportScreen({super.key, required this.state, this.scanFixture});
+  const ImportScreen({
+    super.key,
+    required this.state,
+    this.scanFixture,
+    this.driveRoots = ContentImporter.driveRoots,
+  });
 
   final AppState state;
 
@@ -33,6 +38,10 @@ class ImportScreen extends StatefulWidget {
   /// real importer stays the only source of results.
   @visibleForTesting
   final ImportScanFixture? scanFixture;
+
+  /// Lists the games folders this device already has. Tests pass their own so
+  /// the home folder of the machine they run on does not decide the result.
+  final List<String> Function() driveRoots;
 
   @override
   State<ImportScreen> createState() => _ImportScreenState();
@@ -143,7 +152,7 @@ class _ImportScreenState extends State<ImportScreen>
   /// The watched folder the first card points at, if there is one.
   String? get _watchedFolder {
     if (state.romFolders.isNotEmpty) return state.romFolders.first;
-    final roots = ContentImporter.driveRoots();
+    final roots = widget.driveRoots();
     return roots.isEmpty ? null : roots.first;
   }
 
@@ -167,7 +176,7 @@ class _ImportScreenState extends State<ImportScreen>
   }
 
   Future<void> _pickRemovable() async {
-    final roots = ContentImporter.driveRoots();
+    final roots = widget.driveRoots();
     if (roots.isEmpty) {
       setState(() => error =
           'No removable drive connected. Choose a folder instead.');
@@ -832,7 +841,7 @@ class _ImportScreenState extends State<ImportScreen>
   }
 
   String get _driveDescription {
-    final roots = ContentImporter.driveRoots();
+    final roots = widget.driveRoots();
     if (roots.isEmpty) return 'No removable drive connected';
     return 'Look for games on a card or drive you’ve plugged in';
   }
@@ -1035,8 +1044,10 @@ class _ImportScreenState extends State<ImportScreen>
       );
     }
     // The design's two columns: an 820 px list, a 440 px summary pinned to
-    // the right edge of the same content width.
-    final listWidth = math.min(820.0, math.max(360.0, width - 424));
+    // the right edge of the same content width. The list keeps 24 px clear
+    // of the summary; a narrower window falls back to the stacked layout
+    // above instead of squeezing the list under the panel.
+    final listWidth = math.min(820.0, width - 464);
     return SizedBox(
       height: math.max(92.0, _reviewable.length * 92.0),
       child: Stack(
@@ -1045,13 +1056,14 @@ class _ImportScreenState extends State<ImportScreen>
             left: 0,
             top: 0,
             width: listWidth,
-            child: list,
+            child: KeyedSubtree(key: const Key('import-review-list'), child: list),
           ),
           Positioned(
             right: 0,
             top: 0,
             width: 440,
-            child: summary,
+            child: KeyedSubtree(
+                key: const Key('import-review-summary'), child: summary),
           ),
         ],
       ),
