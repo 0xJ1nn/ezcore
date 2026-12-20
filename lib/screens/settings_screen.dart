@@ -354,9 +354,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return picked;
   }
 
-  String _hostButton(String key, String fallback) {
+  /// The button bound to a host action, or null when it is unset. The row
+  /// shows what will actually happen: Off until the player picks one.
+  String? _hostButton(String key) {
     final raw = _state.settings[key];
-    return raw is String && padButtons.contains(raw) ? raw : fallback;
+    return raw is String && padButtons.contains(raw) ? raw : null;
   }
 
   /// The design's value pills use the short controller names (RB, not
@@ -805,7 +807,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'ctl.qs',
             'Quick save',
             hostKey: _quickSaveKey,
-            fallback: 'rb',
           ),
         );
         add(
@@ -813,7 +814,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'ctl.ff',
             'Fast-forward',
             hostKey: _fastForwardKey,
-            fallback: 'rt',
           ),
         );
         // The phone design puts the touch overlay before haptics, because it
@@ -1171,20 +1171,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
     String label, {
     String? input,
     String? hostKey,
-    String fallback = 'a',
   }) {
     final listening = _listening == id;
     final button = hostKey == null
         ? _padMap.buttonFor(input!)
-        : _hostButton(hostKey, fallback);
+        : _hostButton(hostKey);
+    // A host binding with nothing chosen is Off, not a default button: the
+    // player does nothing for it until the player picks one.
+    final buttonLabel = hostKey != null && button == null
+        ? 'Off'
+        : _pillButtonLabel(button);
     return _row(
       id: id,
       label: label,
       description: listening
           ? 'Press the button you want to use...'
-          : 'Controller: ${_pillButtonLabel(button)}',
+          : 'Controller: $buttonLabel',
       trailing: _ValuePill(
-        value: listening ? 'Listening' : _pillButtonLabel(button),
+        value: listening ? 'Listening' : buttonLabel,
         listening: listening,
         reduceMotion: _reducedMotion(context),
       ),

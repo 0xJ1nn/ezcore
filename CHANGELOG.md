@@ -7,6 +7,7 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Quick save and Fast-forward controller bindings now work in the player: the button chosen in Settings triggers the same action as the on-screen and pause-menu controls, and while it is bound the game does not also receive it. A binding left unset shows Off and does nothing. [ios, android, macos, linux, windows]
 - The runtime names, once per session, every frontend feature a core asks for that it does not offer yet, so the log shows what a core is missing (rotation, rumble, disc control and the rest).
 
 - Cheats are a full feature rather than typed codes: import a `.cht` file from disk, keep the files you use in a cheat folder you can pick from later, export any game's list back to a file, and search the running core's memory for a value you can see on screen. A search narrows by equal, greater, less, changed or unchanged at 8, 16 or 32 bits, and a found address becomes a code for the formats that write plain addresses (Action Replay DS, Gecko, GBA CodeBreaker, CWCheat) which is applied through the same cheat entry point as every other code. [ios, android, macos, linux, windows]

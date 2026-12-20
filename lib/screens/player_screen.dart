@@ -746,6 +746,21 @@ class _PlayerScreenState extends State<PlayerScreen>
         break;
     }
     if (_menuOpen) return;
+    // Settings can give a controller button to a host action. While it is
+    // bound the button belongs to that action, press or release, and the game
+    // never sees it.
+    final quickSave = _boundButton('quickSaveButton');
+    final fastForwardButton = _boundButton('fastForwardButton');
+    if (e.code == quickSave || e.code == fastForwardButton) {
+      if (e.pressed) {
+        if (e.code == quickSave) {
+          if (_canSave) unawaited(_action(_saveMoment, 'Snapshot saved'));
+        } else {
+          unawaited(_hostInput('fast_forward'));
+        }
+      }
+      return;
+    }
     final id = _padMap.retroIdFor(e.code);
     if (id == null) return;
     if (_turbo.contains(e.code)) {
@@ -759,6 +774,13 @@ class _PlayerScreenState extends State<PlayerScreen>
       return;
     }
     _action(() => player.button(id, e.pressed, port: e.port));
+  }
+
+  /// The controller button bound to a host action in Settings, or null when
+  /// the binding is unset.
+  String? _boundButton(String key) {
+    final raw = widget.state.settings[key];
+    return raw is String && padButtons.contains(raw) ? raw : null;
   }
 
   Future<void> _hostInput(String input) async {
