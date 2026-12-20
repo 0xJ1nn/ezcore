@@ -92,4 +92,16 @@ message(STATUS \"ezview_smoke: all replies ok, a.png valid, run.json written\")\
       -DEZVIEW_OUT=${CMAKE_CURRENT_BINARY_DIR}/ezview_smoke_out
       -DEZVIEW_SCRIPT=${CMAKE_CURRENT_BINARY_DIR}/ezview_smoke_script.txt
       -P ${CMAKE_CURRENT_BINARY_DIR}/ezview_smoke.cmake)
+
+  # The control channel drives every port, not only player one: a four-pad
+  # session needs it, and a release on the wrong port would leave a button
+  # held forever. The synthetic all-ports core reports each port's state.
+  if(PYTHON3_EXECUTABLE)
+    add_test(NAME ezview_ports
+      COMMAND ${PYTHON3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_ezview_ports.py
+      WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(ezview_ports PROPERTIES
+      ENVIRONMENT "EZPLAY_BUILD_DIR=${CMAKE_BINARY_DIR};EZVIEW_BIN=$<TARGET_FILE:ezview>")
+    add_dependencies(ezview synth_all_ports_libretro)
+  endif()
 endif()

@@ -45,6 +45,18 @@
 
 #include "../host/ezcore_core_host_protocol.h"
 
+/* Directories handed to the core in OPEN. The test gets them from its
+ * environment (EZCORE_TEST_DIRS, set by CMake to the build tree) so a core
+ * that writes its own files cannot put them in the working directory, and
+ * falls back to the temp directory when run by hand. */
+static const char *test_subdir(const char *fallback, char *buf, size_t len,
+                               const char *name) {
+  const char *root = getenv("EZCORE_TEST_DIRS");
+  if (!root || !root[0]) root = fallback;
+  snprintf(buf, len, "%s/%s", root, name);
+  return buf;
+}
+
 #define CHECK(cond, msg)                                                       \
   do {                                                                         \
     if (!(cond)) {                                                             \
@@ -287,12 +299,21 @@ static int call(host_t *h, const msg_t *req, uint8_t **resp, uint32_t *len) {
 
 static int open_core(host_t *h, const char *core, uint8_t **resp,
                      uint32_t *len) {
+  char sysdir[1024], savedir[1024];
+  const char *tmp = getenv("TMPDIR");
+  test_subdir(tmp && tmp[0] ? tmp : "/tmp", sysdir, sizeof(sysdir),
+              "ezcore-core-host-system");
+  test_subdir(tmp && tmp[0] ? tmp : "/tmp", savedir, sizeof(savedir),
+              "ezcore-core-host-save");
   msg_t m = {.len = 0};
   put_u8(&m, EZH_OP_OPEN);
   put_str(&m, core);
   put_str(&m, "/dev/null"); /* content: synthetic cores need none */
-  put_str(&m, ".");
-  put_str(&m, ".");
+  /* Absolute, and outside the checkout: a core's own files must land in the
+   * directories the host names, never in the working directory (the runtime
+   * test `core_dirs` checks the same contract in-process). */
+  put_str(&m, sysdir);
+  put_str(&m, savedir);
   put_u32(&m, 0); /* no options */
   return call(h, &m, resp, len);
 }
