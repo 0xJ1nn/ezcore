@@ -26,9 +26,7 @@
   ],
   "id": "portcomp",
   "license_files": [
-    "LICENSE",
-    "COPYING",
-    "LICENSE.md"
+    "LICENSE.TXT"
   ],
   "outputs": {
     "ios-arm64": "ppsspp_libretro_ios.dylib",
