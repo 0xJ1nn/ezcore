@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
 import 'dart:async';
-import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
@@ -253,7 +252,6 @@ Future<void> _workerMain(SendPort ready) async {
         await service.start(
           corePath: args['core'] as String,
           romPath: args['content'] as String,
-          rom: File(args['content'] as String).readAsBytesSync(),
           coreOptions: Map<String, String>.from(
             (args['options'] as Map?) ?? const {},
           ),

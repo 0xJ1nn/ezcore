@@ -8,6 +8,8 @@ All notable changes to ezCORE are documented here. The format follows
 
 ### Added
 - Every core's settings now appear, whichever libretro call the core uses to publish them: the oldest cores (the LCD-handheld and Atari 2600 ones among them) list their options in the app like modern ones, a core can change one of its own settings, and options a core hides by context stay out of the way while keeping your saved value. A core that re-reads its settings while a game loads no longer discards the choices you already made, and a setting without an explicit default starts on its first value. A new Core options sheet, opened from a core's page, lists each option with its values and saves your pick for the core or for one game. [ios, android, macos, linux, windows]
+- Quick save and Fast-forward controller bindings now work in the player: the button chosen in Settings triggers the same action as the on-screen and pause-menu controls, and while it is bound the game does not also receive it. A binding left unset shows Off and does nothing. [ios, android, macos, linux, windows]
+- Disc images larger than 512 MiB now import and launch: each format has its own limit (8 GiB for disc and container images, 512 MiB for cartridges and descriptors), the long hash runs in small chunks instead of holding the file, files too big to copy stay where they are, and a core receives the image through a file mapping, so a 4 GiB image costs a few dozen MiB of memory instead of 4 GiB. A file still over its format's limit is refused with a message naming the limit. [ios, android, macos, linux, windows]
 - Every core the catalog offers on iOS now has an iOS build path: the recipes for the GBA, LCD-handheld and Supervision cores declare the arm64 dylib, and all iOS make builds share one compiler, SDK and deployment floor read from the toolchain pin, so an upstream makefile's own iOS block can no longer replace them. A core with no iOS platform upstream records that target as unavailable with the reason instead of silently dropping it. [ios]
 - The iOS core set is held to an install-size budget: `cores/ios-budget.json` records the ceiling, `scripts/ios_size_budget.py` reports each staged core and the total, and the iOS bundling scripts refuse to write frameworks when the set is over it. [ios]
 - The Cores screen on iOS says in one sentence that every core is included with the app and that Apple does not allow downloading cores. [ios]
@@ -21,6 +23,7 @@ All notable changes to ezCORE are documented here. The format follows
 - `ezcore_set_log_callback` lets a host receive the runtime's and the core's log lines as they are written. [ios, android, macos, linux, windows]
 
 ### Fixed
+- A core boot test is registered only when its core library is built, so a checkout that has the test program but not the core no longer reports a test that can only fail. [linux, macos, windows]
 
 - Looking for installed cores no longer fails when the cores folder does not exist yet. [ios, android, macos, linux, windows]
 - The libretro header the runtime is built against is pinned to one commit. It used to be whatever upstream published that day. [ios, android, macos, linux, windows]

@@ -25,6 +25,7 @@
 
 #include "dynload.h"
 #include "ezcore_audio_internal.h"
+#include "ezcore_content_map.h"
 #include "ezcore_file_replace.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -173,6 +174,9 @@ struct ezcore_session {
   char save_path[1024];
   bool game_loaded;
   bool inited;
+  /* Content mapped from disk by ezcore_load_game_from_file, kept until
+   * unload because the core may hold pointers into it for the session. */
+  struct ezcore_content_map *content_map;
   /* --- Core options & capability surface (host-owned deep copies) --- */
   struct ezcore_core_option *core_options;
   unsigned num_core_options;
@@ -1817,6 +1821,10 @@ void ezcore_unload(ezcore_session *s) {
   if (battery_len) ezcore_battery_write(s->save_path, battery, battery_len);
   free(battery);
   s->game_loaded = false;
+  /* The core is done with its content: release the mapping the session
+   * loaded through ezcore_load_game_from_file. */
+  ezcore_content_map_close(s->content_map);
+  s->content_map = NULL;
   if (s->inited) {
     s->retro_deinit();
     s->inited = false;
@@ -1905,6 +1913,45 @@ bool ezcore_load_game(ezcore_session *s, const char *rom_path, const void *data,
    * game, to learn each option's initial visibility. */
   if (ok) run_option_display_callback(s);
   return ok;
+}
+
+/* Load content straight from a file: the runtime maps it copy-on-write and
+ * hands the core a view of the mapping, so a multi-gigabyte disc image costs
+ * the pages the core actually touches instead of its whole size in the heap.
+ * Private and writable on purpose: some cores patch or byte-swap content in
+ * place, and those writes stay in this process's private pages. A core that
+ * declares need_fullpath gets the path and no data, exactly as with
+ * ezcore_load_game. The mapping lives until ezcore_unload (the core may keep
+ * pointers into content for the whole session).
+ *
+ * `content_offset` is where the content starts inside the file, for a disc's
+ * data track or a container with a header; 0 means the whole file.
+ *
+ * Returns false when the file cannot be opened or mapped, or the core refuses
+ * the content. */
+bool ezcore_load_game_from_file(ezcore_session *s, const char *rom_path,
+                                size_t content_offset) {
+  if (!s || !rom_path) return false;
+  struct retro_system_info sys = {0};
+  s->retro_get_system_info(&sys);
+  if (sys.need_fullpath) {
+    return ezcore_load_game(s, rom_path, NULL, 0);
+  }
+
+  struct ezcore_content_map *map =
+      ezcore_content_map_open(rom_path, content_offset);
+  if (!map) return false;
+  bool ok = ezcore_load_game(s, rom_path, ezcore_content_map_data(map),
+                             ezcore_content_map_size(map));
+  if (!ok) {
+    ezcore_content_map_close(map);
+    return false;
+  }
+  /* Loaded: the mapping is now owned by the session. An earlier one (a
+   * second load without an unload) is released. */
+  ezcore_content_map_close(s->content_map);
+  s->content_map = map;
+  return true;
 }
 
 void ezcore_run_frame(ezcore_session *s) {
