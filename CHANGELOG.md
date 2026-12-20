@@ -18,6 +18,7 @@ All notable changes to ezCORE are documented here. The format follows
 
 ### Fixed
 
+- Looking for installed cores no longer fails when the cores folder does not exist yet. [ios, android, macos, linux, windows]
 - The libretro header the runtime is built against is pinned to one commit. It used to be whatever upstream published that day. [ios, android, macos, linux, windows]
 - A game no longer runs behind an empty screen when the window system refuses a video texture: the player now draws the frames itself. [linux, windows]
 - Android core builds no longer pick up libraries installed on the build computer, which stopped the Game Boy Advance core from compiling on Linux. A failed core build now prints the end of its log, where the cause is. [android]
