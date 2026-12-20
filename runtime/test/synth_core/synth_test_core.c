@@ -90,6 +90,12 @@ static unsigned char g_legacy_sram[4096];
 static double g_reported_sample_rate = (double)(SYNTH_CLOCK_RATE / 2u);
 #endif
 
+#if defined(EZCORE_SYNTH_OPTION_CACHED)
+/* A core that reads its options once and caches them, the way a core written
+ * before GET_VARIABLE_UPDATE did: the frontend's later change never arrives. */
+static bool g_tint_cached;
+#endif
+
 /* Declared before render_frame, which reads the option value through it. */
 static retro_environment_t       env_cb;
 
@@ -113,6 +119,14 @@ static void render_frame(uint32_t *buf) {
             !strcmp(var.value, "on")) {
             for (int i = 0; i < FRAME_CAP; i++) buf[i] ^= 0x00FF00FFu;
         }
+    }
+#endif
+#if defined(EZCORE_SYNTH_OPTION_CACHED)
+    /* A core that reads its options once and caches them, the way a core
+     * written before GET_VARIABLE_UPDATE did: the frontend's later change
+     * never arrives. */
+    if (g_tint_cached) {
+        for (int i = 0; i < FRAME_CAP; i++) buf[i] ^= 0x00FF00FFu;
     }
 #endif
 #if defined(EZCORE_SYNTH_VOLATILE_FRAME)
@@ -184,7 +198,7 @@ void retro_set_environment(retro_environment_t cb) {
         enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
         env_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt);
     }
-#if defined(EZCORE_SYNTH_OPTION_TINT)
+#if defined(EZCORE_SYNTH_OPTION_TINT) || defined(EZCORE_SYNTH_OPTION_CACHED)
     /* One boolean option whose value tints every frame, so a frontend that
      * changes it and a core that reads the change can be told apart by the
      * picture alone. */
@@ -218,6 +232,14 @@ void retro_set_input_state(retro_input_state_t cb) { input_state_cb = cb; }
 
 bool retro_load_game(const struct retro_game_info *game) {
     (void)game;
+#if defined(EZCORE_SYNTH_OPTION_CACHED)
+    /* Read the option once, at load time, and never ask again. */
+    if (env_cb) {
+        struct retro_variable var = {"tint", NULL};
+        if (env_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+            g_tint_cached = !strcmp(var.value, "on");
+    }
+#endif
 #ifdef EZCORE_SYNTH_TARGET_RATE
     /* Ask the host for the device rate the way a core with its own resampler
      * does. A false answer leaves the crystal rate in place, which is the

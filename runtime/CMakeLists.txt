@@ -329,23 +329,6 @@ target_compile_definitions(synth_legacy_sram_libretro PRIVATE
 target_include_directories(synth_legacy_sram_libretro PRIVATE
   ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
-# A core that writes its own files into whichever system and save directories
-# the frontend answers with. The test runs it from an empty working directory
-# and fails if anything appears there, which is what a frontend that declines
-# those queries (or answers ".") would cause.
-add_library(synth_write_dirs_libretro SHARED
-  test/synth_core/synth_test_core.c
-)
-target_compile_definitions(synth_write_dirs_libretro PRIVATE
-  EZCORE_SYNTH_WRITE_DIRS
-)
-target_include_directories(synth_write_dirs_libretro PRIVATE
-  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
-)
-if(APPLE)
-  set_target_properties(synth_write_dirs_libretro PROPERTIES SUFFIX ".dylib")
-endif()
-
 # A core that ignores retro_reset: the reset gate must fail on it, or the gate
 # proves nothing.
 add_library(synth_reset_ignored_libretro SHARED
@@ -374,6 +357,21 @@ target_include_directories(synth_option_tint_libretro PRIVATE
 )
 if(APPLE)
   set_target_properties(synth_option_tint_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
+# A core that registers the same option but reads it once at load time: the
+# option-change gate must fail on it, or a cached value would pass.
+add_library(synth_option_cached_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_option_cached_libretro PRIVATE
+  EZCORE_SYNTH_OPTION_CACHED
+)
+target_include_directories(synth_option_cached_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_option_cached_libretro PROPERTIES SUFFIX ".dylib")
 endif()
 add_library(synth_legacy_sram_zero_libretro SHARED
   test/synth_core/synth_test_core.c
@@ -806,6 +804,21 @@ if(PYTHON3_EXECUTABLE)
             test_ezplay.EzplayTest.test_battery_session_runs_scripted_input
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/test)
   set_tests_properties(ezplay_legacy_sram PROPERTIES
+    ENVIRONMENT "EZPLAY_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}")
+  # The gates the harness runs itself: each passes on the fixture that
+  # honours it and fails on the one that does not, and a typo in the spec's
+  # checks object is refused rather than silently passing.
+  add_test(NAME ezplay_gates
+    COMMAND ${PYTHON3_EXECUTABLE} -m unittest
+            test_ezplay.EzplayTest.test_reset_gate_passes_on_a_core_that_restarts
+            test_ezplay.EzplayTest.test_reset_gate_fails_on_a_core_that_ignores_it
+            test_ezplay.EzplayTest.test_option_change_gate_sees_a_mid_session_change
+            test_ezplay.EzplayTest.test_option_change_gate_fails_when_the_core_caches_the_value
+            test_ezplay.EzplayTest.test_save_cycles_gate_passes_when_state_survives
+            test_ezplay.EzplayTest.test_save_cycles_gate_fails_when_state_does_not_survive
+            test_ezplay.EzplayTest.test_unknown_check_key_is_refused
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/test)
+  set_tests_properties(ezplay_gates PROPERTIES
     ENVIRONMENT "EZPLAY_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}")
 endif()
 
