@@ -409,6 +409,31 @@ class DriverArgumentTest(unittest.TestCase):
         self.assertEqual(env["EZCORE_OUT_DIR"], "out")
 
 
+class FailureReportTest(unittest.TestCase):
+    def test_a_failed_build_shows_the_end_of_its_output(self):
+        # The message also quotes the command, so the script computes its cause.
+        script = 'printf "warning\\n%.0s" $(seq 400); echo "cause $((6 * 7))"; exit 1'
+        with self.assertRaises(cb.BuildError) as caught:
+            cb.checked(cb.run_cmd, ["bash", "-c", script])
+        self.assertIn("cause 42", str(caught.exception))
+
+
+class AndroidToolchainTest(unittest.TestCase):
+    def test_host_packages_are_invisible(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            version = json.loads((ROOT / "toolchain.json").read_text())["ndk"]
+            ndk = Path(tmp) / version
+            (ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin").mkdir(parents=True)
+            script = (
+                f'ROOT="{ROOT}" NDK_VERSION="{version}" ANDROID_NDK_HOME="{ndk}"; '
+                f'eval "$(sed -n "/^android_toolchain()/,/^}}/p" "{ROOT}/scripts/core_platform.sh")"; '
+                'android_toolchain && printenv PKG_CONFIG_LIBDIR'
+            )
+            found = cb.run_cmd(["bash", "-c", script])
+            self.assertEqual(found.returncode, 0, found.stderr)
+            self.assertTrue(found.stdout.startswith(str(ndk)), found.stdout)
+
+
 class PackagingTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

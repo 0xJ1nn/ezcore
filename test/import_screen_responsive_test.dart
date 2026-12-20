@@ -86,4 +86,56 @@ void main() {
       await tester.runAsync(() => folder.delete(recursive: true));
     });
   }
+
+  testWidgets('the review list never runs under the summary panel', (tester) async {
+    // 1266 px wide is the case the UX audit measured: the two-column review
+    // still applies (>= 900 content) and the list was 16 px too wide.
+    tester.view.physicalSize = const Size(1266, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final state = AppState.ephemeral();
+    late Directory folder;
+    await tester.runAsync(() async {
+      folder = await Directory.systemTemp.createTemp('ezcore_import_overlap');
+      final bytes = List<int>.filled(4096, 0xFF);
+      const magic = [0x24, 0xFF, 0xAE, 0x51, 0x69, 0x9A, 0xA2, 0x21];
+      for (var i = 0; i < magic.length; i++) {
+        bytes[0x04 + i] = magic[i];
+      }
+      await File('${folder.path}/fixture.gba').writeAsBytes(bytes);
+      await state.load();
+      for (final m in state.registry.catalog) {
+        if (m.id != 'advancebit') continue;
+        state.registry.install(m,
+            expectedSha256:
+                m.artifacts.values.isEmpty ? 'test' : m.artifacts.values.first);
+        break;
+      }
+      await state.addRomFolder(folder.path);
+      await state.setSetting(AppState.romsFolderPromptKey, true);
+    });
+
+    await tester.pumpWidget(MaterialApp(home: ImportScreen(state: state)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('import-source-watched')));
+    await tester.pump();
+    for (var i = 0; i < 250; i++) {
+      if (find.text('Add 1 game').evaluate().isNotEmpty) break;
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('Add 1 game'), findsOneWidget);
+
+    final listRight = tester.getRect(find.byKey(const Key('import-review-list'))).right;
+    final summaryLeft = tester.getRect(find.byKey(const Key('import-review-summary'))).left;
+    expect(listRight, lessThanOrEqualTo(summaryLeft),
+        reason: 'the list must end before the summary starts');
+
+    await tester.pumpWidget(const SizedBox());
+    state.dispose();
+    await tester.runAsync(() => folder.delete(recursive: true));
+  });
 }

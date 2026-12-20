@@ -140,8 +140,9 @@ def run_cmd(cmd, **kwargs):
 def checked(run, cmd, **kwargs):
     result = run(cmd, **kwargs)
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip()[:400]
-        raise BuildError(f"{' '.join(str(c) for c in cmd)}: {detail}")
+        # The cause is at the end, and ninja prints compiler errors to stdout.
+        output = "\n".join(part.strip()[-3000:] for part in (result.stdout, result.stderr) if part)
+        raise BuildError(f"{' '.join(str(c) for c in cmd)}:\n{output}")
     return result
 
 

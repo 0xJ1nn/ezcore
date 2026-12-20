@@ -10,6 +10,7 @@ import 'package:ezcore/emu/core_session_backend.dart';
 import 'package:ezcore/emu/native_loop_session.dart';
 import 'package:ezcore/emu/pcm_output.dart';
 import 'package:ezcore/emu/player_controller.dart';
+import 'package:ezcore/emu/video_texture.dart';
 import 'package:ezcore/models/cheat.dart';
 import 'package:ezcore/models/memory_region.dart';
 import 'package:ezcore/state/save_sync.dart';
@@ -193,13 +194,25 @@ class _FakeBinding implements NativeLoopBinding {
 Future<void> _pump(int milliseconds) =>
     Future<void>.delayed(Duration(milliseconds: milliseconds));
 
+/// The desktop texture the runner provides in the real app.
+class _RunnerTexture extends DesktopVideoTexture {
+  @override
+  int? get textureId => 7;
+  @override
+  Future<int?> open(int sessionAddress) async => 7;
+  @override
+  Future<bool> frameReady() async => true;
+}
+
 PlayerController _player({
   required _FakeBackend backend,
   required NativeLoopProbe probe,
   Map<String, dynamic> settings = const {},
   PcmOutput? audio,
+  DesktopVideoTexture? texture,
 }) {
   final player = PlayerController(
+    videoTexture: texture ?? _RunnerTexture(),
     audio: audio ?? _SilentAudio(),
     nativeLoopProbe: probe,
     settings: settings,
@@ -240,6 +253,32 @@ void main() {
     expect(binding.stops, 1);
     session.setButton(0, 0, true);
     expect(binding.buttonsWritten, hasLength(2));
+  });
+
+  test('without a texture the player draws the frames itself', () async {
+    final backend = _FakeBackend();
+    final binding = _FakeBinding();
+    final player = _player(
+      backend: backend,
+      texture: DesktopVideoTexture(isDesktop: false),
+      settings: const {kNativeFrameLoopSetting: 'loop'},
+      probe: ({required runtimeRef, required sessionAddress, required fps}) =>
+          NativeLoopSession(
+        binding: binding,
+        sessionAddress: sessionAddress,
+        fps: fps,
+      ),
+    );
+    try {
+      await _open(player);
+      await _pump(80);
+      expect(player.usingNativeLoop, isFalse);
+      expect(binding.starts, 0);
+      expect(backend.frames, greaterThan(0));
+    } finally {
+      await player.close();
+      player.dispose();
+    }
   });
 
   test('the player runs on the loop when it is asked for', () async {
