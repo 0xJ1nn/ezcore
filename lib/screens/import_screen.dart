@@ -1035,8 +1035,10 @@ class _ImportScreenState extends State<ImportScreen>
       );
     }
     // The design's two columns: an 820 px list, a 440 px summary pinned to
-    // the right edge of the same content width.
-    final listWidth = math.min(820.0, math.max(360.0, width - 424));
+    // the right edge of the same content width. The list keeps 24 px clear
+    // of the summary; a narrower window falls back to the stacked layout
+    // above instead of squeezing the list under the panel.
+    final listWidth = math.min(820.0, width - 464);
     return SizedBox(
       height: math.max(92.0, _reviewable.length * 92.0),
       child: Stack(
@@ -1045,13 +1047,14 @@ class _ImportScreenState extends State<ImportScreen>
             left: 0,
             top: 0,
             width: listWidth,
-            child: list,
+            child: KeyedSubtree(key: const Key('import-review-list'), child: list),
           ),
           Positioned(
             right: 0,
             top: 0,
             width: 440,
-            child: summary,
+            child: KeyedSubtree(
+                key: const Key('import-review-summary'), child: summary),
           ),
         ],
       ),
