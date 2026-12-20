@@ -693,6 +693,17 @@ static bool store_legacy_variables(const struct retro_variable *vars) {
   return true;
 }
 
+/* Ask the core to re-compute which options it hides. Runs with the session
+ * active: the callback talks back to env_cb. */
+static bool run_option_display_callback(ezcore_session *s) {
+  if (!s || !s->options_update_display) return false;
+  ezcore_session *prev = g_active;
+  g_active = s;
+  bool changed = s->options_update_display();
+  g_active = prev;
+  return changed;
+}
+
 /* Every environment call by name, so a declined one can be reported. */
 static const struct { unsigned cmd; const char *name; } k_env_names[] = {
 #ifdef RETRO_ENVIRONMENT_EXEC_MEM_ALLOC
@@ -1783,6 +1794,9 @@ bool ezcore_load_game(ezcore_session *s, const char *rom_path, const void *data,
     }
   }
   s->game_loaded = ok;
+  /* libretro.h: the host may call the visibility callback after loading a
+   * game, to learn each option's initial visibility. */
+  if (ok) run_option_display_callback(s);
   return ok;
 }
 
@@ -2020,12 +2034,7 @@ bool ezcore_get_core_option_visible(ezcore_session *s, unsigned index) {
 }
 
 bool ezcore_update_core_option_display(ezcore_session *s) {
-  if (!s || !s->options_update_display) return false;
-  ezcore_session *prev = g_active;
-  g_active = s;
-  bool changed = s->options_update_display();
-  g_active = prev;
-  return changed;
+  return run_option_display_callback(s);
 }
 
 bool ezcore_set_core_option(ezcore_session *s, const char *key,
@@ -2041,6 +2050,8 @@ bool ezcore_set_core_option(ezcore_session *s, const char *key,
         free(co->value);
         co->value = ezcore_strdup(value);
         s->core_options_dirty = true;
+        /* The core decides which options still apply to this value. */
+        run_option_display_callback(s);
       }
       return true;
     }

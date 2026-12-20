@@ -118,17 +118,13 @@ int main(int argc, char **argv) {
   CHECK(ezcore_get_core_option_visible(s, 1),
         "display: synth_speed starts visible");
   CHECK(ezcore_set_core_option(s, "synth_mode", "b"), "display: set mode b");
-  CHECK(ezcore_update_core_option_display(s),
-        "display: the callback reports the visibility change");
   CHECK(!ezcore_get_core_option_visible(s, 1),
-        "display: synth_speed is hidden while mode is b");
+        "display: setting a value re-asks the core, which hides synth_speed");
   CHECK(ezcore_get_core_option_visible(s, 0),
         "display: synth_mode itself stays visible");
   CHECK(!ezcore_update_core_option_display(s),
         "display: a second run reports no further change");
   CHECK(ezcore_set_core_option(s, "synth_mode", "a"), "display: set mode a");
-  CHECK(ezcore_update_core_option_display(s),
-        "display: the callback reports the re-show");
   CHECK(ezcore_get_core_option_visible(s, 1),
         "display: synth_speed is visible again");
   ezcore_unload(s);
