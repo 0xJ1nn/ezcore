@@ -18,6 +18,8 @@ All notable changes to ezCORE are documented here. The format follows
 ### Fixed
 
 - The libretro header the runtime is built against is pinned to one commit. It used to be whatever upstream published that day. [ios, android, macos, linux, windows]
+- A game no longer runs behind an empty screen when the window system refuses a video texture: the player now draws the frames itself. [linux, windows]
+- Android core builds no longer pick up libraries installed on the build computer, which stopped the Game Boy Advance core from compiling on Linux. A failed core build now prints the end of its log, where the cause is. [android]
 - On-screen controls now step aside while a controller is connected and come back when it disconnects, and a touch on the picture brings them back at once. A new setting, "Hide on-screen controls with a controller", keeps them on screen if the player prefers. [ios, android, macos, linux, windows]
 - The Add games review no longer lets its file list run under the summary panel in a narrow desktop window; below the two-column width it stacks instead. [ios, android, macos, linux, windows]
 - The Atari 2600, PSP and LRPS2 cores can be packaged again: their build recipes now name the licence file each upstream project actually ships, where the build used to finish compiling and then stop with "no upstream licence file found". [ios, android, macos, linux]
