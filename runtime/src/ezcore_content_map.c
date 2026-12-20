@@ -71,12 +71,12 @@ struct ezcore_content_map *ezcore_content_map_open(const char *path,
     CloseHandle(file);
     return NULL;
   }
-  HANDLE view = CreateFileMappingA(file, NULL, PAGE_READONLY, 0, 0, NULL);
+  HANDLE view = CreateFileMappingA(file, NULL, PAGE_WRITECOPY, 0, 0, NULL);
   if (!view) {
     CloseHandle(file);
     return NULL;
   }
-  void *base = MapViewOfFile(view, FILE_MAP_READ, (DWORD)(aligned >> 32),
+  void *base = MapViewOfFile(view, FILE_MAP_COPY, (DWORD)(aligned >> 32),
                             (DWORD)(aligned & 0xFFFFFFFF), (SIZE_T)map64);
   if (!base) {
     CloseHandle(view);
@@ -127,8 +127,8 @@ struct ezcore_content_map *ezcore_content_map_open(const char *path,
     close(fd);
     return NULL;
   }
-  void *base =
-      mmap(NULL, (size_t)map64, PROT_READ, MAP_PRIVATE, fd, (off_t)aligned);
+  void *base = mmap(NULL, (size_t)map64, PROT_READ | PROT_WRITE, MAP_PRIVATE,
+                    fd, (off_t)aligned);
   if (base == MAP_FAILED) {
     close(fd);
     return NULL;

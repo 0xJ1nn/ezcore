@@ -1679,10 +1679,12 @@ bool ezcore_load_game(ezcore_session *s, const char *rom_path, const void *data,
   return ok;
 }
 
-/* Load content straight from a file: the runtime maps it read-only and hands
- * the core a view of the mapping, so a multi-gigabyte disc image costs the
- * pages the core actually touches instead of its whole size in the heap. A
- * core that declares need_fullpath gets the path and no data, exactly as with
+/* Load content straight from a file: the runtime maps it copy-on-write and
+ * hands the core a view of the mapping, so a multi-gigabyte disc image costs
+ * the pages the core actually touches instead of its whole size in the heap.
+ * Private and writable on purpose: some cores patch or byte-swap content in
+ * place, and those writes stay in this process's private pages. A core that
+ * declares need_fullpath gets the path and no data, exactly as with
  * ezcore_load_game. The mapping lives until ezcore_unload (the core may keep
  * pointers into content for the whole session).
  *
