@@ -214,6 +214,12 @@ if [ ! -d "$STAGED" ]; then
   echo "  Build them first:  scripts/build_core.sh ios" >&2
   exit 1
 fi
+# The archive's install size is a product limit, not a build detail: refuse
+# before writing any bundle when the staged set is over the committed budget.
+# EZCORE_IOS_BUDGET points the gate at another budget file (a test or a
+# tighter trial); the committed file is the default.
+python3 "$ROOT/scripts/ios_size_budget.py" "$STAGED" \
+  ${EZCORE_IOS_BUDGET:+--budget "$EZCORE_IOS_BUDGET"}
 
 note "staged: $STAGED"
 note "bundles: $OUT"
