@@ -326,22 +326,6 @@ add_library(synth_legacy_sram_libretro SHARED
 target_compile_definitions(synth_legacy_sram_libretro PRIVATE
   EZCORE_SYNTH_LEGACY_SRAM
 )
-# A core that writes its own files into whichever system and save directories
-# the frontend answers with. The test runs it from an empty working directory
-# and fails if anything appears there, which is what a frontend that declines
-# those queries (or answers ".") would cause.
-add_library(synth_write_dirs_libretro SHARED
-  test/synth_core/synth_test_core.c
-)
-target_compile_definitions(synth_write_dirs_libretro PRIVATE
-  EZCORE_SYNTH_WRITE_DIRS
-)
-target_include_directories(synth_write_dirs_libretro PRIVATE
-  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
-)
-if(APPLE)
-  set_target_properties(synth_write_dirs_libretro PROPERTIES SUFFIX ".dylib")
-endif()
 target_include_directories(synth_legacy_sram_libretro PRIVATE
   ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
@@ -378,6 +362,22 @@ if(APPLE)
   set_target_properties(synth_legacy_sram_zero_libretro PROPERTIES SUFFIX ".dylib")
   set_target_properties(synth_legacy_sram_erased_libretro PROPERTIES SUFFIX ".dylib")
   set_target_properties(synth_input_sram_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+# A core that writes its own files into whichever system and save directories
+# the frontend answers with. The test runs it from an empty working directory
+# and fails if anything appears there, which is what a frontend that declines
+# those queries (or answers ".") would cause.
+add_library(synth_write_dirs_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_write_dirs_libretro PRIVATE
+  EZCORE_SYNTH_WRITE_DIRS
+)
+target_include_directories(synth_write_dirs_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_write_dirs_libretro PROPERTIES SUFFIX ".dylib")
 endif()
 
 # --- Synthetic core that exercises core-options & capability env calls ---
@@ -592,8 +592,9 @@ add_test(NAME battery_persist COMMAND test_battery_persist
          $<TARGET_FILE:synth_legacy_sram_libretro>
          ${CMAKE_BINARY_DIR}/battery_persist_work)
 
-# A core's own files go where the frontend says, never into the working
-# directory. The fixture writes one file into each answered directory; the test
+# A core's own files go into the folders the frontend configures; with none, the
+# core is answered with the current directory as an absolute path. The fixture
+# writes one file into each answered directory and records the answers; the test
 # runs it from an empty cwd and fails if anything appears there.
 add_executable(test_dirs test/test_dirs.c)
 target_include_directories(test_dirs PRIVATE include)
@@ -601,8 +602,7 @@ target_link_libraries(test_dirs PRIVATE ezcore_runtime)
 add_dependencies(test_dirs synth_write_dirs_libretro)
 add_test(NAME core_dirs COMMAND test_dirs
          $<TARGET_FILE:synth_write_dirs_libretro>
-         ${CMAKE_BINARY_DIR}/core_dirs_work
-         ${CMAKE_CURRENT_SOURCE_DIR}/test/ezplay_content.synth)
+         ${CMAKE_BINARY_DIR}/core_dirs_work)
 
 # The frontend must answer GET_TARGET_SAMPLE_RATE. A core that asks and is
 # refused reports its own crystal rate, which for one real core was 2097152 Hz:

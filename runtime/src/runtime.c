@@ -357,11 +357,12 @@ static void bridge_log(enum retro_log_level level, const char *fmt, ...) {
   if (g_log_cb) g_log_cb((int)level, buf, g_log_user);
 }
 
-/* Host-owned content directories. When a host passes none, a core is answered
- * with the process's directory made absolute, never a bare "."; the embedding
- * app always calls ezcore_set_dirs() with per-core folders before loading a
- * core that saves or needs system files (BIOS lives in the app-managed vault,
- * never here). */
+/* Host-owned content directories. With folders configured, a core's own files
+ * go there. With none, the core is answered with the current directory as an
+ * absolute path, which stays valid if the process later changes directory.
+ * The embedding app calls ezcore_set_dirs() with per-core folders before
+ * loading a core that saves or needs system files (BIOS lives in the
+ * app-managed vault, never here). */
 void ezcore_set_dirs(const char *system_dir, const char *save_dir) {
   snprintf(g_system_dir, sizeof(g_system_dir), "%s", system_dir ? system_dir : "");
   snprintf(g_save_dir, sizeof(g_save_dir), "%s", save_dir ? save_dir : "");
@@ -896,10 +897,10 @@ static void env_declined(unsigned cmd) {
            name ? name : "unknown", cmd & ~(unsigned)RETRO_ENVIRONMENT_EXPERIMENTAL);
 }
 
-/* An absolute fallback for a host that configured no directory: a core that
- * writes into whatever it is given must never land in the process's working
- * directory, which for a sweep or the app is whatever folder launched it.
- * The current directory is the best the runtime knows, made absolute. */
+/* The answer for a host that configured no directory: the current directory,
+ * made absolute. Cores write into whatever they are given, and an absolute
+ * path stays valid if the process changes directory after asking, unlike a
+ * bare "." which would follow it to the new one. */
 static void dir_or_cwd(char *dir, size_t len) {
   if (dir[0]) return;
 #if defined(_WIN32)

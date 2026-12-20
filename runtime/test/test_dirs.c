@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
 /* test_dirs.c - a core's system and save files land in the directories the
- * frontend names, never in the working directory.
+ * frontend names.
  *
  * libretro gives a core two places for files it keeps itself:
  * GET_SYSTEM_DIRECTORY for game-agnostic data (BIOS-adjacent configs, ini
  * files) and GET_SAVE_DIRECTORY for save data. A frontend that declines either
- * query, or answers ".", leaves the core with no choice but the process's
- * working directory: an N64 core wrote Mupen64plus/mupen64plus.ini there
- * during a sweep, which put a core's file in the repository root.
+ * query, or answers ".", leaves the core to write into the process's working
+ * directory: an N64 core wrote Mupen64plus/mupen64plus.ini there during a
+ * sweep, which put a core's file in the repository root.
  *
- * The fixture core here writes one file into each directory it is given. The
- * test runs it from an empty working directory and checks three things:
+ * The fixture core here writes one file into each directory it is given and
+ * records the answers it received next to the content file, which this test
+ * creates inside its own work directory. The test runs it from an empty
+ * working directory and checks three things:
  *   1. both files appear inside the directories passed to ezcore_set_dirs();
  *   2. the working directory is still empty afterwards;
- *   3. a frontend that is given no directories at all answers with an absolute
- *      path, not ".", so a core cannot write into wherever it was started.
+ *   3. with no directories configured the answers are absolute paths (the
+ *      current directory made absolute), not ".", so they do not follow the
+ *      process if it changes directory.
  *
  * Exit: 0 pass, 1 fail, 9 usage.
  */
@@ -59,15 +62,16 @@ static int exists(const char *path) {
 }
 
 int main(int argc, char **argv) {
-  if (argc < 4) {
-    fprintf(stderr, "usage: test_dirs <synth_write_dirs core> <workroot> <content>\n");
+  if (argc < 3) {
+    fprintf(stderr, "usage: test_dirs <synth_write_dirs core> <workroot>\n");
     return 9;
   }
   const char *core = argv[1];
   const char *work = argv[2];
-  const char *content = argv[3];
+  char content[1200];
   char sysdir[1200], savedir[1200], cwd[1200], sysfile[1200], savefile[1200];
-  if (snprintf(sysdir, sizeof(sysdir), "%s/system", work) >= (int)sizeof(sysdir) ||
+  if (snprintf(content, sizeof(content), "%s/synth-content.bin", work) >= (int)sizeof(content) ||
+      snprintf(sysdir, sizeof(sysdir), "%s/system", work) >= (int)sizeof(sysdir) ||
       snprintf(savedir, sizeof(savedir), "%s/save", work) >= (int)sizeof(savedir) ||
       snprintf(cwd, sizeof(cwd), "%s/cwd", work) >= (int)sizeof(cwd)) {
     fprintf(stderr, "FAIL: work path too long\n");
@@ -77,6 +81,15 @@ int main(int argc, char **argv) {
   MAKE_DIR(sysdir);
   MAKE_DIR(savedir);
   MAKE_DIR(cwd);
+  /* The content lives in the work directory, so the fixture's record of the
+   * directory answers lands there too instead of in the checkout. */
+  FILE *cf = fopen(content, "wb");
+  if (!cf) {
+    fprintf(stderr, "FAIL: cannot create %s\n", content);
+    return 1;
+  }
+  fputs("Synthetic harness fixture. Not game content.\n", cf);
+  fclose(cf);
   snprintf(sysfile, sizeof(sysfile), "%s/synth-system.cfg", sysdir);
   snprintf(savefile, sizeof(savefile), "%s/synth-save.dat", savedir);
   remove(sysfile);
@@ -146,9 +159,10 @@ int main(int argc, char **argv) {
   }
   printf("ok: the core wrote into the system and save directories\n");
 
-  /* 3. No directories configured: the answers must still be absolute paths,
-   * not ".", so a core that writes there cannot land in the working
-   * directory. The fixture records what it was told next to the content. */
+  /* 3. No directories configured: the answers must be the current directory
+   * as an absolute path, not ".", so a core that writes there keeps writing
+   * to the same place if the process changes directory. The fixture records
+   * what it was told next to the content, inside the work directory. */
   ezcore_set_dirs("", "");
   char answer_path[1200], line_sys[1200] = {0}, line_save[1200] = {0};
   const char *slash = strrchr(content, '/');
