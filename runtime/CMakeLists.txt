@@ -761,6 +761,15 @@ if(PYTHON3_EXECUTABLE)
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/test)
   set_tests_properties(ezplay_legacy_sram PROPERTIES
     ENVIRONMENT "EZPLAY_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}")
+  # Bad content is a verdict, not a dead harness: an empty file and a core
+  # that faults both return JSON on stdout, which the app can read.
+  add_test(NAME ezplay_bad_content
+    COMMAND ${PYTHON3_EXECUTABLE} -m unittest
+            test_ezplay.EzplayTest.test_empty_content_is_a_fail_verdict_with_json
+            test_ezplay.EzplayTest.test_crashing_core_is_a_crash_verdict_not_a_dead_harness
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/test)
+  set_tests_properties(ezplay_bad_content PROPERTIES
+    ENVIRONMENT "EZPLAY_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}")
 endif()
 
 # P6 exit-code contract: proves crash_libretro still faults on demand and that
