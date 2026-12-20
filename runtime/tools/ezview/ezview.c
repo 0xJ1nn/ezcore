@@ -206,10 +206,8 @@ static SDL_Gamepad *g_gamepad;
 static uint32_t g_button_mask;   /* port 0 union, bit = RETRO_DEVICE_ID_JOYPAD_* */
 static uint32_t g_keyboard_mask;
 static uint32_t g_gamepad_mask;
-static uint32_t g_command_mask;   /* port 0 */
 /* One command mask per port: the control channel can drive all four, which is
- * what a four-player session or a multi-tap core needs. Port 0 keeps its own
- * variable above so the keyboard and pad paths are unchanged. */
+ * what a four-player session or a multi-tap core needs. */
 static uint32_t g_command_masks[4];
 static bool g_quit;
 static int g_exit_code;
@@ -411,8 +409,7 @@ static bool button_from_name(const char *name, unsigned *id) {
  * key that is not held only clears the keyboard's bit, so it can never cancel
  * a button held through the control channel or a pad. */
 static void sync_button_mask(void) {
-  g_command_mask = g_command_masks[0];
-  uint32_t want = g_keyboard_mask | g_gamepad_mask | g_command_mask;
+  uint32_t want = g_keyboard_mask | g_gamepad_mask | g_command_masks[0];
   uint32_t changed = want ^ g_button_mask;
   g_button_mask = want;
   if (g_loop) {
@@ -444,10 +441,6 @@ static void set_source_bit(uint32_t *mask, unsigned id, bool down) {
 
 static void set_button_bit(unsigned id, bool down) {
   set_source_bit(&g_keyboard_mask, id, down);
-}
-
-static void press_button(unsigned id, bool down) {
-  set_source_bit(&g_command_masks[0], id, down);
 }
 
 static void press_port(unsigned port, unsigned id, bool down) {
