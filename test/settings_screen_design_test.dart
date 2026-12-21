@@ -132,8 +132,8 @@ void main() {
     }
     expect(find.text('Controller: A'), findsOneWidget);
     expect(find.text('Controller: B'), findsOneWidget);
-    expect(find.text('Controller: RB'), findsOneWidget);
-    expect(find.text('Controller: RT'), findsOneWidget);
+    // Unset host bindings show Off: nothing is bound until the player picks.
+    expect(find.text('Controller: Off'), findsNWidgets(2));
     expect(find.text('Haptics'), findsOneWidget);
 
     await tester.tap(find.text('Quick save'));
@@ -159,6 +159,8 @@ void main() {
       'Automatic snapshots',
       'Crash protection',
       'Fast-forward speed',
+      'Game language',
+      'Player name',
       'Core verification',
       'State format',
       'Controller buttons',

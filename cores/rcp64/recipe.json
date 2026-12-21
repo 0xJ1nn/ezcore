@@ -39,7 +39,12 @@
     "macos-arm64": "mupen64plus_next_libretro.dylib",
     "windows-x64": "mupen64plus_next_libretro.dll"
   },
-  "patches": [],
+  "patches": [
+    {
+      "repo": ".",
+      "path": "patches/rcp64/0001-mask-ai-dma-address.patch"
+    }
+  ],
   "pin": "8623e490a8773fcb6c10f424cebbdb0ac44e88ea",
   "pin_verified": false,
   "pinned_targets": [

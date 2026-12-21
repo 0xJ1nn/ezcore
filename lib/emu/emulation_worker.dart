@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
 import 'dart:async';
-import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
@@ -65,6 +64,11 @@ class EmulationWorker implements CoreSessionBackend {
     required String systemDir,
     required String saveDir,
     Map<String, String> coreOptions = const {},
+
+    /// The player's identity, answered to the core through GET_LANGUAGE and
+    /// GET_USERNAME while the game loads.
+    int language = 0,
+    String username = '',
   }) async {
     if (_opening || _isolate != null) throw StateError('Worker already open');
     _opening = true;
@@ -80,6 +84,8 @@ class EmulationWorker implements CoreSessionBackend {
               'system': systemDir,
               'save': saveDir,
               'options': coreOptions,
+              'language': language,
+              'username': username,
             })
             as Map,
       );
@@ -253,10 +259,11 @@ Future<void> _workerMain(SendPort ready) async {
         await service.start(
           corePath: args['core'] as String,
           romPath: args['content'] as String,
-          rom: File(args['content'] as String).readAsBytesSync(),
           coreOptions: Map<String, String>.from(
             (args['options'] as Map?) ?? const {},
           ),
+          language: (args['language'] as int?) ?? 0,
+          username: (args['username'] as String?) ?? '',
         );
         final geo = service.geometry;
         result = {
@@ -289,6 +296,10 @@ Future<void> _workerMain(SendPort ready) async {
                 result = {
                   'width': active.frameWidth,
                   'height': active.frameHeight,
+                  // The core may have changed these mid-frame; the player
+                  // re-paces and turns the picture from them.
+                  'fps': active.frameRate,
+                  'rotation': active.rotation,
                   'rgba': rgba,
                   'pcm': pcm.takeBytes(),
                   'presented': presented,
@@ -368,7 +379,8 @@ Future<void> _workerMain(SendPort ready) async {
             active.reset();
           case 'options':
             // Read-back of the option set the core registered: a list of
-            // records (key, defaultValue, value) the UI can render as-is.
+            // records (key, defaultValue, value, visible) the UI can render
+            // as-is. `visible` is '1' unless the core hid the option.
             result = active
                 .coreOptions()
                 .map(
@@ -376,6 +388,7 @@ Future<void> _workerMain(SendPort ready) async {
                     'key': o.key,
                     'default': o.defaultValue,
                     'value': o.value,
+                    'visible': o.visible ? '1' : '0',
                   },
                 )
                 .toList();

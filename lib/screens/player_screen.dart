@@ -165,6 +165,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   bool get paused => player.paused;
   bool get fastForward => player.fastForward;
+  bool get slowMotion => player.slowMotion;
 
   /// A session the UI can draw: a real one, or the capture's preview.
   bool get _running => player.running || widget.preview != null;
@@ -440,6 +441,11 @@ class _PlayerScreenState extends State<PlayerScreen>
             coreId: manifest.id,
             gameId: game.id,
           ),
+          // The game's text language and the name it greets the player with.
+          // English and no name until the player sets them.
+          language:
+              int.tryParse('${widget.state.settings['language'] ?? '0'}') ?? 0,
+          username: '${widget.state.settings['username'] ?? ''}',
         );
       });
       // Only a session that actually started counts as a play. This runs after
@@ -746,6 +752,21 @@ class _PlayerScreenState extends State<PlayerScreen>
         break;
     }
     if (_menuOpen) return;
+    // Settings can give a controller button to a host action. While it is
+    // bound the button belongs to that action, press or release, and the game
+    // never sees it.
+    final quickSave = _boundButton('quickSaveButton');
+    final fastForwardButton = _boundButton('fastForwardButton');
+    if (e.code == quickSave || e.code == fastForwardButton) {
+      if (e.pressed) {
+        if (e.code == quickSave) {
+          if (_canSave) unawaited(_action(_saveMoment, 'Snapshot saved'));
+        } else {
+          unawaited(_hostInput('fast_forward'));
+        }
+      }
+      return;
+    }
     final id = _padMap.retroIdFor(e.code);
     if (id == null) return;
     if (_turbo.contains(e.code)) {
@@ -759,6 +780,13 @@ class _PlayerScreenState extends State<PlayerScreen>
       return;
     }
     _action(() => player.button(id, e.pressed, port: e.port));
+  }
+
+  /// The controller button bound to a host action in Settings, or null when
+  /// the binding is unset.
+  String? _boundButton(String key) {
+    final raw = widget.state.settings[key];
+    return raw is String && padButtons.contains(raw) ? raw : null;
   }
 
   Future<void> _hostInput(String input) async {
@@ -872,14 +900,15 @@ class _PlayerScreenState extends State<PlayerScreen>
       }
       _mouseButtons = now;
     }
-    final at = frameCoordinate(
-      screen,
-      size,
-      frame.width / frame.height,
-      e.localPosition,
-    );
+    final turned = player.rotation % 2 == 1;
+    final displayAspect =
+        turned ? frame.height / frame.width : frame.width / frame.height;
+    final at = frameCoordinate(screen, size, displayAspect, e.localPosition);
     if (at != null) {
-      final (x, y) = toPointer(at);
+      // The picture is drawn turned, so a point picked on the displayed
+      // picture is turned back into the core's own buffer coordinates.
+      final inFrame = unturnFramePoint(at, player.rotation);
+      final (x, y) = toPointer(inFrame);
       final pressed =
           e is! PointerUpEvent &&
           e is! PointerCancelEvent &&
@@ -938,6 +967,12 @@ class _PlayerScreenState extends State<PlayerScreen>
         screen: const ScreenSpec(rect: NormRect(0, 0, 1, 1)),
       );
     }
+    // A turned picture is laid out by its displayed shape, not its buffer
+    // shape: a quarter turn swaps width and height, so a vertical arcade
+    // game's box is tall rather than wide.
+    final turned = player.rotation % 2 == 1;
+    final frameWidth = turned ? frame.height : frame.width;
+    final frameHeight = turned ? frame.width : frame.height;
     ScreenSpec specFor(
       Rect box, {
       int split = 1,
@@ -957,19 +992,19 @@ class _PlayerScreenState extends State<PlayerScreen>
     // Phone portrait: the picture runs edge to edge and keeps the game's
     // own shape. With the touch controls visible it sits above their band.
     if (family == OrbitLayout.phonePortrait) {
-      var scale = size.width / frame.width;
+      var scale = size.width / frameWidth;
       final maxHeight = size.height * 0.70;
-      if (frame.height * scale > maxHeight) {
-        scale = maxHeight / frame.height;
+      if (frameHeight * scale > maxHeight) {
+        scale = maxHeight / frameHeight;
       }
       final pinned = showControls || _menuOpen;
       final box = Rect.fromLTWH(
         0,
         pinned
             ? size.height * 0.0664
-            : (size.height - frame.height * scale) / 2,
-        frame.width * scale,
-        frame.height * scale,
+            : (size.height - frameHeight * scale) / 2,
+        frameWidth * scale,
+        frameHeight * scale,
       );
       return (
         box: box,
@@ -985,16 +1020,16 @@ class _PlayerScreenState extends State<PlayerScreen>
     // bottom control row.
     if (family == OrbitLayout.phoneLandscape) {
       final fit = math.min(
-        size.width / frame.width,
-        size.height / frame.height,
+        size.width / frameWidth,
+        size.height / frameHeight,
       );
       final scale = fit >= 1 ? fit.floorToDouble() : fit;
-      final h = frame.height * scale;
+      final h = frameHeight * scale;
       final top = math.max(0.0, (size.height - h - 26) / 2);
       final box = Rect.fromLTWH(
-        (size.width - frame.width * scale) / 2,
+        (size.width - frameWidth * scale) / 2,
         top,
-        frame.width * scale,
+        frameWidth * scale,
         h,
       );
       return (
@@ -1015,12 +1050,12 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
     // Desktop and tablet: the largest integer scale that fits, centred.
     // Only a frame larger than the stage falls back to a fractional fit.
-    final fit = math.min(size.width / frame.width, size.height / frame.height);
+    final fit = math.min(size.width / frameWidth, size.height / frameHeight);
     final scale = fit >= 1 ? fit.floorToDouble() : fit;
     final box = Rect.fromCenter(
       center: size.center(Offset.zero),
-      width: frame.width * scale,
-      height: frame.height * scale,
+      width: frameWidth * scale,
+      height: frameHeight * scale,
     );
     return (box: box, screen: specFor(box));
   }
@@ -1175,11 +1210,15 @@ class _PlayerScreenState extends State<PlayerScreen>
                         : frameCoordinate(
                             place.screen,
                             sz,
-                            frame.width / frame.height,
+                            player.rotation % 2 == 1
+                                ? frame.height / frame.width
+                                : frame.width / frame.height,
                             p,
                           ),
                     onPicture: (at, pressed) {
-                      final (x, y) = toPointer(at);
+                      final (x, y) = toPointer(
+                        unturnFramePoint(at, player.rotation),
+                      );
                       _action(() => player.pointer(x, y, pressed));
                     },
                   ),
@@ -1268,9 +1307,21 @@ class _PlayerScreenState extends State<PlayerScreen>
   Widget _videoPicture(ui.Image image, ScreenSpec local) {
     final id = player.textureId;
     if (id != null) {
-      return Texture(textureId: id, filterQuality: FilterQuality.none);
+      // The texture is the runtime's own frame, so a core that asked for
+      // rotation gets the same turn here as a painted frame. libretro
+      // counts counter-clockwise, RotatedBox clockwise.
+      final turns = (4 - player.rotation % 4) % 4;
+      final texture = Texture(
+        key: const Key('player-texture-image'),
+        textureId: id,
+        filterQuality: FilterQuality.none,
+      );
+      if (turns == 0) return texture;
+      return RotatedBox(quarterTurns: turns, child: texture);
     }
-    return CustomPaint(painter: GamePicturePainter(image, local));
+    return CustomPaint(
+      painter: GamePicturePainter(image, local, rotation: player.rotation),
+    );
   }
 
   Widget _frameCard(
@@ -1773,6 +1824,12 @@ class _PlayerScreenState extends State<PlayerScreen>
           enabled: _running,
         ),
         OrbitSheetItem(
+          label: slowMotion ? 'Normal speed' : 'Slow motion',
+          icon: Symbols.hourglassTop,
+          value: 'slow',
+          enabled: _running && player.usingNativeLoop,
+        ),
+        OrbitSheetItem(
           label: 'Turbo buttons',
           icon: Symbols.bolt,
           value: 'turbo',
@@ -1820,6 +1877,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         if (mounted) setState(() {});
       case 'ff':
         setState(() => player.fastForward = !fastForward);
+      case 'slow':
+        setState(() => player.slowMotion = !slowMotion);
       case 'turbo':
         await _turboSheet();
       case 'remap':

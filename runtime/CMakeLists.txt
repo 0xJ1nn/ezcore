@@ -82,6 +82,7 @@ add_library(ezcore_runtime SHARED
   src/ezcore_audio.c
   src/ezcore_video.c
   src/ezcore_loop.c
+  src/ezcore_content_map.c
   src/ezcore_gpu.c
   src/ezcore_gpu_vulkan.c
   src/ezcore_video_texture.c
@@ -103,6 +104,14 @@ if(MSVC)
   target_link_libraries(ezcore_runtime PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 else()
   target_link_libraries(ezcore_runtime PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
+endif()
+if(MINGW)
+  # Threads is libwinpthread on a MinGW target, and it also carries
+  # clock_gettime/nanosleep, which the C library does not. A shared library
+  # records its dependencies in the import table, so the executables that link
+  # it need it named too, or they fail at link with clock_gettime64 and
+  # nanosleep64 undefined.
+  target_link_libraries(ezcore_runtime PUBLIC Threads::Threads)
 endif()
 if(APPLE)
   set_target_properties(ezcore_runtime PROPERTIES SUFFIX ".dylib")
@@ -246,6 +255,22 @@ if(APPLE)
   set_target_properties(synth_target_rate_libretro PROPERTIES SUFFIX ".dylib")
 endif()
 
+# A core whose snapshot size grows after content is mounted, the way
+# DOSBox-pure's does: the harness must ask for the size at the save point, not
+# reuse the boot size, or serialization fails on a core that can save fine.
+add_library(synth_growing_save_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_growing_save_libretro PRIVATE
+  EZCORE_SYNTH_GROWING_SAVE
+)
+target_include_directories(synth_growing_save_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_growing_save_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
 # A core that starts its emulation thread on the first frame and reports its
 # serialization size only after that frame. The harness must ask again once
 # the core is running, while a core that never reports a size still fails.
@@ -329,6 +354,66 @@ target_compile_definitions(synth_legacy_sram_libretro PRIVATE
 target_include_directories(synth_legacy_sram_libretro PRIVATE
   ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
+# A core that ignores retro_reset: the reset gate must fail on it, or the gate
+# proves nothing.
+add_library(synth_reset_ignored_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_reset_ignored_libretro PRIVATE
+  EZCORE_SYNTH_RESET_IGNORED
+)
+target_include_directories(synth_reset_ignored_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_reset_ignored_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
+# A core with one tint option, read every frame: the option-change gate passes
+# on it and must fail on a core that never reads the value.
+add_library(synth_option_tint_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_option_tint_libretro PRIVATE
+  EZCORE_SYNTH_OPTION_TINT
+)
+target_include_directories(synth_option_tint_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_option_tint_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
+# A core that registers the same option but reads it once at load time: the
+# option-change gate must fail on it, or a cached value would pass.
+add_library(synth_option_cached_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_option_cached_libretro PRIVATE
+  EZCORE_SYNTH_OPTION_CACHED
+)
+target_include_directories(synth_option_cached_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_option_cached_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
+# A core that does not run the same way twice, seeded from the clock: the
+# option-change gate must refuse it instead of crediting the difference to
+# the option.
+add_library(synth_nondeterministic_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_nondeterministic_libretro PRIVATE
+  EZCORE_SYNTH_NONDETERMINISTIC
+)
+target_include_directories(synth_nondeterministic_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_nondeterministic_libretro PROPERTIES SUFFIX ".dylib")
+endif()
 add_library(synth_legacy_sram_zero_libretro SHARED
   test/synth_core/synth_test_core.c
 )
@@ -347,6 +432,29 @@ target_compile_definitions(synth_legacy_sram_erased_libretro PRIVATE
 target_include_directories(synth_legacy_sram_erased_libretro PRIVATE
   ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
+# Battery RAM that a core frees in retro_unload_game, like mGBA unmapping
+# its savedata: the host's copy must be taken before that call.
+add_library(synth_sram_cleared_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_sram_cleared_libretro PRIVATE
+  EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD
+)
+target_include_directories(synth_sram_cleared_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+# Save RAM whose size the core changes while the game runs, as mGBA does
+# when it detects the cart type: a save written at the smaller size must come
+# back in a later session that starts at the larger one.
+add_library(synth_sram_resized_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_sram_resized_libretro PRIVATE
+  EZCORE_SYNTH_SRAM_RESIZED
+)
+target_include_directories(synth_sram_resized_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
 # Battery RAM that only appears after the spec's scripted button press.
 add_library(synth_input_sram_libretro SHARED
   test/synth_core/synth_test_core.c
@@ -362,7 +470,21 @@ if(APPLE)
   set_target_properties(synth_legacy_sram_zero_libretro PROPERTIES SUFFIX ".dylib")
   set_target_properties(synth_legacy_sram_erased_libretro PROPERTIES SUFFIX ".dylib")
   set_target_properties(synth_input_sram_libretro PROPERTIES SUFFIX ".dylib")
+  set_target_properties(synth_sram_cleared_libretro PROPERTIES SUFFIX ".dylib")
+  set_target_properties(synth_sram_resized_libretro PROPERTIES SUFFIX ".dylib")
 endif()
+# The battery check against a region that changes size mid-session (mGBA's
+# GBA save: 1M until the cart is detected, then 32K). The save the game wrote
+# must survive the reload, so the runtime has to persist the region by what it
+# holds, not refuse it because the next session reports a different size.
+add_test(NAME ezplay_sram_resized
+  COMMAND ezplay
+    --core $<TARGET_FILE:synth_sram_resized_libretro>
+    --content ${CMAKE_CURRENT_SOURCE_DIR}/test/ezplay_content.synth
+    --system-dir ${CMAKE_CURRENT_BINARY_DIR}/ezplay-system
+    --save-dir ${CMAKE_CURRENT_BINARY_DIR}/ezplay-save
+    --spec ${CMAKE_CURRENT_SOURCE_DIR}/test/ezplay_spec_sram_cleared.json)
+
 # A core that writes its own files into whichever system and save directories
 # the frontend answers with. The test runs it from an empty working directory
 # and fails if anything appears there, which is what a frontend that declines
@@ -378,6 +500,39 @@ target_include_directories(synth_write_dirs_libretro PRIVATE
 )
 if(APPLE)
   set_target_properties(synth_write_dirs_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
+# A core that declares serialization quirks (some of which no disk-writing
+# host may honour) and asks which savestate context it is in. The test checks
+# that the unhonourable flags come back cleared, the honourable ones kept, and
+# the context answered as NORMAL.
+add_library(synth_quirks_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_quirks_libretro PRIVATE
+  EZCORE_SYNTH_QUIRKS
+)
+target_include_directories(synth_quirks_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_quirks_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
+# A core that saves by file into GET_SAVE_DIRECTORY and exposes no SAVE_RAM
+# memory at all, like the SNES core with its .srm. The runtime must give it a
+# per-game folder, persist what it wrote, and restore it on the next load.
+add_library(synth_file_save_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_file_save_libretro PRIVATE
+  EZCORE_SYNTH_FILE_SAVE
+)
+target_include_directories(synth_file_save_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_file_save_libretro PROPERTIES SUFFIX ".dylib")
 endif()
 
 # --- Synthetic core that exercises core-options & capability env calls ---
@@ -461,6 +616,55 @@ if(APPLE)
   set_target_properties(synth_all_ports_fail_load_libretro PROPERTIES SUFFIX ".dylib")
 endif()
 
+# --- Synthetic core that only accepts content carrying a marker byte deep
+# inside it. Used by test_content_map: a successful load proves the core saw
+# the whole mapped 4 GiB image, not a truncated window or a null buffer.
+add_library(synth_content_magic_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_content_magic_libretro PRIVATE
+  EZCORE_SYNTH_CONTENT_MAGIC=0x5A
+)
+target_include_directories(synth_content_magic_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_content_magic_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
+# --- Synthetic core whose geometry, frame rate and rotation change mid-session
+# (a resolution switch, a vertical arcade game). It also asks the frontend for
+# overscan and its target refresh rate, so the answers a real core depends on
+# are checked rather than assumed.
+add_library(synth_dynamic_av_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_dynamic_av_libretro PRIVATE
+  EZCORE_SYNTH_DYNAMIC_AV
+)
+target_include_directories(synth_dynamic_av_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_dynamic_av_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
+# --- Synthetic core that asks the frontend's speed questions every frame
+# (GET_FASTFORWARDING, GET_THROTTLE_STATE), the way a core with its own frame
+# limiter does, and exposes the answers through the memory API.
+add_library(synth_throttle_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_throttle_libretro PRIVATE
+  EZCORE_SYNTH_THROTTLE
+)
+target_include_directories(synth_throttle_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_throttle_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
 # --- Tests ---
 add_executable(test_abi test/test_abi.c)
 target_link_libraries(test_abi PRIVATE ezcore_runtime)
@@ -506,6 +710,17 @@ add_dependencies(test_loadgame_input
   synth_all_ports_libretro
   synth_all_ports_fail_load_libretro
 )
+
+# Large content: a sparse 4 GiB image loads through a file mapping, the core
+# sees the whole image, and the process's memory stays bounded. POSIX-only:
+# the fixture is written with ftruncate/pwrite and the memory figure comes
+# from getrusage, none of which the Windows CRT provides.
+if(NOT WIN32)
+  add_executable(test_content_map test/test_content_map.c)
+  target_link_libraries(test_content_map PRIVATE ezcore_runtime)
+  target_include_directories(test_content_map PRIVATE include)
+  add_dependencies(test_content_map synth_content_magic_libretro)
+endif()
 
 enable_testing()
 add_test(NAME abi_version COMMAND test_abi)
@@ -604,6 +819,26 @@ add_test(NAME core_dirs COMMAND test_dirs
          $<TARGET_FILE:synth_write_dirs_libretro>
          ${CMAKE_BINARY_DIR}/core_dirs_work)
 
+# Save-state contract: the quirks a core declares come back with only the
+# flags this host can honour kept, and the savestate context is answered.
+add_executable(test_savestate_contract test/test_savestate_contract.c)
+target_include_directories(test_savestate_contract PRIVATE include)
+target_link_libraries(test_savestate_contract PRIVATE ezcore_runtime)
+add_dependencies(test_savestate_contract synth_quirks_libretro)
+add_test(NAME savestate_contract COMMAND test_savestate_contract
+         $<TARGET_FILE:synth_quirks_libretro>
+         ${CMAKE_BINARY_DIR}/savestate_contract_work)
+
+# A core that saves by file: its per-game save directory persists across
+# sessions, and its files come back on the next load.
+add_executable(test_file_battery test/test_file_battery.c)
+target_include_directories(test_file_battery PRIVATE include)
+target_link_libraries(test_file_battery PRIVATE ezcore_runtime)
+add_dependencies(test_file_battery synth_file_save_libretro)
+add_test(NAME file_battery COMMAND test_file_battery
+         $<TARGET_FILE:synth_file_save_libretro>
+         ${CMAKE_BINARY_DIR}/file_battery_work)
+
 # The frontend must answer GET_TARGET_SAMPLE_RATE. A core that asks and is
 # refused reports its own crystal rate, which for one real core was 2097152 Hz:
 # unopenable on every platform and larger than the audio ring. The fixture asks
@@ -617,6 +852,30 @@ add_dependencies(test_target_sample_rate synth_target_rate_libretro
 add_test(NAME target_sample_rate COMMAND test_target_sample_rate
          $<TARGET_FILE:synth_target_rate_libretro>
          $<TARGET_FILE:synth_libretro>)
+
+# The core changes its picture size, frame rate, aspect and rotation while the
+# game runs, and asks for overscan and the target refresh rate. The runtime
+# must follow every one of those through its own AV record rather than keeping
+# the values it read at load time, or the picture is cropped, stretched or
+# sideways for the rest of the session.
+add_executable(test_dynamic_av test/test_dynamic_av.c)
+target_include_directories(test_dynamic_av PRIVATE include)
+target_link_libraries(test_dynamic_av PRIVATE ezcore_runtime)
+add_dependencies(test_dynamic_av synth_dynamic_av_libretro)
+add_test(NAME dynamic_av COMMAND test_dynamic_av
+         $<TARGET_FILE:synth_dynamic_av_libretro>)
+
+# The frontend answers the two speed questions a core with its own frame
+# limiter asks, and the answers follow the run loop's fast-forward and slow
+# motion controls. Without the answers the core throttles itself to its own
+# clock and cancels the frontend's speed, which is what the DOS core did.
+add_executable(test_throttle_state test/test_throttle_state.c)
+target_include_directories(test_throttle_state PRIVATE include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE})
+target_link_libraries(test_throttle_state PRIVATE ezcore_runtime m)
+add_dependencies(test_throttle_state synth_throttle_libretro)
+add_test(NAME throttle_state COMMAND test_throttle_state
+         $<TARGET_FILE:synth_throttle_libretro>)
 
 # GPU context seam test (the GPU render-context design). Exercises a real GLES3 context
 # and a real Vulkan device where the host has them, and SKIPS with a printed
@@ -688,6 +947,17 @@ add_test(NAME core_variables
   COMMAND test_core_variables
   $<TARGET_FILE:synth_variables_libretro>)
 
+# Every option-registration API (legacy variables, v1, v1 INTL) reaches the
+# same host surface, plus SET_VARIABLE and the visibility callback.
+add_executable(test_core_option_apis test/test_core_option_apis.c)
+target_link_libraries(test_core_option_apis PRIVATE ezcore_runtime)
+target_include_directories(test_core_option_apis PRIVATE include)
+add_dependencies(test_core_option_apis synth_variables_libretro)
+
+add_test(NAME core_option_apis
+  COMMAND test_core_option_apis
+  $<TARGET_FILE:synth_variables_libretro>)
+
 # Regression: a button held at reset time must not stay latched afterwards.
 add_test(NAME input_reset_clears_buttons
   COMMAND test_input_reset
@@ -699,6 +969,13 @@ add_test(NAME loadgame_clears_buttons
   COMMAND test_loadgame_input
   $<TARGET_FILE:synth_all_ports_libretro>
   $<TARGET_FILE:synth_all_ports_fail_load_libretro>)
+
+# Large content: the core is handed the whole mapped image and memory stays
+# bounded (the fixture is sparse, so the test costs no disk or RAM).
+if(NOT WIN32)
+  add_test(NAME content_map_loads_large_image
+    COMMAND test_content_map $<TARGET_FILE:synth_content_magic_libretro>)
+endif()
 
 # Regression coverage for cores that omit each optional cheat symbol.
 add_test(NAME optional_cheat_symbols_none
@@ -746,6 +1023,8 @@ configure_file(test/ezplay_content.synth
                "${CMAKE_CURRENT_BINARY_DIR}/ezplay_content.synth" COPYONLY)
 configure_file(test/ezplay_spec_watara.json
                "${CMAKE_CURRENT_BINARY_DIR}/ezplay_spec_watara.json" COPYONLY)
+configure_file(test/ezplay_spec_sram_cleared.json
+               "${CMAKE_CURRENT_BINARY_DIR}/ezplay_spec_sram_cleared.json" COPYONLY)
 configure_file(test/ezplay_content.synth
                "${CMAKE_CURRENT_BINARY_DIR}/ezplay_content.sv" COPYONLY)
 add_test(NAME ezplay
@@ -776,6 +1055,17 @@ add_test(NAME ezplay_ports
     --save-dir ${CMAKE_CURRENT_BINARY_DIR}/ezplay-save
     --spec ${CMAKE_CURRENT_SOURCE_DIR}/test/ezplay_spec_ports.json)
 
+# A core whose save RAM is freed in retro_unload_game (mGBA's GBA savedata):
+# the battery check must still see what the game wrote, because the runtime
+# copies the region before that call.
+add_test(NAME ezplay_sram_cleared
+  COMMAND ezplay
+    --core $<TARGET_FILE:synth_sram_cleared_libretro>
+    --content ${CMAKE_CURRENT_SOURCE_DIR}/test/ezplay_content.synth
+    --system-dir ${CMAKE_CURRENT_BINARY_DIR}/ezplay-system
+    --save-dir ${CMAKE_CURRENT_BINARY_DIR}/ezplay-save
+    --spec ${CMAKE_CURRENT_SOURCE_DIR}/test/ezplay_spec_sram_cleared.json)
+
 # Battery RAM read path: a core that exposes SRAM only through the legacy
 # libretro memory API must round-trip; zero-filled and erased-flash regions
 # must not count as battery evidence. The synthetic cores carry no content.
@@ -785,9 +1075,26 @@ if(PYTHON3_EXECUTABLE)
             test_ezplay.EzplayTest.test_battery_reads_legacy_sram
             test_ezplay.EzplayTest.test_zero_filled_sram_is_not_battery_evidence
             test_ezplay.EzplayTest.test_erased_flash_is_not_battery_evidence
+            test_ezplay.EzplayTest.test_file_based_save_survives_a_restart
             test_ezplay.EzplayTest.test_battery_session_runs_scripted_input
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/test)
   set_tests_properties(ezplay_legacy_sram PROPERTIES
+    ENVIRONMENT "EZPLAY_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}")
+  # The gates the harness runs itself: each passes on the fixture that
+  # honours it and fails on the one that does not, and a typo in the spec's
+  # checks object is refused rather than silently passing.
+  add_test(NAME ezplay_gates
+    COMMAND ${PYTHON3_EXECUTABLE} -m unittest
+            test_ezplay.EzplayTest.test_reset_gate_passes_on_a_core_that_restarts
+            test_ezplay.EzplayTest.test_reset_gate_fails_on_a_core_that_ignores_it
+            test_ezplay.EzplayTest.test_option_change_gate_sees_a_mid_session_change
+            test_ezplay.EzplayTest.test_option_change_gate_fails_when_the_core_caches_the_value
+            test_ezplay.EzplayTest.test_option_change_gate_refuses_a_core_that_varies_between_runs
+            test_ezplay.EzplayTest.test_save_cycles_gate_passes_when_state_survives
+            test_ezplay.EzplayTest.test_save_cycles_gate_fails_when_state_does_not_survive
+            test_ezplay.EzplayTest.test_unknown_check_key_is_refused
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/test)
+  set_tests_properties(ezplay_gates PROPERTIES
     ENVIRONMENT "EZPLAY_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}")
   # Bad content is a verdict, not a dead harness: an empty file and a core
   # that faults both return JSON on stdout, which the app can read.
@@ -889,17 +1196,20 @@ else()
   set(EZCORE_CORES_ROOT
       "${CMAKE_SOURCE_DIR}/../native/cores-${EZCORE_HOST_PLAT}-${EZCORE_HOST_ARCH}")
 endif()
-if(EXISTS "${CMAKE_SOURCE_DIR}/../native/test-roms/cpu_instrs.gb")
+if(EXISTS "${CMAKE_SOURCE_DIR}/../native/test-roms/cpu_instrs.gb" AND
+   EXISTS "${EZCORE_CORES_ROOT}/pocketbit/pocketbit_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}")
   add_test(NAME boot_pocketbit COMMAND test_core_boot
     "${EZCORE_CORES_ROOT}/pocketbit/pocketbit_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}"
     "${CMAKE_SOURCE_DIR}/../native/test-roms/cpu_instrs.gb")
 endif()
-if(EXISTS "${CMAKE_SOURCE_DIR}/../native/test-roms/test.gba")
+if(EXISTS "${CMAKE_SOURCE_DIR}/../native/test-roms/test.gba" AND
+   EXISTS "${EZCORE_CORES_ROOT}/advancebit/advancebit_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}")
   add_test(NAME boot_advancebit COMMAND test_core_boot
     "${EZCORE_CORES_ROOT}/advancebit/advancebit_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}"
     "${CMAKE_SOURCE_DIR}/../native/test-roms/test.gba")
 endif()
-if(EXISTS "${CMAKE_SOURCE_DIR}/../native/test-roms/ezcore_nes_minimal.nes")
+if(EXISTS "${CMAKE_SOURCE_DIR}/../native/test-roms/ezcore_nes_minimal.nes" AND
+   EXISTS "${EZCORE_CORES_ROOT}/nesbyte/nesbyte_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}")
   add_test(NAME boot_nesbyte COMMAND test_core_boot
     "${EZCORE_CORES_ROOT}/nesbyte/nesbyte_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}"
     "${CMAKE_SOURCE_DIR}/../native/test-roms/ezcore_nes_minimal.nes")

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
 import 'dart:ffi';
+import 'dart:io';
 import 'dart:typed_data';
 
 import '../models/memory_region.dart';
@@ -13,6 +14,11 @@ const int _kMemoryDescriptorConst = 1 << 0;
 /// Largest region a snapshot keeps. Matches the runtime's own ceiling for
 /// believable save memory; a core that announces more is not trusted.
 const int kMaxMemoryRegionBytes = 16 * 1024 * 1024;
+
+/// Largest content read into memory when it cannot be mapped: the same 512 MiB
+/// ceiling the runtime has for one content payload. Bigger content is disc
+/// images, which are mapped from their file instead.
+const int maxInMemoryContentBytes = 512 * 1024 * 1024;
 
 class EmulationException implements Exception {
   const EmulationException(this.message);
@@ -46,6 +52,14 @@ class EmulationService {
   double get sampleRate => runtime.sampleRate(_active);
   int get frameWidth => geometry.w;
   int get frameHeight => geometry.h;
+
+  /// The frame rate the core is running at now; it follows a core that
+  /// switches rate mid-session, where [geometry]'s `fps` is whatever the
+  /// runtime recorded.
+  double get frameRate => geometry.fps;
+
+  /// Quarter turns counter-clockwise the core asked the display for.
+  int get rotation => runtime.rotation(_active);
   int get audioPending => runtime.audioPending(_active);
 
   /// Keys from the last [start]'s `coreOptions` that the core did not
@@ -59,11 +73,18 @@ class EmulationService {
   /// read their options only inside `retro_load_game` (the renderer choice
   /// is the usual case), so a value applied after the game loads would not
   /// take effect until the core happened to re-read it.
+  ///
+  /// Content reaches the core without being read whole into the app: a
+  /// `need_fullpath` core gets [romPath] and no bytes, and every other core
+  /// gets the file mapped from [romPath] when the runtime can map (falling
+  /// back to [rom] otherwise).
   Future<void> start({
     required String corePath,
     required String romPath,
-    required Uint8List rom,
+    Uint8List? rom,
     Map<String, String> coreOptions = const {},
+    int language = 0,
+    String username = '',
   }) async {
     if (isRunning) {
       throw StateError('Close the current session before starting');
@@ -74,6 +95,10 @@ class EmulationService {
       if (!runtime.init(candidate)) {
         throw const EmulationException('Core initialization failed');
       }
+      // Identity before the game loads: a core asks for its text language and
+      // the player's name inside retro_load_game.
+      runtime.setLanguage(language);
+      runtime.setUsername(username);
       final rejected = <String>[];
       for (final option in coreOptions.entries) {
         if (!runtime.setCoreOption(candidate, option.key, option.value)) {
@@ -81,7 +106,29 @@ class EmulationService {
         }
       }
       rejectedCoreOptions = List.unmodifiable(rejected);
-      if (!runtime.loadGame(candidate, romPath, rom)) {
+      // The mapping is the memory-safe path for real content. When there is
+      // nothing to map (a pseudo-file such as /dev/null, or an older
+      // runtime), a small file is read instead; a large one is refused
+      // rather than loaded whole into the heap.
+      final mapped = runtime.loadGameFromFile(candidate, romPath);
+      var loaded = mapped;
+      if (loaded == null || !loaded) {
+        final small = File(romPath).lengthSync() <= maxInMemoryContentBytes;
+        final bytes = rom ?? (small ? await File(romPath).readAsBytes() : null);
+        if (bytes != null) {
+          loaded = runtime.loadGame(candidate, romPath, bytes);
+        } else if (File(romPath).lengthSync() == 0) {
+          // A pseudo-file with no bytes: the core gets the path alone, as a
+          // need_fullpath core would.
+          loaded = runtime.loadGame(candidate, romPath, Uint8List(0));
+        } else {
+          throw EmulationException(
+            '$romPath is too large to load without mapping it, '
+            'and this runtime cannot map it',
+          );
+        }
+      }
+      if (!loaded) {
         throw const EmulationException('Core rejected the content');
       }
       _session = candidate;
@@ -180,12 +227,19 @@ class EmulationService {
   void reset() => runtime.reset(_active);
 
   /// Reads back the option set the loaded core registered. Returns
-  /// `(key, defaultValue, value)` per index, or null when the index is out
-  /// of range. Values live until the core re-registers or the session ends.
-  List<({String key, String defaultValue, String value})> coreOptions() {
+  /// `(key, defaultValue, value, visible)` per index, or null when the index
+  /// is out of range. Values live until the core re-registers or the session
+  /// ends; [visible] is false for an option the core hides by context.
+  List<({String key, String defaultValue, String value, bool visible})>
+  coreOptions() {
     final count = runtime.coreOptionCount(_active);
     return [for (var i = 0; i < count; i++) ?runtime.coreOption(_active, i)];
   }
+
+  /// Runs the core's visibility callback after a value changed, so options it
+  /// hides by context are re-evaluated. Returns true on a visibility change.
+  bool updateCoreOptionDisplay() =>
+      runtime.updateCoreOptionDisplay(_active);
 
   /// Sets one core option on the live session. Returns false when the
   /// key matches no registered option (the caller reports it; nothing
@@ -198,7 +252,16 @@ class EmulationService {
   /// Whether the loaded core can serialize at all. False for a core whose
   /// `retro_serialize_size` is 0: offering it a snapshot can only fail, so
   /// the player hides the affordance instead.
-  bool get canSaveState => runtime.serializeSize(_active) > 0;
+  ///
+  /// Also false for a core whose state cannot leave this session -- one that
+  /// declared SINGLE_SESSION, ENDIAN_DEPENDENT or PLATFORM_DEPENDENT through
+  /// SET_SERIALIZATION_QUIRKS. Those bytes would be written to disk and
+  /// loaded by a later session, possibly on another machine, where they are
+  /// corruption rather than a save. The runtime clears those flags when it
+  /// cannot honour them, so the check is on what it kept.
+  bool get canSaveState =>
+      runtime.serializeSize(_active) > 0 &&
+      SaveStateQuirk.exportable(runtime.serializationFlags(_active));
 
   bool loadState(Uint8List bytes) => runtime.loadState(_active, bytes);
 

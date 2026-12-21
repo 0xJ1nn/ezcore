@@ -44,11 +44,11 @@ case "$PLATFORM" in
     ;;
   ios)
     # Device arm64 without code signing (CI builds the dylib; Xcode signs
-    # the bundled copy at app-archive time). Floor 15.0 = Xcode 27 minimum.
+    # the bundled copy at app-archive time). The floor is the toolchain pin.
     cmake_args+=(
       -DCMAKE_SYSTEM_NAME=iOS
       -DCMAKE_OSX_ARCHITECTURES=arm64
-      -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+      "-DCMAKE_OSX_DEPLOYMENT_TARGET=$(python3 "$ROOT/scripts/toolchain_pin.py" get ios_deployment_target)"
       -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
     )
     ;;

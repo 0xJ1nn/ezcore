@@ -22,11 +22,18 @@
  * into one byte (bit N = port N button 0, bit 4+N = port N button 9) XORed
  * into the audio sample, so a single sample shows every port's state. The
  * default build keeps the original per-bit port-0 behaviour unchanged.
+ * EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD exposes save RAM and clears it in
+ * retro_unload_game, the way mGBA frees its savedata there.
  */
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <pthread.h>
+#endif
+#include <time.h>
 
 #include "libretro.h"
 
@@ -52,6 +59,16 @@ static bool g_cheat_reset_seen;
 /* Some cores start their emulation thread on the first frame and only know
  * their serialization size once that thread is running. */
 static bool g_serialization_ready;
+#endif
+#if defined(EZCORE_SYNTH_GROWING_SAVE)
+/* A core whose snapshot grows once content is mounted: the size reported at
+ * boot is smaller than the size after the first input, and serializing into
+ * the boot-sized buffer fails. DOSBox-pure behaves this way as a program
+ * loads. The engine state is followed by a fixed tail so the serialized bytes
+ * keep their length: only the size the frontend is told varies. */
+#define SYNTH_GROWING_SAVE_TAIL 97u
+static bool g_growing_mounted;
+static unsigned char g_growing_tail[SYNTH_GROWING_SAVE_TAIL];
 #endif
 static bool g_cheat_set_seen;
 #if defined(EZCORE_SYNTH_REQUIRE_DIR)
@@ -82,6 +99,22 @@ static unsigned g_volatile_frames_after_load;
 static unsigned char g_legacy_sram[4096];
 #endif
 
+/* EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD models a core that frees its save RAM in
+ * retro_unload_game (mGBA unmaps its savedata there). The frontend must take
+ * its copy before that call, not read the region afterwards. */
+#if defined(EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD)
+static unsigned char g_cleared_sram[4096];
+#endif
+
+/* EZCORE_SYNTH_SRAM_RESIZED models a core whose save region is sized by what
+ * the game has touched: mGBA answers 1M (its flash default) until the game
+ * first reads the save region, then the cart's real 32K. The bytes past the
+ * reported size are not part of the save. */
+#if defined(EZCORE_SYNTH_SRAM_RESIZED)
+static unsigned char g_resized_sram[131072];
+static size_t g_resized_size = 131072;
+#endif
+
 /* EZCORE_SYNTH_TARGET_RATE models the one behaviour that made a real core
  * unusable: it asks the frontend for the device rate while loading content and
  * turns its own clock into samples only when nobody answers. SameBoy does
@@ -93,16 +126,97 @@ static unsigned char g_legacy_sram[4096];
 static double g_reported_sample_rate = (double)(SYNTH_CLOCK_RATE / 2u);
 #endif
 
+#if defined(EZCORE_SYNTH_OPTION_CACHED)
+/* A core that reads its options once and caches them, the way a core written
+ * before GET_VARIABLE_UPDATE did: the frontend's later change never arrives. */
+static bool g_tint_cached;
+#endif
+
+#if defined(EZCORE_SYNTH_NONDETERMINISTIC)
+/* Kept outside the serialized state, like a clock or a global RNG: two
+ * sessions in one process render different frames from the same input. */
+static uint32_t g_run_seed = 1;
+#endif
+
+/* Declared before render_frame, which reads the option value through it. */
+static retro_environment_t       env_cb;
+
+/* EZCORE_SYNTH_DYNAMIC_AV models a core whose picture changes mid-session,
+ * like a console that switches resolution or a vertical arcade game: on its
+ * fourth frame it reports 192x160 at 50 fps through SET_GEOMETRY and
+ * SET_SYSTEM_AV_INFO, asks the frontend for overscan and its target refresh
+ * rate, and requests a 90-degree rotation. Three frames later it changes only
+ * the aspect, three after that only the rotation.
+ *
+ * Its retro_get_system_av_info deliberately keeps returning the initial
+ * 256x240 at 60 fps: a frontend must follow the environment calls, not depend
+ * on the core having also updated its own getter.
+ */
+#if defined(EZCORE_SYNTH_DYNAMIC_AV)
+#define SYNTH_SWITCH_FRAME 3
+#define SYNTH_ASPECT_FRAME 6
+#define SYNTH_ROTATE_FRAME 9
+#define DYN_WIDTH 192
+#define DYN_HEIGHT 160
+#define DYN_FPS 50.0
+static unsigned g_dyn_width = WIDTH, g_dyn_height = HEIGHT;
+static bool av_calls(bool *geometry_ok, bool *av_info_ok, bool *rotation_ok,
+                     bool *overscan_ok, bool *refresh_ok) {
+    struct retro_game_geometry geo = {DYN_WIDTH, DYN_HEIGHT, WIDTH, HEIGHT,
+                                      (float)DYN_WIDTH / (float)DYN_HEIGHT};
+    struct retro_system_av_info av = {
+        {DYN_WIDTH, DYN_HEIGHT, WIDTH, HEIGHT,
+         (float)DYN_WIDTH / (float)DYN_HEIGHT},
+        {DYN_FPS, SAMPLE_RATE},
+    };
+    unsigned rotation = 1;
+    *geometry_ok = env_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &geo);
+    *av_info_ok = env_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &av);
+    *rotation_ok = env_cb(RETRO_ENVIRONMENT_SET_ROTATION, &rotation);
+    /* Two answers the frontend owns. Overscan decides whether the host
+     * expects the core to draw the full picture or a cropped one. */
+    bool overscan = false;
+    *overscan_ok = env_cb(RETRO_ENVIRONMENT_GET_OVERSCAN, &overscan);
+    float refresh = 0.0f;
+    *refresh_ok = env_cb(RETRO_ENVIRONMENT_GET_TARGET_REFRESH_RATE, &refresh);
+    return overscan;
+}
+#endif
+
 static void render_frame(uint32_t *buf) {
     uint8_t r = (uint8_t)(g_state.frame_counter & 0xFF);
     uint8_t g = (uint8_t)((g_state.frame_counter / 2) & 0x3F);
     if (g_cheat_reset_seen) g |= CHEAT_RESET_MARK;
     if (g_cheat_set_seen) g |= CHEAT_SET_MARK;
     uint8_t b = (uint8_t)((g_state.frame_counter / 16) & 0xFF);
+#if defined(EZCORE_SYNTH_NONDETERMINISTIC)
+    r ^= (uint8_t)g_run_seed;
+    b ^= (uint8_t)(g_run_seed >> 8);
+#endif
     uint32_t pixel = ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
     for (int i = 0; i < FRAME_CAP; i++) {
         buf[i] = pixel;
     }
+#if defined(EZCORE_SYNTH_OPTION_TINT)
+    /* The option's live value, read every frame through GET_VARIABLE, so a
+     * frontend that only stores a new value fails this gate and one that hands
+     * it to the core passes. */
+    if (env_cb) {
+        struct retro_variable var = {"tint", NULL};
+        if (env_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value &&
+            !strcmp(var.value, "on")) {
+            for (int i = 0; i < FRAME_CAP; i++) buf[i] ^= 0x00FF00FFu;
+        }
+    }
+#endif
+#if defined(EZCORE_SYNTH_OPTION_CACHED)
+    /* A core that reads its options once and caches them, the way a core
+     * written before GET_VARIABLE_UPDATE did: the frontend's later change
+     * never arrives. */
+    if (g_tint_cached) {
+        for (int i = 0; i < FRAME_CAP; i++) buf[i] ^= 0x00FF00FFu;
+    }
+#endif
 #if defined(EZCORE_SYNTH_VOLATILE_FRAME)
     if (g_volatile_frame_after_load) {
         buf[0] ^= 1u;
@@ -122,7 +236,124 @@ static retro_audio_sample_t      audio_sample_cb;
 static retro_audio_sample_batch_t audio_batch_cb;
 static retro_input_poll_t        input_poll_cb;
 static retro_input_state_t       input_state_cb;
-static retro_environment_t       env_cb;
+
+/* EZCORE_SYNTH_THROTTLE asks the frontend the two speed questions a core with
+ * its own frame limiter asks (the DOS core does): GET_FASTFORWARDING and
+ * GET_THROTTLE_STATE. Every answer is kept and exposed through the memory
+ * API, so a test can read what the frontend said at the time it said it,
+ * including the last answer before and after a speed change.
+ *
+ * The identity questions (GET_LANGUAGE, GET_USERNAME) are asked once at load,
+ * the way a game asks for its text language and the player's name, and are
+ * exposed beside them. */
+#if defined(EZCORE_SYNTH_THROTTLE)
+static int32_t g_ff_answers[2];      /* answered, last answer */
+static int32_t g_throttle_mode;      /* last mode the frontend reported */
+static float g_throttle_rate;        /* last rate the frontend reported */
+static int32_t g_throttle_answered;
+static int32_t g_language_answers[2]; /* answered, value */
+static char g_username[64];
+static int32_t g_username_answered;
+static void ask_identity(void) {
+    if (!env_cb) return;
+    unsigned language = 0xFFFFFFFFu;
+    if (env_cb(RETRO_ENVIRONMENT_GET_LANGUAGE, &language)) {
+        g_language_answers[0] = 1;
+        g_language_answers[1] = (int32_t)language;
+    }
+    const char *name = NULL;
+    if (env_cb(RETRO_ENVIRONMENT_GET_USERNAME, &name)) {
+        g_username_answered = 1;
+        snprintf(g_username, sizeof(g_username), "%s", name ? name : "");
+    }
+}
+static void ask_throttle(void) {
+    if (!env_cb) return;
+    bool ff = false;
+    if (env_cb(RETRO_ENVIRONMENT_GET_FASTFORWARDING, &ff)) {
+        g_ff_answers[0] = 1;
+        g_ff_answers[1] = ff ? 1 : 0;
+    }
+    struct retro_throttle_state state = {0, 0.0f};
+    if (env_cb(RETRO_ENVIRONMENT_GET_THROTTLE_STATE, &state)) {
+        g_throttle_mode = (int32_t)state.mode;
+        g_throttle_rate = state.rate;
+        g_throttle_answered = 1;
+    }
+}
+
+/* The answers live in a small buffer a test reads with retro_get_memory_data:
+ * [ff answered, ff value, throttle mode, throttle answered, the rate as its
+ * float bits, language answered, language, username answered, then the
+ * username's first four bytes as one word so one int array carries it all]. */
+static int32_t g_throttle_probe[10];
+static int32_t *throttle_probe(void) {
+    g_throttle_probe[0] = g_ff_answers[0];
+    g_throttle_probe[1] = g_ff_answers[1];
+    g_throttle_probe[2] = g_throttle_mode;
+    g_throttle_probe[3] = g_throttle_answered;
+    memcpy(&g_throttle_probe[4], &g_throttle_rate, sizeof(float));
+    g_throttle_probe[5] = g_language_answers[0];
+    g_throttle_probe[6] = g_language_answers[1];
+    g_throttle_probe[7] = g_username_answered;
+    g_throttle_probe[8] = 0;
+    memcpy(&g_throttle_probe[8], g_username, 4);
+    return g_throttle_probe;
+}
+#endif
+
+#if defined(EZCORE_SYNTH_QUIRKS)
+/* What the core asked for through SET_SERIALIZATION_QUIRKS, and what the
+ * frontend kept. The ask includes flags no disk-writing host can honour
+ * (single-session, endian- and platform-dependent), so a frontend that
+ * echoes them back unchanged is wrong and this fixture makes that visible:
+ * ezcore_serialization_flags must report only the kept ones. */
+static uint64_t g_quirks_kept;
+static bool g_quirks_answered;
+/* The context the frontend says the state is taken in. A frontend that
+ * declines leaves this at a value a correct answer never produces. */
+static int g_savestate_context = -1;
+#endif
+
+#if defined(EZCORE_SYNTH_FILE_SAVE)
+    /* A core that saves by file, like the SNES one: no SAVE_RAM region at all,
+     * just <save dir>/<content>.srm written in retro_unload_game. The file is
+     * 64 bytes of a pattern derived from two numbers -- the frames this
+     * session ran, and whether a save was present at load -- so the test can
+     * tell a restored session from a fresh one and a replayed session from a
+     * different one by the content alone. */
+static char g_file_save_path[1200];
+static unsigned g_file_save_written;
+static bool g_file_save_loaded;
+#define FILE_SAVE_LOADED_BIT (1u << 20)
+/* The save file's shape: "EZFS", the count, the count's complement, then a
+ * pattern of it. The complement makes a truncated or stale file detectable,
+ * which is what a real core's header does for its SRAM. */
+static void file_save_derive(unsigned char *buf, size_t len, unsigned seed) {
+    if (len < 12) return;
+    memcpy(buf, "EZFS", 4);
+    for (int i = 0; i < 4; i++) {
+        buf[4 + i] = (unsigned char)(seed >> (8 * i));
+        buf[8 + i] = (unsigned char)(~seed >> (8 * i));
+    }
+    for (size_t i = 12; i < len; i++)
+        buf[i] = (unsigned char)((seed * 31u + i * 7u) & 0xFF);
+}
+#endif
+
+/* EZCORE_SYNTH_DISPLAY_CALLBACK: the visibility callback answers whether it
+ * runs on the thread that runs frames. */
+static uintptr_t frame_thread;
+static uintptr_t current_thread(void) {
+#ifdef _WIN32
+    return (uintptr_t)GetCurrentThreadId();
+#else
+    return (uintptr_t)pthread_self();
+#endif
+}
+static bool synth_update_display(void) {
+    return frame_thread != 0 && frame_thread == current_thread();
+}
 
 void retro_init(void) {
     g_cheat_reset_seen = false;
@@ -173,6 +404,54 @@ void retro_set_environment(retro_environment_t cb) {
         enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
         env_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt);
     }
+#if defined(EZCORE_SYNTH_QUIRKS)
+    /* Announce quirks the way a core with a threaded emulator does: it wants
+     * the frontend to know that a state is only good for this session, on
+     * this endianness and platform, and that its size can change -- plus two
+     * flags any host can keep. The frontend must clear the three it cannot
+     * honour and keep the rest, in the same buffer it was handed. */
+    if (env_cb) {
+        uint64_t want = RETRO_SERIALIZATION_QUIRK_INCOMPLETE |
+                        RETRO_SERIALIZATION_QUIRK_MUST_INITIALIZE |
+                        RETRO_SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE |
+                        RETRO_SERIALIZATION_QUIRK_SINGLE_SESSION |
+                        RETRO_SERIALIZATION_QUIRK_ENDIAN_DEPENDENT |
+                        RETRO_SERIALIZATION_QUIRK_PLATFORM_DEPENDENT;
+        if (env_cb(RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS, &want)) {
+            g_quirks_kept = want;
+            g_quirks_answered = true;
+        }
+    }
+#endif
+#if defined(EZCORE_SYNTH_OPTION_TINT) || defined(EZCORE_SYNTH_OPTION_CACHED) || \
+    defined(EZCORE_SYNTH_NONDETERMINISTIC)
+    /* One boolean option whose value tints every frame, so a frontend that
+     * changes it and a core that reads the change can be told apart by the
+     * picture alone. */
+    static struct retro_core_option_v2_definition defs[] = {
+        {
+            .key = "tint",
+            .desc = "Tint",
+            .values = {{"off", "Off"}, {"on", "On"}, {NULL, NULL}},
+            .default_value = "off",
+        },
+        {NULL},
+    };
+    static struct retro_core_options_v2 v2 = {NULL, defs};
+    if (env_cb(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, NULL)) {
+        env_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &v2);
+    }
+#endif
+    /* EZCORE_SYNTH_DISPLAY_CALLBACK: register a visibility callback that
+     * answers whether it runs on the frame thread. The loop test calls
+     * ezcore_update_core_option_display from another thread and reads the
+     * answer back. */
+    if (env_cb && getenv("EZCORE_SYNTH_DISPLAY_CALLBACK")) {
+        static struct retro_core_options_update_display_callback update;
+        update.callback = synth_update_display;
+        env_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK,
+               &update);
+    }
 }
 
 void retro_set_video_refresh(retro_video_refresh_t cb) { video_cb = cb; }
@@ -188,6 +467,20 @@ void retro_set_input_poll(retro_input_poll_t cb) { input_poll_cb = cb; }
 void retro_set_input_state(retro_input_state_t cb) { input_state_cb = cb; }
 
 bool retro_load_game(const struct retro_game_info *game) {
+#if defined(EZCORE_SYNTH_THROTTLE)
+    /* The identity questions a game asks while loading, once each. */
+    ask_identity();
+#endif
+#ifdef EZCORE_SYNTH_CONTENT_MAGIC
+    /* EZCORE_SYNTH_CONTENT_MAGIC: the content must carry this byte (set at
+     * offset 0x8000 of the generated fixture) and [game->size] must cover
+     * it. Proves the core sees the whole mapped file, tail included, not a
+     * copy truncated to a window. */
+    if (!game || !game->data || game->size <= 0x8000 ||
+        ((const uint8_t *)game->data)[0x8000] != EZCORE_SYNTH_CONTENT_MAGIC) {
+        return false;
+    }
+#endif
 #if defined(EZCORE_SYNTH_WRITE_DIRS)
     /* The content path, kept for the directory-answer record written on the
      * first frame. */
@@ -195,6 +488,21 @@ bool retro_load_game(const struct retro_game_info *game) {
         snprintf(g_content_path, sizeof(g_content_path), "%s", game->path);
 #endif
     (void)game;
+#if defined(EZCORE_SYNTH_NONDETERMINISTIC)
+    /* Seeded from the clock, never serialized: the core behaves like one
+     * whose RNG or clock is process-global rather than part of its state,
+     * so two sessions render different frames from the same input. The
+     * running counter keeps a same-tick clock read from repeating a seed. */
+    g_run_seed = g_run_seed * 1664525u + (uint32_t)clock() + (uint32_t)time(NULL);
+#endif
+#if defined(EZCORE_SYNTH_OPTION_CACHED)
+    /* Read the option once, at load time, and never ask again. */
+    if (env_cb) {
+        struct retro_variable var = {"tint", NULL};
+        if (env_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+            g_tint_cached = !strcmp(var.value, "on");
+    }
+#endif
 #ifdef EZCORE_SYNTH_TARGET_RATE
     /* Ask the host for the device rate the way a core with its own resampler
      * does. A false answer leaves the crystal rate in place, which is the
@@ -216,6 +524,45 @@ bool retro_load_game(const struct retro_game_info *game) {
     g_state.audio_sample_counter = 0;
     g_cheat_reset_seen = false;
     g_cheat_set_seen = false;
+#ifdef EZCORE_SYNTH_DYNAMIC_AV
+    g_dyn_width = WIDTH;
+    g_dyn_height = HEIGHT;
+#endif
+#if defined(EZCORE_SYNTH_QUIRKS)
+    /* Ask what the frontend will do with the state before taking one. A host
+     * that declines leaves -1, which is not a valid context. */
+    if (env_cb) {
+        int context = -1;
+        if (env_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context))
+            g_savestate_context = context;
+    }
+#endif
+#if defined(EZCORE_SYNTH_FILE_SAVE)
+    /* No SAVE_RAM at all: the save is a file in the save directory, named
+     * after the content. Read it now, as a real core loads its SRAM with the
+     * cart, and write it back on unload. */
+    g_file_save_written = 0;
+    g_file_save_loaded = 0;
+    g_file_save_path[0] = '\0';
+    if (env_cb && game && game->path) {
+        const char *save_dir = NULL;
+        if (env_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &save_dir) && save_dir) {
+            const char *base = strrchr(game->path, '/');
+            base = base ? base + 1 : game->path;
+            snprintf(g_file_save_path, sizeof(g_file_save_path), "%s/%s.srm",
+                     save_dir, base);
+            FILE *sf = fopen(g_file_save_path, "rb");
+            if (sf) {
+                unsigned char buf[64];
+                size_t got = fread(buf, 1, sizeof(buf), sf);
+                fclose(sf);
+                /* Only our own shape counts: a short or foreign file is
+                 * ignored, as a real core ignores a wrong-sized srm. */
+                if (got == sizeof(buf)) g_file_save_loaded = 1;
+            }
+        }
+    }
+#endif
 #if defined(EZCORE_SYNTH_REQUIRE_DIR)
     g_dir_ready = false;
     if (game && game->path && game->path[0]) {
@@ -262,10 +609,35 @@ bool retro_load_game(const struct retro_game_info *game) {
     }
 #endif
 #endif
+#if defined(EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD)
+    /* A game that saves during play: the region holds real data before the
+     * core is unloaded, and nothing after. */
+    memset(g_cleared_sram, 0xA5, sizeof(g_cleared_sram));
+    g_cleared_sram[0] = 0x5A;
+    g_cleared_sram[sizeof(g_cleared_sram) - 1] = 0x5A;
+#endif
+#if defined(EZCORE_SYNTH_SRAM_RESIZED)
+    /* Unprogrammed save memory is erased flash, and the cart type is not
+     * known yet: mGBA starts at its 1M default, all 0xFF. */
+    memset(g_resized_sram, 0xFF, sizeof(g_resized_sram));
+    g_resized_size = sizeof(g_resized_sram);
+#endif
     return true;
 }
 
 void retro_unload_game(void) {
+#if defined(EZCORE_SYNTH_FILE_SAVE)
+    /* The file-based save, flushed at unload like a cart's SRAM. */
+    if (g_file_save_path[0] && g_file_save_written) {
+        unsigned char buf[64];
+        file_save_derive(buf, sizeof(buf), g_file_save_written);
+        FILE *f = fopen(g_file_save_path, "wb");
+        if (f) {
+            fwrite(buf, 1, sizeof(buf), f);
+            fclose(f);
+        }
+    }
+#endif
 #if defined(EZCORE_SYNTH_LEGACY_SRAM_INPUT)
     const char *save_dir = NULL;
     if (env_cb && env_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &save_dir) &&
@@ -279,22 +651,69 @@ void retro_unload_game(void) {
         }
     }
 #endif
+#if defined(EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD)
+    /* Teardown frees the save buffer, as mGBA's mappedMemoryFree(savedata)
+     * does, so a frontend that reads it after this call sees zeros. */
+    memset(g_cleared_sram, 0, sizeof(g_cleared_sram));
+#endif
 }
 
 unsigned retro_get_region(void) { return RETRO_REGION_NTSC; }
 
 void *retro_get_memory_data(unsigned id) {
+#if defined(EZCORE_SYNTH_THROTTLE)
+    /* The speed answers, readable by the test: what the frontend said to the
+     * last GET_FASTFORWARDING and GET_THROTTLE_STATE. */
+    if (id == RETRO_MEMORY_SYSTEM_RAM) return throttle_probe();
+#endif
+#if defined(EZCORE_SYNTH_QUIRKS)
+    /* The save-state answers, readable by the test through the memory API:
+     * the context the frontend reported, the quirks it kept, and whether it
+     * answered the quirks call at all. A frontend that answers correctly
+     * leaves NORMAL (0) here; a declined call leaves -1. */
+    static int32_t probe[3];
+    if (id == RETRO_MEMORY_SYSTEM_RAM) {
+        probe[0] = (int32_t)g_savestate_context;
+        probe[1] = (int32_t)g_quirks_kept;
+        probe[2] = g_quirks_answered ? 1 : 0;
+        return probe;
+    }
+#endif
 #if defined(EZCORE_SYNTH_LEGACY_SRAM)
     if (id == RETRO_MEMORY_SAVE_RAM) return g_legacy_sram;
-#else
+#endif
+#if defined(EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD)
+    if (id == RETRO_MEMORY_SAVE_RAM) return g_cleared_sram;
+#endif
+#if defined(EZCORE_SYNTH_SRAM_RESIZED)
+    if (id == RETRO_MEMORY_SAVE_RAM) return g_resized_sram;
+#endif
+#if !defined(EZCORE_SYNTH_LEGACY_SRAM) && \
+    !defined(EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD) && \
+    !defined(EZCORE_SYNTH_SRAM_RESIZED)
     (void)id;
 #endif
     return NULL;
 }
 size_t retro_get_memory_size(unsigned id) {
+#if defined(EZCORE_SYNTH_THROTTLE)
+    if (id == RETRO_MEMORY_SYSTEM_RAM) return 10 * sizeof(int32_t);
+#endif
+#if defined(EZCORE_SYNTH_QUIRKS)
+    if (id == RETRO_MEMORY_SYSTEM_RAM) return 3 * sizeof(int32_t);
+#endif
 #if defined(EZCORE_SYNTH_LEGACY_SRAM)
     if (id == RETRO_MEMORY_SAVE_RAM) return sizeof(g_legacy_sram);
-#else
+#endif
+#if defined(EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD)
+    if (id == RETRO_MEMORY_SAVE_RAM) return sizeof(g_cleared_sram);
+#endif
+#if defined(EZCORE_SYNTH_SRAM_RESIZED)
+    if (id == RETRO_MEMORY_SAVE_RAM) return g_resized_size;
+#endif
+#if !defined(EZCORE_SYNTH_LEGACY_SRAM) && \
+    !defined(EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD) && \
+    !defined(EZCORE_SYNTH_SRAM_RESIZED)
     (void)id;
 #endif
     return 0;
@@ -305,6 +724,11 @@ void retro_reset(void) {
     g_state.audio_sample_counter = 0;
     g_cheat_reset_seen = false;
     g_cheat_set_seen = false;
+#if defined(EZCORE_SYNTH_RESET_IGNORED)
+    /* A core that accepts the call and does nothing: the play harness's reset
+     * gate must notice that the picture never restarted. */
+    g_state.frame_counter = 1000;
+#endif
 }
 
 /* Only compiled into the EZCORE_SYNTH_ALL_PORTS variant. Reads two buttons
@@ -328,10 +752,37 @@ static uint32_t poll_all_ports(void) {
 #endif
 
 void retro_run(void) {
+    frame_thread = current_thread();
+#if defined(EZCORE_SYNTH_THROTTLE)
+    /* Once per frame, like a core's own frame limiter: it asks how fast the
+     * frontend wants it to run before deciding whether to wait. */
+    ask_throttle();
+#endif
 #if defined(EZCORE_SYNTH_LAZY_SAVE)
     g_serialization_ready = true;
 #endif
     if (input_poll_cb) input_poll_cb();
+
+#ifdef EZCORE_SYNTH_DYNAMIC_AV
+    /* The picture changes mid-session, the way a resolution switch or a
+     * vertical arcade game does. The calls are made once each, at known
+     * frames, so a host that follows them and one that declines them are
+     * told apart by what it reports afterwards. */
+    if (g_state.frame_counter == SYNTH_SWITCH_FRAME) {
+        bool geo, avi, rot, over, refresh;
+        av_calls(&geo, &avi, &rot, &over, &refresh);
+        g_dyn_width = DYN_WIDTH;
+        g_dyn_height = DYN_HEIGHT;
+    } else if (g_state.frame_counter == SYNTH_ASPECT_FRAME) {
+        struct retro_game_geometry geo = {DYN_WIDTH, DYN_HEIGHT, WIDTH, HEIGHT, 1.5f};
+        env_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &geo);
+    } else if (g_state.frame_counter == SYNTH_ROTATE_FRAME) {
+        /* A different value than the first request, so a frontend that keeps
+         * the old one instead of replacing it is caught. */
+        unsigned rotation = 3;
+        env_cb(RETRO_ENVIRONMENT_SET_ROTATION, &rotation);
+    }
+#endif
 
     if (input_state_cb) {
 #if defined(EZCORE_SYNTH_ALL_PORTS)
@@ -348,6 +799,14 @@ void retro_run(void) {
 
 #if defined(EZCORE_SYNTH_LEGACY_SRAM_INPUT)
     if (g_state.button_state) g_legacy_sram[0] = 0x5A;
+#endif
+
+#if defined(EZCORE_SYNTH_FILE_SAVE)
+    /* Count the frames this session ran into the save, with one high bit when
+     * a save was present at load. A restored session therefore writes a
+     * different file from a fresh one that ran the same frames. */
+    g_file_save_written = g_state.frame_counter + 1 +
+                          (g_file_save_loaded ? FILE_SAVE_LOADED_BIT : 0u);
 #endif
 
 #if defined(EZCORE_SYNTH_WRITE_DIRS)
@@ -388,6 +847,25 @@ void retro_run(void) {
     }
 #endif
 
+#if defined(EZCORE_SYNTH_GROWING_SAVE)
+    /* The content mounts on the first input, after the boot size was read. */
+    if (g_state.button_state) g_growing_mounted = true;
+#endif
+#if defined(EZCORE_SYNTH_SRAM_RESIZED)
+    /* The game reads the save region once gameplay starts: the cart type is
+     * detected then and the region shrinks to the cart's real size, the same
+     * buffer with a smaller size, as mGBA's savedata does. The game then
+     * writes its save into the region while the button is held. */
+    if (g_state.button_state) {
+        g_resized_size = 32768;
+        g_resized_sram[0] = 0x44;
+        g_resized_sram[1] = 0x41;
+        g_resized_sram[3] = (unsigned char)g_state.frame_counter;
+    } else if (g_resized_size == 32768) {
+        /* The game's save stays in the cart after the button is released. */
+        g_resized_sram[2] = 0x53;
+    }
+#endif
     g_state.frame_counter++;
 
 #if defined(EZCORE_SYNTH_REQUIRE_DIR)
@@ -430,7 +908,12 @@ void retro_run(void) {
     if (video_cb) {
         static uint32_t frame_buf[FRAME_CAP];
         render_frame(frame_buf);
+#ifdef EZCORE_SYNTH_DYNAMIC_AV
+        video_cb(frame_buf, g_dyn_width, g_dyn_height,
+                 (size_t)g_dyn_width * 4);
+#else
         video_cb(frame_buf, WIDTH, HEIGHT, (size_t)WIDTH * 4);
+#endif
     }
 }
 
@@ -444,7 +927,13 @@ size_t retro_serialize_size(void) {
     /* A core whose size is unavailable before the first frame. */
     if (!g_serialization_ready) return 0;
 #endif
+#if defined(EZCORE_SYNTH_GROWING_SAVE)
+    /* Before the content mounts the size is the engine state alone; after,
+     * it carries the content's tail too. */
+    return sizeof(g_state) + (g_growing_mounted ? SYNTH_GROWING_SAVE_TAIL : 0);
+#else
     return sizeof(g_state);
+#endif
 #endif
 }
 
@@ -455,7 +944,17 @@ bool retro_serialize(void *data, size_t size) {
     (void)data; (void)size;
     return false;
 #else
+#if defined(EZCORE_SYNTH_GROWING_SAVE)
+    /* A short buffer is refused the way DOSBox-pure refuses it; the bytes it
+     * writes carry the engine state followed by the mounted content's tail. */
+    size_t need = sizeof(g_state) + (g_growing_mounted ? SYNTH_GROWING_SAVE_TAIL : 0);
+    if (size < need) return false;
+    if (g_growing_mounted)
+        memcpy((unsigned char *)data + sizeof(g_state), g_growing_tail,
+               SYNTH_GROWING_SAVE_TAIL);
+#else
     if (size < sizeof(g_state)) return false;
+#endif
     memcpy(data, &g_state, sizeof(g_state));
     return true;
 #endif

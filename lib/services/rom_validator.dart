@@ -35,7 +35,8 @@ class RomIdentity {
 ///    accept iff the file looks like text — a real one *is* text; a
 ///    binary file wearing the extension is an impostor.
 /// 3. Reject files that are too small to be a real ROM (< 512 bytes).
-/// 4. Reject files that are too large to be a ROM (> 512 MB).
+/// 4. Reject files that are too large for their format (see
+///    [RomValidator.maxContentBytes]).
 /// 5. Reject files that are mostly text (READMEs, licenses, notes).
 /// 6. Identify ambiguous content from its bytes (Nintendo/SEGA/N64
 ///    headers, Wii vs Doom WAD magic, DOS vs Windows executables, raw CD
@@ -51,8 +52,49 @@ class RomValidator {
   /// Minimum plausible ROM size in bytes (512 bytes).
   static const minRomSize = 512;
 
-  /// Maximum plausible ROM size in bytes (512 MB).
+  /// Maximum size in bytes for cartridge and descriptor formats (512 MB).
+  ///
+  /// A cartridge is small by nature; a descriptor (cue, gdi, m3u, ccd,
+  /// lst, scummvm, bat) is a few lines of text. This is also the default
+  /// for an extension the catalog does not know.
   static const maxRomSize = 512 * 1024 * 1024;
+
+  /// Maximum size in bytes for one disc or container image (8 GiB).
+  ///
+  /// A full disc is far larger than any cartridge: a dual-layer DVD image
+  /// is over 8 GB, a GameCube image 1.4 GB, a Wii image 4.7 GB. The cap
+  /// stays finite so a runaway file (a mis-selected disk image, a log
+  /// grown unbounded) is still refused, but it is above what the disc
+  /// systems produce.
+  static const maxDiscImageSize = 8 * 1024 * 1024 * 1024;
+
+  /// Extensions whose real content is a disc or container image larger
+  /// than a cartridge: every format a bundled disc-system core claims
+  /// (ISO/CHD/CSO/GCM/CDI/IMG/WBFS/RVZ/MDF/NRG/ZSO/ISZ/PBP/DOL/ELF/PRX
+  /// and the raw `.bin` tracks), plus `zip`, which a disc core also opens
+  /// (a compressed Dreamcast or CD image easily passes 512 MiB).
+  static const _discImageExtensions = {
+    'iso', 'chd', 'cso', 'ciso', 'gcm', 'cdi', 'img', 'wbfs', 'rvz',
+    'mdf', 'nrg', 'zso', 'isz', 'dump', 'pbp', 'dol', 'elf', 'prx',
+    'bin', 'zip',
+  };
+
+  /// The largest file [extension] may have, in bytes.
+  ///
+  /// Per format, not one cap for everything: a disc image gets
+  /// [maxDiscImageSize], everything else [maxRomSize].
+  static int maxContentBytes(String extension) =>
+      _discImageExtensions.contains(extension.toLowerCase())
+          ? maxDiscImageSize
+          : maxRomSize;
+
+  /// A limit as the short label a person reads (512 MB, 8 GB).
+  static String _limitLabel(int bytes) {
+    const mib = 1024 * 1024;
+    return bytes % (1024 * mib) == 0
+        ? '${bytes ~/ (1024 * mib)} GB'
+        : '${bytes ~/ mib} MB';
+  }
 
   /// Head window read for classification. Must cover the deepest magic
   /// offset in the table (ISO9660 PVD at 0x8000, Sega "TMR SEGA" at
@@ -301,6 +343,12 @@ class RomValidator {
     }
 
     final ext = extension.toLowerCase();
+    final limit = maxContentBytes(ext);
+    if (size > limit) {
+      return RomIdentity(
+          rejectReason:
+              'File is too large for .$ext (${_limitLabel(limit)} limit)');
+    }
 
     // Read enough of the head to cover every magic offset in the table
     // (ISO9660 PVD at 0x8000, Sega header at 0x7FF0) plus the text
@@ -317,7 +365,6 @@ class RomValidator {
     // Text-by-spec formats: a real cue/playlist/descriptor/launcher IS
     // text — accept it; reject binary impostors (inverse gate).
     if (_textBySpec.contains(ext)) {
-      if (size > maxRomSize) return invalid;
       if (!looksText) return invalid;
       if (ext == 'cue') {
         // A cue sheet names its tracks; the track's first sectors carry
@@ -330,7 +377,7 @@ class RomValidator {
     }
 
     // Size and text gates apply to every binary format.
-    if (size < minRomSize || size > maxRomSize || looksText) return invalid;
+    if (size < minRomSize || looksText) return invalid;
 
     // Content identification for ambiguous extensions. Branches that can
     // decide immediately return; the rest record a detected system and

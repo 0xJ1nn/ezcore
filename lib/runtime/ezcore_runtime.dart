@@ -5,6 +5,50 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:convert';
 
+/// Serialization quirks a core can declare (libretro's
+/// RETRO_SERIALIZATION_QUIRK_*). The runtime keeps the ones a disk-writing
+/// host can honour and clears the rest, so only [incomplete],
+/// [mustInitialize], [coreVariableSize] and [frontVariableSize] can ever be
+/// reported; the other three are listed because a frontend has to recognise
+/// them to explain why a state cannot be exported.
+abstract final class SaveStateQuirk {
+  /// The state is usable for save and load, but not frame-exact (netplay,
+  /// rewind) -- a warning, not a refusal.
+  static const int incomplete = 1 << 0;
+  static const int mustInitialize = 1 << 1;
+  static const int coreVariableSize = 1 << 2;
+  static const int frontVariableSize = 1 << 3;
+
+  /// These three can never be exported to a file that a later session loads:
+  /// the state only makes sense in the session, byte order or platform that
+  /// wrote it.
+  static const int singleSession = 1 << 4;
+  static const int endianDependent = 1 << 5;
+  static const int platformDependent = 1 << 6;
+
+  /// The quirks that make a state unfit to write to disk and load later.
+  /// A frontend refuses to save when any of these is set, because the bytes
+  /// would come back as corruption in another session or on another machine.
+  static const int notExportable =
+      singleSession | endianDependent | platformDependent;
+
+  /// Whether a state carrying [flags] can be stored and loaded later. The
+  /// other quirks (incomplete, must-initialize, variable size) describe a
+  /// state that is still valid to save, so they never refuse one.
+  static bool exportable(int flags) => (flags & notExportable) == 0;
+}
+
+/// What a state is taken for, as answered to the core through
+/// RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT. The app only ever takes
+/// [normal] states (written to disk, loaded later); the others exist so a
+/// value the runtime should never answer can be named in a test.
+abstract final class SaveStateContext {
+  static const int normal = 0;
+  static const int runaheadSameInstance = 1;
+  static const int runaheadSameBinary = 2;
+  static const int rollbackNetplay = 3;
+}
+
 /// Dart FFI binding over `runtime/build/libezcore_runtime.dylib` (ABI v1).
 ///
 /// Resolution order for the runtime library (desktop dev only):
@@ -95,6 +139,16 @@ class EzCoreRuntime {
           'ezcore_sample_rate',
         )
         .asFunction<double Function(Pointer<Void>)>();
+    // Optional: a runtime built before rotation was followed simply loads.
+    try {
+      _rotation = _lib
+          .lookup<NativeFunction<Uint32 Function(Pointer<Void>)>>(
+            'ezcore_rotation',
+          )
+          .asFunction<int Function(Pointer<Void>)>();
+    } on Object {
+      _rotation = null;
+    }
     _loadGame = _lib
         .lookup<
           NativeFunction<
@@ -104,6 +158,19 @@ class EzCoreRuntime {
         .asFunction<
           bool Function(Pointer<Void>, Pointer<Uint8>, Pointer<Uint8>, int)
         >();
+    // Optional: a runtime built before the mapping entry point still loads
+    // content, through the copying path.
+    try {
+      _loadGameFromFile = _lib
+          .lookup<
+            NativeFunction<
+              Bool Function(Pointer<Void>, Pointer<Uint8>, IntPtr)
+            >
+          >('ezcore_load_game_from_file')
+          .asFunction<bool Function(Pointer<Void>, Pointer<Uint8>, int)>();
+    } on Object {
+      _loadGameFromFile = null;
+    }
     _runFrame = _lib
         .lookup<NativeFunction<Void Function(Pointer<Void>)>>(
           'ezcore_run_frame',
@@ -176,6 +243,19 @@ class EzCoreRuntime {
           'ezcore_set_dirs',
         )
         .asFunction<void Function(Pointer<Uint8>, Pointer<Uint8>)>();
+    _setLanguage = _lib
+        .lookup<NativeFunction<Void Function(Uint32)>>('ezcore_set_language')
+        .asFunction<void Function(int)>();
+    _setUsername = _lib
+        .lookup<NativeFunction<Void Function(Pointer<Uint8>)>>(
+          'ezcore_set_username',
+        )
+        .asFunction<void Function(Pointer<Uint8>)>();
+    _serializationFlags = _lib
+        .lookup<NativeFunction<Uint64 Function(Pointer<Void>)>>(
+          'ezcore_serialization_flags',
+        )
+        .asFunction<int Function(Pointer<Void>)>();
     _serializeSize = _lib
         .lookup<NativeFunction<IntPtr Function(Pointer<Void>)>>(
           'ezcore_serialize_size',
@@ -267,6 +347,16 @@ class EzCoreRuntime {
             Pointer<Pointer<Uint8>>,
           )
         >();
+    _coreOptionVisible = _lib
+        .lookup<NativeFunction<Bool Function(Pointer<Void>, Uint32)>>(
+          'ezcore_get_core_option_visible',
+        )
+        .asFunction<bool Function(Pointer<Void>, int)>();
+    _updateCoreOptionDisplay = _lib
+        .lookup<NativeFunction<Bool Function(Pointer<Void>)>>(
+          'ezcore_update_core_option_display',
+        )
+        .asFunction<bool Function(Pointer<Void>)>();
     _setCoreOption = _lib
         .lookup<
           NativeFunction<
@@ -276,6 +366,11 @@ class EzCoreRuntime {
         .asFunction<
           bool Function(Pointer<Void>, Pointer<Uint8>, Pointer<Uint8>)
         >();
+    _setThrottle = _lib
+        .lookup<
+          NativeFunction<Void Function(Pointer<Void>, Uint32, Float)>
+        >('ezcore_set_throttle')
+        .asFunction<void Function(Pointer<Void>, int, double)>();
     _inputDescriptorCount = _lib
         .lookup<NativeFunction<Uint32 Function(Pointer<Void>)>>(
           'ezcore_get_input_descriptor_count',
@@ -381,8 +476,10 @@ class EzCoreRuntime {
   )
   _geometry;
   late final double Function(Pointer<Void>) _sampleRate;
+  int Function(Pointer<Void>)? _rotation;
   late final bool Function(Pointer<Void>, Pointer<Uint8>, Pointer<Uint8>, int)
   _loadGame;
+  bool Function(Pointer<Void>, Pointer<Uint8>, int)? _loadGameFromFile;
   late final void Function(Pointer<Void>) _runFrame;
   late final Pointer<Uint32> Function(
     Pointer<Void>,
@@ -400,6 +497,9 @@ class EzCoreRuntime {
   late final void Function(Pointer<Void>) _cheatReset;
   late final bool Function(Pointer<Void>, int, bool, Pointer<Uint8>) _cheatSet;
   late final void Function(Pointer<Uint8>, Pointer<Uint8>) _setDirs;
+  late final void Function(int) _setLanguage;
+  late final void Function(Pointer<Uint8>) _setUsername;
+  late final int Function(Pointer<Void>) _serializationFlags;
   late final int Function(Pointer<Void>) _serializeSize;
   late final bool Function(Pointer<Void>, Pointer<Uint8>, int) _serialize;
   late final bool Function(Pointer<Void>, Pointer<Uint8>, int) _unserialize;
@@ -421,8 +521,11 @@ class EzCoreRuntime {
     Pointer<Pointer<Uint8>>,
   )
   _getCoreOption;
+  late final bool Function(Pointer<Void>, int) _coreOptionVisible;
+  late final bool Function(Pointer<Void>) _updateCoreOptionDisplay;
   late final bool Function(Pointer<Void>, Pointer<Uint8>, Pointer<Uint8>)
   _setCoreOption;
+  late final void Function(Pointer<Void>, int, double) _setThrottle;
   late final int Function(Pointer<Void>) _inputDescriptorCount;
   late final bool Function(
     Pointer<Void>,
@@ -493,6 +596,10 @@ class EzCoreRuntime {
 
   double sampleRate(Pointer<Void> session) => _sampleRate(session);
 
+  /// Quarter turns counter-clockwise the core asked the display for, or 0
+  /// when the runtime predates rotation support.
+  int rotation(Pointer<Void> session) => _rotation?.call(session) ?? 0;
+
   bool loadGame(Pointer<Void> session, String romPath, Uint8List data) {
     final pathPtr = _toNativeUtf8(romPath);
     final dataPtr = _allocBytes(data.length);
@@ -502,6 +609,39 @@ class EzCoreRuntime {
     } finally {
       _free(pathPtr);
       _free(dataPtr);
+    }
+  }
+
+  /// Loads content without a byte copy: [dataPtr] is the caller's native
+  /// buffer of [size] bytes, or null for a core that reads the file itself
+  /// (`need_fullpath`) and needs only [romPath].
+  bool loadGameFromBuffer(
+    Pointer<Void> session,
+    String romPath,
+    Pointer<Uint8>? dataPtr,
+    int size,
+  ) {
+    final pathPtr = _toNativeUtf8(romPath);
+    try {
+      return _loadGame(session, pathPtr, dataPtr ?? nullptr, size);
+    } finally {
+      _free(pathPtr);
+    }
+  }
+
+  /// Loads content from [path] without reading it into the app: the runtime
+  /// maps the file and hands the core a view of it, so a multi-gigabyte disc
+  /// image costs the pages the core touches, not its size. Returns null when
+  /// the runtime has no mapping entry point (an older build), so the caller
+  /// can fall back.
+  bool? loadGameFromFile(Pointer<Void> session, String path) {
+    final load = _loadGameFromFile;
+    if (load == null) return null;
+    final pathPtr = _toNativeUtf8(path);
+    try {
+      return load(session, pathPtr, 0);
+    } finally {
+      _free(pathPtr);
     }
   }
 
@@ -526,6 +666,19 @@ class EzCoreRuntime {
     } finally {
       _free(sysPtr);
       _free(savePtr);
+    }
+  }
+
+  /// The language a game's text should be in, as libretro's RETRO_LANGUAGE_*.
+  void setLanguage(int language) => _setLanguage(language);
+
+  /// The player's name, for games that ask. Empty gives none.
+  void setUsername(String name) {
+    final ptr = _toNativeUtf8(name);
+    try {
+      _setUsername(ptr);
+    } finally {
+      _free(ptr);
     }
   }
 
@@ -633,13 +786,15 @@ class EzCoreRuntime {
     return _coreOptionCount(session);
   }
 
-  /// Core option at [index] as (key, defaultValue, value), or null when the
-  /// index is out of range. The strings are runtime-owned copies, valid until
-  /// the next SET_CORE_OPTIONS* call or session unload.
-  ({String key, String defaultValue, String value})? coreOption(
-    Pointer<Void> session,
-    int index,
-  ) {
+  /// Core option at [index] as (key, defaultValue, value, visible), or null
+  /// when the index is out of range. The strings are runtime-owned copies,
+  /// valid until the next SET_CORE_OPTIONS* call or session unload.
+  ///
+  /// [visible] is what the core currently wants shown; it starts true and
+  /// changes when the core hides or shows the option by context. Call
+  /// [updateCoreOptionDisplay] first if a value just changed.
+  ({String key, String defaultValue, String value, bool visible})?
+  coreOption(Pointer<Void> session, int index) {
     final keyPtr = _allocBytes(sizeOf<IntPtr>()).cast<Pointer<Uint8>>();
     final defaultValuePtr = _allocBytes(
       sizeOf<IntPtr>(),
@@ -653,6 +808,7 @@ class EzCoreRuntime {
         key: _fromNativeUtf8(keyPtr.value),
         defaultValue: _fromNativeUtf8(defaultValuePtr.value),
         value: _fromNativeUtf8(valuePtr.value),
+        visible: _coreOptionVisible(session, index),
       );
     } finally {
       _free(keyPtr);
@@ -660,6 +816,12 @@ class EzCoreRuntime {
       _free(valuePtr);
     }
   }
+
+  /// Runs the core's visibility callback, if it registered one, so options it
+  /// hides by context are re-evaluated after a value changed. Returns true
+  /// when the core reports a visibility change.
+  bool updateCoreOptionDisplay(Pointer<Void> session) =>
+      _updateCoreOptionDisplay(session);
 
   /// Sets the current value of a core option by key. The [value] is
   /// deep-copied into runtime memory; the caller's string may be reused.
@@ -674,6 +836,13 @@ class EzCoreRuntime {
       _free(valuePtr);
     }
   }
+
+  /// Sets the speed the core is told the session runs at, so a core with its
+  /// own frame limiter (the DOS core) follows the frontend's fast-forward and
+  /// slow motion instead of cancelling them. [mode] is libretro's
+  /// RETRO_THROTTLE_* and [rate] the frames per second aimed for.
+  void setThrottle(Pointer<Void> session, int mode, double rate) =>
+      _setThrottle(session, mode, rate);
 
   /// Number of input descriptors registered via
   /// RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS.
@@ -831,6 +1000,14 @@ class EzCoreRuntime {
   /// at all. A core that reports 0 has no save states (the LCD-handheld core
   /// is one); the UI must not offer what can never work.
   int serializeSize(Pointer<Void> session) => _serializeSize(session);
+
+  /// Serialization quirks the core declared and this host kept, as
+  /// [SaveStateQuirk] bits. A state carrying [SaveStateQuirk.singleSession],
+  /// [SaveStateQuirk.endianDependent] or [SaveStateQuirk.platformDependent]
+  /// cannot be written to disk and loaded later, so the player must refuse to
+  /// save it instead of storing bytes that would load as corruption.
+  int serializationFlags(Pointer<Void> session) =>
+      _serializationFlags(session);
 
   /// Captures a save state via the runtime. Null when the core has no
   /// content loaded or omits serialization. Bytes are opaque to the

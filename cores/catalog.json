@@ -79,21 +79,21 @@
       "fig",
       "zip"
     ],
-    "homepage": "https://github.com/libretro/bsnes-mercury",
+    "homepage": "https://github.com/bsnes-emu/bsnes",
     "id": "bsnes",
     "license": "GPL-3.0-only",
-    "license_url": "https://github.com/libretro/bsnes-mercury/blob/master/LICENSE",
-    "name": "bsnes Mercury",
+    "license_url": "https://github.com/bsnes-emu/bsnes/blob/master/LICENSE.txt",
+    "name": "SuperBit",
     "provenance": {
-      "built_from": "https://github.com/libretro/bsnes-mercury",
+      "built_from": "https://github.com/bsnes-emu/bsnes",
       "relationship": "independent build of upstream source; not affiliated with, endorsed by, or supported by the upstream project",
       "upstream_license": "GPL-3.0-only"
     },
     "systems": [
       "snes"
     ],
-    "upstream": "libretro/bsnes-mercury",
-    "version": "0+git.79d7f9d"
+    "upstream": "bsnes-emu/bsnes",
+    "version": "115"
   },
   "cardcon": {
     "artifacts": {
@@ -428,6 +428,53 @@
     ],
     "upstream": "libretro/gw-libretro (LCD handheld emulator)",
     "version": "1.6.3"
+  },
+  "hexdrive": {
+    "artifacts": {},
+    "bios_files": [],
+    "bios_notes": "Mega CD content needs the user's Mega CD BIOS files in the system folder; plain cartridges do not.",
+    "bios_required": false,
+    "cheat_families": [],
+    "cheats_supported": false,
+    "delivery": {
+      "android": "absent",
+      "ios": "absent",
+      "linux": "absent",
+      "macos": "absent",
+      "windows": "absent"
+    },
+    "execution": {
+      "android": "interpreter",
+      "ios": "interpreter",
+      "linux": "interpreter",
+      "macos": "interpreter",
+      "windows": "interpreter"
+    },
+    "extensions": [
+      "bin",
+      "md",
+      "gen",
+      "cue",
+      "iso",
+      "chd",
+      "zip"
+    ],
+    "homepage": "https://github.com/Clownacy/clownmdemu-libretro",
+    "id": "hexdrive",
+    "license": "AGPL-3.0-or-later",
+    "license_url": "https://github.com/Clownacy/clownmdemu-libretro/blob/master/LICENCE.txt",
+    "name": "HexDrive",
+    "provenance": {
+      "built_from": "https://github.com/Clownacy/clownmdemu-libretro",
+      "relationship": "independent build of upstream source; not affiliated with, endorsed by, or supported by the upstream project",
+      "upstream_license": "AGPL-3.0-or-later"
+    },
+    "systems": [
+      "genesis",
+      "segacd"
+    ],
+    "upstream": "Clownacy/clownmdemu-libretro",
+    "version": "1.6.13.1"
   },
   "joystick": {
     "artifacts": {
@@ -1014,5 +1061,53 @@
     ],
     "upstream": "libretro/beetle-saturn-libretro",
     "version": "1.32.1"
+  },
+  "zigzag": {
+    "artifacts": {},
+    "bios_files": [],
+    "bios_notes": "The Master System BIOS is optional: games boot without it, and it is only used for its boot screen and compatibility. User-supplied.",
+    "bios_required": false,
+    "cheat_families": [],
+    "cheats_supported": false,
+    "delivery": {
+      "android": "absent",
+      "ios": "absent",
+      "linux": "absent",
+      "macos": "absent",
+      "windows": "absent"
+    },
+    "execution": {
+      "android": "interpreter",
+      "ios": "interpreter",
+      "linux": "interpreter",
+      "macos": "interpreter",
+      "windows": "interpreter"
+    },
+    "extensions": [
+      "sms",
+      "gg",
+      "sg",
+      "mv",
+      "bin",
+      "rom",
+      "zip"
+    ],
+    "homepage": "https://github.com/drhelius/Gearsystem",
+    "id": "zigzag",
+    "license": "GPL-3.0-only",
+    "license_url": "https://github.com/drhelius/Gearsystem/blob/master/LICENSE",
+    "name": "ZigZag",
+    "provenance": {
+      "built_from": "https://github.com/drhelius/Gearsystem",
+      "relationship": "independent build of upstream source; not affiliated with, endorsed by, or supported by the upstream project",
+      "upstream_license": "GPL-3.0-only"
+    },
+    "systems": [
+      "sms",
+      "gg",
+      "sg1000"
+    ],
+    "upstream": "drhelius/Gearsystem",
+    "version": "3.9.28"
   }
 }

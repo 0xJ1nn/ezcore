@@ -25,6 +25,7 @@
 
 #include "dynload.h"
 #include "ezcore_audio_internal.h"
+#include "ezcore_content_map.h"
 #include "ezcore_file_replace.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -33,6 +34,8 @@
 #if defined(_WIN32)
 #include <direct.h>
 #else
+#include <dirent.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -54,6 +57,7 @@ struct ezcore_core_option {
   char **values;        /* NULL-terminated array of deep-copied values */
   char **labels;        /* parallel array of labels (may hold NULL)    */
   unsigned num_values;  /* non-NULL entries in values/labels            */
+  bool visible;         /* hidden by SET_CORE_OPTIONS_DISPLAY?          */
 };
 
 /* A deep-copied retro_input_descriptor. */
@@ -96,6 +100,27 @@ static char *ezcore_strdup(const char *s) {
   char *copy = (char *)malloc(len + 1);
   if (copy) memcpy(copy, s, len + 1);
   return copy;
+}
+
+/* Frees one option array, including every string it owns. */
+static void free_option_array(struct ezcore_core_option *options,
+                              unsigned count) {
+  for (unsigned i = 0; i < count; i++) {
+    struct ezcore_core_option *co = &options[i];
+    free(co->key);
+    free(co->desc);
+    free(co->value);
+    free(co->default_value);
+    if (co->values) {
+      for (unsigned j = 0; j < co->num_values; j++) free(co->values[j]);
+      free(co->values);
+    }
+    if (co->labels) {
+      for (unsigned j = 0; j < co->num_values; j++) free(co->labels[j]);
+      free(co->labels);
+    }
+  }
+  free(options);
 }
 
 struct ezcore_session {
@@ -149,14 +174,60 @@ struct ezcore_session {
    * location and the save directory in ezcore_load_game. Empty means no
    * persistence (no save directory, or content loaded without a path). */
   char save_path[1024];
+  /* The per-game save directory handed to the core (GET_SAVE_DIRECTORY).
+   * Cores that save by file -- most SNES cores write <game>.srm there and
+   * return no SAVE_RAM memory -- put their files in it, so it is one folder
+   * per game inside the host's save location, and its files are backed up
+   * exactly like the memory-interface save above. */
+  char game_save_dir[1024];
+  /* What the core told us through SET_SERIALIZATION_QUIRKS, as flags it
+   * asked for that this host can honour or must refuse. See
+   * ezcore_serialization_flags. */
+  uint64_t serialization_quirks;
   bool game_loaded;
   bool inited;
+  /* --- Live AV record, kept while a game runs ---
+   * What the picture and the sound are now, which is not what the core
+   * reported at load: a core may switch resolution, aspect, frame rate or
+   * orientation at any frame. base_* and fps start from
+   * retro_get_system_av_info and are replaced by SET_GEOMETRY and
+   * SET_SYSTEM_AV_INFO; aspect_ratio is the announced ratio, or width/height
+   * when the core announced none; rotation is SET_ROTATION's quarter turns.
+   * Answers to the core's own queries are recorded beside them so a
+   * frontend test can see what the core was told. */
+  unsigned base_w, base_h;
+  double fps;
+  double aspect_ratio;
+  double sample_rate;
+  unsigned rotation;
+  ezcore_av_query_answers av_answers;
+  bool av_answers_recorded;
+  /* The speed the frontend runs this session at, answered to
+   * GET_FASTFORWARDING and GET_THROTTLE_STATE, and what the core last learned
+   * from each. Written by the host (the run loop applies its controls on the
+   * thread that runs frames), read by the core inside retro_run. */
+  ezcore_throttle_state throttle;
+  bool fastforward_answered;
+  bool fastforward_answer;
+  bool throttle_answered;
+  /* What the last GET_THROTTLE_STATE was answered, kept separately from
+   * `throttle` because the core sees the state at the moment it asked, and a
+   * later speed change must not rewrite the record of that answer. */
+  ezcore_throttle_state throttle_answer;
+  /* Content mapped from disk by ezcore_load_game_from_file, kept until
+   * unload because the core may hold pointers into it for the session. */
+  struct ezcore_content_map *content_map;
   /* --- Core options & capability surface (host-owned deep copies) --- */
   struct ezcore_core_option *core_options;
   unsigned num_core_options;
   /* Raised when the host changes an option value; consumed (cleared) by the
    * core's next RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE. */
   bool core_options_dirty;
+  /* The core's own visibility callback (SET_CORE_OPTIONS_UPDATE_DISPLAY_
+   * CALLBACK). The core re-hides or re-shows options by calling back into
+   * env_cb with SET_CORE_OPTIONS_DISPLAY; the host calls it after a value
+   * changes and after the game loads, as libretro.h describes. */
+  retro_core_options_update_display_callback_t options_update_display;
   struct ezcore_input_desc *input_descs;
   unsigned num_input_descs;
   struct ezcore_controller_port *controller_ports;
@@ -194,7 +265,13 @@ static ezcore_session *g_active = NULL;
 /* ---- environment / callbacks (minimal v0 set; extended per TODO) ---- */
 
 static char g_system_dir[1024] = {0};
+/* The host's save location, as configured by ezcore_set_dirs, and a scratch
+ * copy of the answer last given to a core. They are separate on purpose: a
+ * core's GET_SAVE_DIRECTORY answer is per game, and writing it back over the
+ * configured location would make every later game's save land in the first
+ * game's folder. */
 static char g_save_dir[1024] = {0};
+static char g_save_answer[1024] = {0};
 
 /* Rate the host's audio device runs at, in Hz. This is what a core is told
  * when it asks for the frontend's target rate, so it can resample its own
@@ -208,6 +285,24 @@ static char g_save_dir[1024] = {0};
  * the core then resamples to something a device will actually open. */
 #define EZCORE_DEFAULT_TARGET_SAMPLE_RATE 48000u
 static uint32_t g_target_sample_rate = EZCORE_DEFAULT_TARGET_SAMPLE_RATE;
+
+/* The player's identity, answered to GET_LANGUAGE and GET_USERNAME. A game
+ * that asks for the language picks its text, and one that asks for a name
+ * greets the player by it. The host sets both from its own settings; until
+ * then, English and an empty name, which is what a core gets when nobody
+ * answers at all -- except that it is answered, so the core does not log a
+ * missing feature.
+ *
+ * The language is libretro's RETRO_LANGUAGE_* id, not a locale tag, because
+ * that is the enum a core switches on. */
+static unsigned g_language = 0; /* RETRO_LANGUAGE_ENGLISH */
+static char g_username[64] = {0};
+
+void ezcore_set_language(unsigned language) { g_language = language; }
+void ezcore_set_username(const char *name) {
+  if (!name) name = "";
+  snprintf(g_username, sizeof(g_username), "%s", name);
+}
 
 /* ---- GPU shims handed to the core through retro_hw_render_callback ----
  *
@@ -425,6 +520,65 @@ static void ezcore_save_path_for(char *out, size_t out_len, const char *rom_path
   if (n < 0 || (size_t)n >= out_len) out[0] = '\0';
 }
 
+/* Creates one directory and its parents. Returns false when the path exists
+ * as a file, or cannot be created for want of permission. */
+static bool ezcore_make_dirs(const char *path) {
+  if (!path[0]) return false;
+  char buf[1200];
+  int n = snprintf(buf, sizeof(buf), "%s", path);
+  if (n < 0 || (size_t)n >= sizeof(buf)) return false;
+  for (char *p = buf + 1; *p; p++) {
+    if (*p != '/' && *p != '\\') continue;
+    char sep = *p;
+    *p = '\0';
+#if defined(_WIN32)
+    _mkdir(buf);
+#else
+    mkdir(buf, 0755);
+#endif
+    *p = sep;
+  }
+#if defined(_WIN32)
+  _mkdir(buf);
+#else
+  mkdir(buf, 0755);
+#endif
+  /* Existing is success: callers only care that the folder is there. */
+#if defined(_WIN32)
+  struct _stat st;
+  return _stat(buf, &st) == 0 && (st.st_mode & _S_IFDIR);
+#else
+  struct stat st;
+  return stat(buf, &st) == 0 && S_ISDIR(st.st_mode);
+#endif
+}
+
+/* The save directory a core is given: one folder per game inside the host's
+ * save location, named after the content the same way its battery file is.
+ * Cores that save by file (the SNES core writes <game>.srm) put everything
+ * there, so two games never share a file name and the whole folder is what a
+ * backup copies. Empty when no save directory is configured, which leaves
+ * GET_SAVE_DIRECTORY answering with the working directory, as before. */
+static void ezcore_game_save_dir_for(char *out, size_t out_len,
+                                     const char *rom_path) {
+  out[0] = '\0';
+  if (!rom_path || !rom_path[0] || !g_save_dir[0]) return;
+  const char *base = rom_path;
+  for (const char *p = rom_path; *p; p++)
+    if (*p == '/' || *p == '\\') base = p + 1;
+  if (!base[0]) return;
+  size_t stem = strlen(base);
+  for (size_t i = stem; i > 0; i--) {
+    if (base[i - 1] == '.') {
+      if (i > 1) stem = i - 1;
+      break;
+    }
+  }
+  if (stem > 200) stem = 200;
+  int n = snprintf(out, out_len, "%s/%.*s", g_save_dir, (int)stem, base);
+  if (n < 0 || (size_t)n >= out_len) out[0] = '\0';
+}
+
 /* The session's battery-backed region, through whichever interface the core
  * offers: the legacy pair is the documented battery path, and a core that
  * only flags a memory descriptor keeps its save there instead. Callers own
@@ -463,10 +617,17 @@ static void ezcore_battery_restore(ezcore_session *s, const char *path) {
   if (!f) return; /* no save yet: the first run of this content */
   unsigned char *buf = (unsigned char *)malloc(n);
   size_t got = buf ? fread(buf, 1, n, f) : 0;
-  bool exact = buf && got == n && fgetc(f) == EOF;
+  bool at_end = buf && fgetc(f) == EOF;
   fclose(f);
-  if (exact)
+  /* A shorter file is the same save written before the core detected its
+   * cart type: mGBA answers 1M of flash until the game reads the save
+   * region, then the cart's real 32K. Restore it at the start of the region
+   * and leave the rest at the core's erased fill; a file longer than the
+   * region is a different cart revision and is still refused. */
+  if (at_end && got == n)
     memcpy(p, buf, n);
+  else if (at_end && got > 0 && got < n)
+    memcpy(p, buf, got);
   else if (buf)
     emit_log(2, "[ezcore] ignoring battery save with the wrong size: %s\n", path);
   free(buf);
@@ -496,26 +657,270 @@ static void ezcore_battery_write(const char *path, const unsigned char *data,
   }
 }
 
+/* ---- File-based battery saves ------------------------------------------
+ *
+ * Some cores keep no SAVE_RAM region at all: they answer GET_SAVE_DIRECTORY
+ * and write their own save file into it (<game>.srm is the usual name). The
+ * frontend cannot see those bytes in memory, so the folder is what it backs
+ * up: when the core unloads, every file it left there is packed into the
+ * host's battery file, and before the next load that file is unpacked back.
+ *
+ * A packed file is a plain sequence of records -- a 32-bit name length, the
+ * name, a 64-bit size, the bytes -- little-endian, so the archive can be
+ * inspected without this code. Anything that does not parse exactly to the
+ * end is ignored whole: a damaged archive must never leave a half save.
+ */
+
+#define EZCORE_SAVE_ARCHIVE_MAX (16u * 1024u * 1024u)
+/* One archive holds a save folder, not a file system: 64 members is already
+ * generous for a core that writes its srm plus a config. */
+#define EZCORE_SAVE_ARCHIVE_MEMBERS 64
+#define EZCORE_SAVE_NAME_MAX 200
+
+typedef struct {
+  char name[EZCORE_SAVE_NAME_MAX + 1];
+  unsigned char *data;
+  size_t len;
+} save_member;
+
+static bool read_exact(FILE *f, void *buf, size_t len) {
+  return len == 0 || fread(buf, 1, len, f) == len;
+}
+
+static bool write_exact(FILE *f, const void *buf, size_t len) {
+  return len == 0 || fwrite(buf, 1, len, f) == len;
+}
+
+/* Little-endian on every target, so an archive written on one platform
+ * reads on another -- the same reason save states themselves are portable. */
+static bool write_u32(FILE *f, uint32_t v) {
+  unsigned char b[4] = {(unsigned char)v, (unsigned char)(v >> 8),
+                       (unsigned char)(v >> 16), (unsigned char)(v >> 24)};
+  return write_exact(f, b, 4);
+}
+
+static bool write_u64(FILE *f, uint64_t v) {
+  unsigned char b[8];
+  for (int i = 0; i < 8; i++) b[i] = (unsigned char)(v >> (8 * i));
+  return write_exact(f, b, 8);
+}
+
+static bool read_u32(FILE *f, uint32_t *v) {
+  unsigned char b[4];
+  if (!read_exact(f, b, 4)) return false;
+  *v = (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) |
+       ((uint32_t)b[3] << 24);
+  return true;
+}
+
+static bool read_u64(FILE *f, uint64_t *v) {
+  unsigned char b[8];
+  if (!read_exact(f, b, 8)) return false;
+  *v = 0;
+  for (int i = 7; i >= 0; i--) *v = (*v << 8) | b[i];
+  return true;
+}
+
+static void free_members(save_member *m, unsigned count) {
+  for (unsigned i = 0; i < count; i++) free(m[i].data);
+}
+
+/* Reads one archive into memory. False on any malformed record, a member
+ * larger than the ceiling, or trailing bytes after the last member -- an
+ * archive this function did not write is not one to trust with a save. */
+static bool read_archive(const char *archive, save_member *out, unsigned *count) {
+  FILE *f = fopen(archive, "rb");
+  if (!f) return false;
+  unsigned n = 0;
+  bool ok = true;
+  uint64_t total = 0;
+  while (ok) {
+    uint32_t name_len = 0;
+    if (!read_u32(f, &name_len)) {
+      ok = feof(f) != 0; /* a clean end; a short read mid-record is not */
+      break;
+    }
+    if (name_len == 0 || name_len > EZCORE_SAVE_NAME_MAX ||
+        n >= EZCORE_SAVE_ARCHIVE_MEMBERS) {
+      ok = false;
+      break;
+    }
+    if (!read_exact(f, out[n].name, name_len)) { ok = false; break; }
+    out[n].name[name_len] = '\0';
+    if (strchr(out[n].name, '/') || strchr(out[n].name, '\\') ||
+        !strcmp(out[n].name, ".") || !strcmp(out[n].name, "..")) {
+      ok = false;
+      break;
+    }
+    uint64_t size = 0;
+    if (!read_u64(f, &size) || size > EZCORE_SAVE_ARCHIVE_MAX ||
+        total + size > EZCORE_SAVE_ARCHIVE_MAX) {
+      ok = false;
+      break;
+    }
+    total += size;
+    out[n].data = (unsigned char *)malloc(size ? (size_t)size : 1);
+    if (!out[n].data || !read_exact(f, out[n].data, (size_t)size)) {
+      ok = false;
+      break;
+    }
+    out[n].len = (size_t)size;
+    n++;
+  }
+  fclose(f);
+  if (!ok) {
+    free_members(out, n);
+    return false;
+  }
+  *count = n;
+  return n > 0;
+}
+
+/* Every regular file in `dir` becomes one member. Skips directories, the
+ * temporary names this code itself uses, and anything whose name could not be
+ * written back safely. Returns false when the folder is missing, empty or
+ * over the ceiling; the caller then leaves the previous archive in place. */
+static bool collect_members(const char *dir, save_member *out, unsigned *count) {
+  unsigned n = 0;
+  uint64_t total = 0;
+  bool ok = true;
+#if defined(_WIN32)
+  char pattern[1200];
+  snprintf(pattern, sizeof(pattern), "%s\\*", dir);
+  WIN32_FIND_DATAA fd;
+  HANDLE h = FindFirstFileA(pattern, &fd);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  bool more = true;
+  while (ok && more) {
+    const char *name = fd.cFileName;
+    bool is_dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    uint64_t size = ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
+#else
+  DIR *d = opendir(dir);
+  if (!d) return false;
+  struct dirent *ent;
+  while (ok && (ent = readdir(d)) != NULL) {
+    const char *name = ent->d_name;
+    if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+    char full[1200];
+    struct stat st;
+    int m = snprintf(full, sizeof(full), "%s/%s", dir, name);
+    bool is_dir = m <= 0 || (size_t)m >= sizeof(full) || stat(full, &st) != 0 ||
+                  !S_ISREG(st.st_mode);
+    uint64_t size = is_dir ? 0 : (uint64_t)st.st_size;
+#endif
+    size_t name_len = strlen(name);
+    bool usable = !is_dir && name_len > 0 && name_len <= EZCORE_SAVE_NAME_MAX &&
+                  !strchr(name, '/') && !strchr(name, '\\') &&
+                  !strstr(name, ".tmp");
+    if (usable && n < EZCORE_SAVE_ARCHIVE_MEMBERS &&
+        total + name_len + size + 12 <= EZCORE_SAVE_ARCHIVE_MAX) {
+      char path[1200];
+      int m = snprintf(path, sizeof(path), "%s/%s", dir, name);
+      FILE *in = (m > 0 && (size_t)m < sizeof(path)) ? fopen(path, "rb") : NULL;
+      if (!in) {
+        ok = false;
+        break;
+      }
+      unsigned char *buf = (unsigned char *)malloc(size ? (size_t)size : 1);
+      bool got = buf && read_exact(in, buf, (size_t)size) && fgetc(in) == EOF;
+      fclose(in);
+      if (!got) {
+        free(buf);
+        ok = false;
+        break;
+      }
+      snprintf(out[n].name, sizeof(out[n].name), "%s", name);
+      out[n].data = buf;
+      out[n].len = (size_t)size;
+      total += name_len + size + 12;
+      n++;
+    }
+#if defined(_WIN32)
+    more = FindNextFileA(h, &fd) != 0;
+#endif
+  }
+#if defined(_WIN32)
+  FindClose(h);
+#else
+  closedir(d);
+#endif
+  if (!ok) {
+    free_members(out, n);
+    return false;
+  }
+  *count = n;
+  return n > 0;
+}
+
+/* Packs the core's save folder into the host's battery file, atomically.
+ * Called after the core unloaded, so nothing is writing there any more. */
+static void ezcore_backup_save_dir(const char *dir, const char *archive) {
+  if (!dir[0] || !archive[0]) return;
+  save_member members[EZCORE_SAVE_ARCHIVE_MEMBERS];
+  unsigned count = 0;
+  if (!collect_members(dir, members, &count)) return;
+  char tmp[1200];
+  int n = snprintf(tmp, sizeof(tmp), "%s.tmp", archive);
+  FILE *f = (n > 0 && (size_t)n < sizeof(tmp)) ? fopen(tmp, "wb") : NULL;
+  bool ok = f != NULL;
+  for (unsigned i = 0; ok && i < count; i++) {
+    uint32_t name_len = (uint32_t)strlen(members[i].name);
+    ok = write_u32(f, name_len) && write_exact(f, members[i].name, name_len) &&
+         write_u64(f, members[i].len) && write_exact(f, members[i].data, members[i].len);
+  }
+  if (f && fclose(f) != 0) ok = false;
+  if (!ok || !ezcore_file_replace(tmp, archive)) {
+    remove(tmp);
+    emit_log(3, "[ezcore] cannot back up the core's save folder: %s\n", dir);
+  }
+  free_members(members, count);
+}
+
+/* Unpacks the host's battery file into the core's save folder, creating it.
+ * A member is written under a temporary name and renamed into place, so a
+ * failure leaves no half save. An existing file is never overwritten: the
+ * folder may hold a save the core just wrote, and the archive is older. */
+static void ezcore_restore_save_dir(const char *dir, const char *archive) {
+  if (!dir[0] || !archive[0]) return;
+  save_member members[EZCORE_SAVE_ARCHIVE_MEMBERS];
+  unsigned count = 0;
+  if (!read_archive(archive, members, &count)) return;
+  if (!ezcore_make_dirs(dir)) {
+    emit_log(3, "[ezcore] cannot restore a battery save into: %s\n", dir);
+    free_members(members, count);
+    return;
+  }
+  for (unsigned i = 0; i < count; i++) {
+    char path[1200], tmp[1200];
+    int n = snprintf(path, sizeof(path), "%s/%s", dir, members[i].name);
+    int m = snprintf(tmp, sizeof(tmp), "%s.ezload", path);
+    if (n <= 0 || (size_t)n >= sizeof(path) || m <= 0 || (size_t)m >= sizeof(tmp)) {
+      emit_log(3, "[ezcore] cannot restore a battery save into: %s\n", dir);
+      break;
+    }
+    FILE *existing = fopen(path, "rb");
+    if (existing) {
+      fclose(existing);
+      continue;
+    }
+    FILE *f = fopen(tmp, "wb");
+    bool wrote = f && write_exact(f, members[i].data, members[i].len);
+    if (f && fclose(f) != 0) wrote = false;
+    if (!wrote || !ezcore_file_replace(tmp, path)) {
+      remove(tmp);
+      emit_log(3, "[ezcore] cannot restore a battery save into: %s\n", dir);
+      break;
+    }
+  }
+  free_members(members, count);
+}
+
 /* --- Free deep-copied capability storage in a session --- */
 
 static void ezcore_free_core_options(ezcore_session *s) {
   if (!s->core_options) return;
-  for (unsigned i = 0; i < s->num_core_options; i++) {
-    struct ezcore_core_option *co = &s->core_options[i];
-    free(co->key);
-    free(co->desc);
-    free(co->value);
-    free(co->default_value);
-    if (co->values) {
-      for (unsigned j = 0; j < co->num_values; j++) free(co->values[j]);
-      free(co->values);
-    }
-    if (co->labels) {
-      for (unsigned j = 0; j < co->num_values; j++) free(co->labels[j]);
-      free(co->labels);
-    }
-  }
-  free(s->core_options);
+  free_option_array(s->core_options, s->num_core_options);
   s->core_options = NULL;
   s->num_core_options = 0;
 }
@@ -567,47 +972,222 @@ static void clear_input(ezcore_session *s) {
   s->pointer_pressed = false;
 }
 
-/* Deep-copy a v2 option set into the active session. Shared by
- * SET_CORE_OPTIONS_V2 and SET_CORE_OPTIONS_V2_INTL. */
-static bool store_core_options_v2(const struct retro_core_options_v2 *opts) {
-  /* Deep-copy a v2 option set into the session.  The core retains
-   * ownership of all strings; we duplicate them so they survive
-   * beyond the env_cb call. */
+/* Replace the session's option set with [count] zeroed entries. The old set
+ * is handed back through [previous] so the caller can carry the player's
+ * current values into the new definitions and free it afterwards. Every
+ * registration path (legacy variables, v1, v1 INTL, v2, v2 INTL) goes
+ * through it, because a core may re-register while a game is loading. */
+static bool begin_option_set(unsigned count,
+                             struct ezcore_core_option **previous,
+                             unsigned *previous_count) {
   if (!g_active) return false;
-  ezcore_free_core_options(g_active);
-  if (!opts || !opts->definitions) return true;
-  /* definitions is terminated by a zeroed-out struct (key == NULL) */
-  unsigned count = 0;
-  while (count < 1024 && opts->definitions[count].key) count++;
+  *previous = g_active->core_options;
+  *previous_count = g_active->num_core_options;
+  g_active->core_options = NULL;
+  g_active->num_core_options = 0;
   if (count == 0) return true;
   g_active->core_options =
       (struct ezcore_core_option *)calloc(count, sizeof(*g_active->core_options));
   if (!g_active->core_options) return false;
   g_active->num_core_options = count;
+  return true;
+}
+
+/* Keeps the player's current value for [co] when the previous set had the
+ * same key and the new definition still allows that value. Otherwise the
+ * option keeps its new default. */
+static void carry_over_value(const struct ezcore_core_option *previous,
+                             unsigned previous_count,
+                             struct ezcore_core_option *co) {
+  for (unsigned i = 0; i < previous_count; i++) {
+    const struct ezcore_core_option *old = &previous[i];
+    if (!old->key || !co->key || strcmp(old->key, co->key) != 0) continue;
+    if (!old->value) return;
+    /* A definition that lists no values restricts nothing, so the old
+     * choice is kept; one that lists values must still offer it. */
+    bool allowed = co->num_values == 0;
+    for (unsigned j = 0; j < co->num_values; j++)
+      if (co->values[j] && strcmp(co->values[j], old->value) == 0)
+        allowed = true;
+    if (allowed) {
+      free(co->value);
+      co->value = ezcore_strdup(old->value);
+    }
+    return;
+  }
+}
+
+/* Deep-copy one option's value list. Shared by the v1 and v2 structs:
+ * both carry the same retro_core_option_value array, terminated by a
+ * NULL value. */
+static void copy_option_values(struct ezcore_core_option *co,
+                               const struct retro_core_option_value *values) {
+  unsigned nv = 0;
+  while (nv < RETRO_NUM_CORE_OPTION_VALUES_MAX && values[nv].value) nv++;
+  co->num_values = nv;
+  if (nv == 0) return;
+  co->values = (char **)calloc(nv + 1, sizeof(char *));
+  co->labels = (char **)calloc(nv + 1, sizeof(char *));
+  if (!co->values || !co->labels) return;
+  for (unsigned j = 0; j < nv; j++) {
+    co->values[j] = ezcore_strdup(values[j].value);
+    co->labels[j] = ezcore_strdup(values[j].label);
+  }
+}
+
+/* A definition that leaves default_value NULL means its first value is the
+ * default (libretro.h, retro_core_option_definition::default_value). */
+static const char *option_default(const char *declared,
+                                  char *const *values) {
+  if (declared) return declared;
+  return values && values[0] ? values[0] : NULL;
+}
+
+/* Deep-copy a v2 option set into the active session. Shared by
+ * SET_CORE_OPTIONS_V2 and SET_CORE_OPTIONS_V2_INTL. */
+static bool store_core_options_v2(const struct retro_core_options_v2 *opts) {
+  /* The core retains ownership of all strings; we duplicate them so they
+   * survive beyond the env_cb call. */
+  if (!g_active) return false;
+  struct ezcore_core_option *previous = NULL;
+  unsigned previous_count = 0;
+  /* definitions is terminated by a zeroed-out struct (key == NULL) */
+  unsigned count = 0;
+  if (opts && opts->definitions)
+    while (count < 1024 && opts->definitions[count].key) count++;
+  if (!begin_option_set(count, &previous, &previous_count)) {
+    free_option_array(previous, previous_count);
+    return false;
+  }
   for (unsigned i = 0; i < count; i++) {
     const struct retro_core_option_v2_definition *d = &opts->definitions[i];
     struct ezcore_core_option *co = &g_active->core_options[i];
     co->key = ezcore_strdup(d->key);
     co->desc = ezcore_strdup(d->desc);
-    co->default_value = ezcore_strdup(d->default_value);
-    co->value = ezcore_strdup(d->default_value); /* init current = default */
-    /* values[] is terminated by { NULL, NULL } */
-    unsigned nv = 0;
-    while (nv < RETRO_NUM_CORE_OPTION_VALUES_MAX &&
-           d->values[nv].value) nv++;
-    co->num_values = nv;
-    if (nv > 0) {
-      co->values = (char **)calloc(nv + 1, sizeof(char *));
-      co->labels = (char **)calloc(nv + 1, sizeof(char *));
-      if (co->values && co->labels) {
-        for (unsigned j = 0; j < nv; j++) {
-          co->values[j] = ezcore_strdup(d->values[j].value);
-          co->labels[j] = ezcore_strdup(d->values[j].label);
-        }
-      }
-    }
+    copy_option_values(co, d->values);
+    co->default_value =
+        ezcore_strdup(option_default(d->default_value, co->values));
+    co->value = ezcore_strdup(co->default_value); /* init current = default */
+    co->visible = true; /* libretro.h: everything is visible by default */
+    carry_over_value(previous, previous_count, co);
   }
+  free_option_array(previous, previous_count);
   return true;
+}
+
+/* Deep-copy a v1 option set (SET_CORE_OPTIONS, and the US half of
+ * SET_CORE_OPTIONS_INTL) into the session. */
+static bool store_core_options_v1(const struct retro_core_option_definition *defs) {
+  if (!g_active) return false;
+  struct ezcore_core_option *previous = NULL;
+  unsigned previous_count = 0;
+  unsigned count = 0;
+  if (defs)
+    while (count < 1024 && defs[count].key) count++;
+  if (!begin_option_set(count, &previous, &previous_count)) {
+    free_option_array(previous, previous_count);
+    return false;
+  }
+  for (unsigned i = 0; i < count; i++) {
+    const struct retro_core_option_definition *d = &defs[i];
+    struct ezcore_core_option *co = &g_active->core_options[i];
+    co->key = ezcore_strdup(d->key);
+    co->desc = ezcore_strdup(d->desc);
+    copy_option_values(co, d->values);
+    co->default_value =
+        ezcore_strdup(option_default(d->default_value, co->values));
+    co->value = ezcore_strdup(co->default_value);
+    co->visible = true;
+    carry_over_value(previous, previous_count, co);
+  }
+  free_option_array(previous, previous_count);
+  return true;
+}
+
+/* Deep-copy the legacy variable list (SET_VARIABLES). Each entry is
+ * "Title; first|second|third": the text before ';' is the description,
+ * the first value is the default. The array ends at a NULL key. */
+static bool store_legacy_variables(const struct retro_variable *vars) {
+  if (!g_active) return false;
+  struct ezcore_core_option *previous = NULL;
+  unsigned previous_count = 0;
+  unsigned count = 0;
+  if (vars)
+    while (count < 1024 && vars[count].key) count++;
+  if (!begin_option_set(count, &previous, &previous_count)) {
+    free_option_array(previous, previous_count);
+    return false;
+  }
+  for (unsigned i = 0; i < count; i++) {
+    struct ezcore_core_option *co = &g_active->core_options[i];
+    co->key = ezcore_strdup(vars[i].key);
+    co->visible = true;
+    const char *spec = vars[i].value ? vars[i].value : "";
+    const char *semi = strchr(spec, ';');
+    if (semi) {
+      size_t dlen = (size_t)(semi - spec);
+      co->desc = (char *)malloc(dlen + 1);
+      if (co->desc) {
+        memcpy(co->desc, spec, dlen);
+        co->desc[dlen] = '\0';
+      }
+      spec = semi + 1;
+      while (*spec == ' ') spec++;
+    }
+    /* Count '|'-separated values so the arrays are exact. */
+    unsigned nv = spec[0] ? 1 : 0;
+    for (const char *p = spec; *p; p++)
+      if (*p == '|') nv++;
+    co->values = (char **)calloc(nv + 1, sizeof(char *));
+    co->labels = (char **)calloc(nv + 1, sizeof(char *));
+    if (!co->values) {
+      free_option_array(previous, previous_count);
+      return false;
+    }
+    const char *at = spec;
+    for (unsigned j = 0; j < nv; j++) {
+      const char *bar = strchr(at, '|');
+      size_t len = bar ? (size_t)(bar - at) : strlen(at);
+      co->values[j] = (char *)malloc(len + 1);
+      if (co->values[j]) {
+        memcpy(co->values[j], at, len);
+        co->values[j][len] = '\0';
+      }
+      at = bar ? bar + 1 : at + len;
+    }
+    co->num_values = nv;
+    co->default_value = nv ? ezcore_strdup(co->values[0]) : NULL;
+    co->value = ezcore_strdup(co->default_value);
+    carry_over_value(previous, previous_count, co);
+  }
+  free_option_array(previous, previous_count);
+  return true;
+}
+
+/* Ask the core to re-compute which options it hides. The callback calls
+ * back into env_cb, i.e. it runs core code, so it may only run on the thread
+ * that runs frames. When the runtime-owned loop drives this session the app
+ * reaches this function from another thread, and taking the run lock would
+ * serialise it but still run the core on the wrong thread -- so it is queued
+ * to the loop instead, like every other core call from outside it. On the
+ * loop's own thread (a value set through the control queue) it runs here,
+ * between two frames. With no loop there is only one thread and it runs. */
+static bool run_option_display_callback(ezcore_session *s) {
+  if (!s || !s->options_update_display) return false;
+  ezcore_loop *loop = ezcore_session_loop(s);
+  /* No loop, or already on its thread: enter the core here, between frames. */
+  if (!loop || ezcore_loop_thread_is_current(loop)) {
+    ezcore_session *prev = g_active;
+    g_active = s;
+    bool changed = s->options_update_display();
+    g_active = prev;
+    return changed;
+  }
+  bool result = false;
+  uint64_t token = ezcore_loop_control_option_display(loop);
+  if (!token) return false;
+  ezcore_loop_control_wait(loop, token, 2000, &result);
+  return result;
 }
 
 /* Every environment call by name, so a declined one can be reported. */
@@ -911,6 +1491,68 @@ static void dir_or_cwd(char *dir, size_t len) {
   snprintf(dir, len, ".");
 }
 
+/* Rate the frontend targets, in Hz, reported to a core that asks
+ * (RETRO_ENVIRONMENT_GET_TARGET_REFRESH_RATE). The runtime has no display of
+ * its own, so the host sets it; 60 is the rate every release target's screen
+ * runs at when nothing says otherwise. */
+static float g_target_refresh_rate = 60.0f;
+
+/* ---- Live AV record -----------------------------------------------------
+ *
+ * A core may change its picture size, aspect, frame rate or orientation at
+ * any frame (a resolution switch, a vertical arcade game, overscan). Those
+ * changes arrive as environment calls, and the record below is what the rest
+ * of the frontend reads afterwards: the app player, the run loop's pacing and
+ * the video texture. Without it every consumer kept the values read once at
+ * load, so the picture was cropped, stretched or sideways for the rest of the
+ * session.
+ */
+
+/* Fills whatever the record still lacks from the core's own report. Only
+ * called once loading or resetting is over: several cores crash when AV info
+ * is queried before content is loaded. A value the core already announced
+ * during load is kept, because a getter frequently reports the maximum
+ * geometry while the announcement is the current one. */
+static void av_record_fill_from_core(ezcore_session *s) {
+  if (!s || !s->retro_get_system_av_info) return;
+  struct retro_system_av_info av;
+  memset(&av, 0, sizeof(av));
+  s->retro_get_system_av_info(&av);
+  if (!s->base_w || !s->base_h) {
+    s->base_w = av.geometry.base_width;
+    s->base_h = av.geometry.base_height;
+  }
+  if (s->fps <= 0.0) s->fps = av.timing.fps;
+  if (s->sample_rate <= 0.0) s->sample_rate = av.timing.sample_rate;
+  if (s->aspect_ratio <= 0.0 && s->base_h) {
+    s->aspect_ratio = (double)s->base_w / (double)s->base_h;
+  }
+}
+
+/* Drops everything a session knows about its AV state. Used when content
+ * loads and when the core is reset, so a stale announcement from the last
+ * session cannot outlive it. */
+static void av_record_clear(ezcore_session *s) {
+  s->base_w = s->base_h = 0;
+  s->fps = 0.0;
+  s->aspect_ratio = 0.0;
+  s->sample_rate = 0.0;
+  s->rotation = 0;
+  memset(&s->av_answers, 0, sizeof(s->av_answers));
+  s->av_answers_recorded = false;
+}
+
+/* Applies a geometry announcement (SET_GEOMETRY, SET_SYSTEM_AV_INFO). */
+static void av_record_set_geometry(ezcore_session *s,
+                                   const struct retro_game_geometry *geo) {
+  if (!s || !geo || geo->base_width == 0 || geo->base_height == 0) return;
+  s->base_w = geo->base_width;
+  s->base_h = geo->base_height;
+  s->aspect_ratio = geo->aspect_ratio > 0.0f
+                        ? (double)geo->aspect_ratio
+                        : (double)geo->base_width / (double)geo->base_height;
+}
+
 static bool env_cb(unsigned cmd, void *data) {
   switch (cmd) {
     case RETRO_ENVIRONMENT_GET_CAN_DUPE:
@@ -924,13 +1566,30 @@ static bool env_cb(unsigned cmd, void *data) {
       if (data) *(const char **)data = g_system_dir;
       return true;
     case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
-      dir_or_cwd(g_save_dir, sizeof(g_save_dir));
-      if (data) *(const char **)data = g_save_dir;
+      /* Per game when the host configured a save location: cores that save by
+       * file write into it, and one folder per game keeps two games' files
+       * apart. Without one, the working directory as an absolute path. */
+      if (g_active && g_active->game_save_dir[0]) {
+        if (data) *(const char **)data = g_active->game_save_dir;
+        return true;
+      }
+      dir_or_cwd(g_save_answer, sizeof(g_save_answer));
+      if (data) *(const char **)data = g_save_answer;
       return true;
     case RETRO_ENVIRONMENT_GET_CORE_ASSETS_DIRECTORY:
       dir_or_cwd(g_system_dir, sizeof(g_system_dir));
       if (data) *(const char **)data = g_system_dir;
       return true;
+#ifdef RETRO_ENVIRONMENT_GET_CURRENT_SOFTWARE_FRAMEBUFFER
+    case RETRO_ENVIRONMENT_GET_CURRENT_SOFTWARE_FRAMEBUFFER:
+      /* We hand cores their frames through the video callback, so there is
+       * no frontend-owned buffer to lend. libretro.h says the call returns
+       * true only when the framebuffer was successfully returned: refusing
+       * is the honest answer. A core that gets true with the struct left
+       * untouched (an earlier version did exactly that) reads an unset data
+       * pointer and format as if the frontend had filled them in. */
+      return false;
+#endif
     case RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE:
       /* The device rate, so a core can resample to it itself. Answering this
        * is not an optimisation: a core that is not answered falls back to its
@@ -943,6 +1602,108 @@ static bool env_cb(unsigned cmd, void *data) {
       if (!data) return false;
       *(unsigned *)data = g_target_sample_rate;
       return true;
+    case RETRO_ENVIRONMENT_GET_OVERSCAN:
+      /* Overscan stays on: the core's full picture is drawn and the player
+       * fits it, so nothing a core puts in the overscan border is cropped.
+       * The record keeps the answer for a frontend that wants to know what
+       * the core was told. */
+      if (g_active) {
+        g_active->av_answers.overscan_asked = true;
+        g_active->av_answers.overscan = true;
+        g_active->av_answers_recorded = true;
+      }
+      if (data) *(bool *)data = true;
+      return true;
+    case RETRO_ENVIRONMENT_GET_TARGET_REFRESH_RATE:
+      /* The rate the frontend aims to display at, which a core uses to choose
+       * among its own refresh rates. `data` is a float OUT-param. */
+      if (!data) return false;
+      *(float *)data = g_target_refresh_rate;
+      if (g_active) {
+        g_active->av_answers.refresh_asked = true;
+        g_active->av_answers.target_refresh_rate = g_target_refresh_rate;
+        g_active->av_answers_recorded = true;
+      }
+      return true;
+    case RETRO_ENVIRONMENT_GET_LANGUAGE:
+      /* The language a game's text should be in, as RETRO_LANGUAGE_*. The app
+       * picks it from the player's settings; English until set. */
+      if (!data) return false;
+      *(unsigned *)data = g_language;
+      return true;
+    case RETRO_ENVIRONMENT_GET_USERNAME:
+      /* The player's name, for games that greet or ask for one. An empty
+       * string is a valid answer: the core falls back to its own default. */
+      if (!data) return false;
+      *(const char **)data = g_username;
+      return true;
+    case RETRO_ENVIRONMENT_GET_FASTFORWARDING:
+      /* The core asks whether the frontend is running it faster than real
+       * time. A core that is not answered assumes normal speed and throttles
+       * itself to its own clock, which cancels the frontend's fast-forward:
+       * the DOS core did exactly that and measured 1.29 at both 2x and 4x. */
+      if (!data) return false;
+      if (g_active) {
+        *(bool *)data = g_active->throttle.mode == EZCORE_THROTTLE_FAST_FORWARD;
+        g_active->fastforward_answer = *(bool *)data;
+        g_active->fastforward_answered = true;
+      } else {
+        *(bool *)data = false;
+      }
+      return true;
+    case RETRO_ENVIRONMENT_GET_THROTTLE_STATE: {
+      /* The rate the frontend aims to call retro_run at, as the run loop
+       * actually runs. A core uses it to skip its own frame limiter and to
+       * decide how much of its work it can afford. */
+      if (!data) return false;
+      struct retro_throttle_state *state = (struct retro_throttle_state *)data;
+      if (g_active) {
+        state->mode = g_active->throttle.mode;
+        state->rate = g_active->throttle.rate;
+        g_active->throttle_answer = g_active->throttle;
+        g_active->throttle_answered = true;
+      } else {
+        state->mode = RETRO_THROTTLE_UNBLOCKED;
+        state->rate = 0.0f;
+      }
+      return true;
+    }
+    case RETRO_ENVIRONMENT_SET_FASTFORWARDING_OVERRIDE:
+      /* The core asks the frontend to fast-forward for it (a loading screen it
+       * cannot shorten). The frontend's own control stays in charge, so the
+       * request is accepted as understood but not acted on: a core cannot
+       * speed up a player who did not ask for it. */
+      return true;
+    case RETRO_ENVIRONMENT_SET_ROTATION: {
+      /* Quarter turns counter-clockwise, applied to the displayed picture.
+       * The frame buffer keeps its own size; a frontend that ignored this
+       * showed a vertical arcade game on its side. */
+      if (!g_active || !data) return false;
+      unsigned rotation = *(const unsigned *)data;
+      if (rotation > 3) return false;
+      g_active->rotation = rotation;
+      return true;
+    }
+    case RETRO_ENVIRONMENT_SET_GEOMETRY: {
+      /* A new viewport without reinitialising the video driver. */
+      if (!g_active || !data) return false;
+      av_record_set_geometry(g_active,
+                             (const struct retro_game_geometry *)data);
+      return true;
+    }
+    case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: {
+      /* New video and audio parameters, possibly a new frame rate and sample
+       * rate. The run loop reads the record to re-time its pacing and the
+       * audio device reads it to keep the sound in step with the picture. */
+      if (!g_active || !data) return false;
+      const struct retro_system_av_info *av =
+          (const struct retro_system_av_info *)data;
+      av_record_set_geometry(g_active, &av->geometry);
+      if (av->timing.fps > 0.0) g_active->fps = av->timing.fps;
+      if (av->timing.sample_rate > 0.0)
+        g_active->sample_rate = av->timing.sample_rate;
+      return true;
+    }
     case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: {
       enum retro_pixel_format fmt = *(const enum retro_pixel_format *)data;
       if (fmt != RETRO_PIXEL_FORMAT_0RGB1555 &&
@@ -982,45 +1743,69 @@ static bool env_cb(unsigned cmd, void *data) {
       return store_core_options_v2(intl ? intl->us : NULL);
     }
     case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL: {
-      /* v1 INTL variant.  We store the US (English) definitions using
-       * the same internal representation as V2.  The translated `local`
-       * set is intentionally not stored: the host option surface exposes
-       * the canonical US strings so that option *keys* and *values*
-       * (which must be language-independent) are queryable. */
+      /* v1 INTL variant: the US (English) definitions are stored; the
+       * translated `local` set is not, because option keys and values are
+       * language-independent and the host surface exposes the canonical
+       * strings. */
       const struct retro_core_options_intl *opts_intl = data;
+      return store_core_options_v1(opts_intl ? opts_intl->us : NULL);
+    }
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS:
+      /* v1: a plain retro_core_option_definition array. */
+      return store_core_options_v1(
+          (const struct retro_core_option_definition *)data);
+    case RETRO_ENVIRONMENT_SET_VARIABLES:
+      /* The oldest options API, still used by the LCD-handheld and Atari
+       * 2600 cores. Stored exactly like the newer sets so the host option
+       * surface and GET_VARIABLE work for them too. */
+      return store_legacy_variables((const struct retro_variable *)data);
+    case RETRO_ENVIRONMENT_SET_VARIABLE: {
+      /* The core forces one option's value (its own hotkey, a migrated
+       * setting). A NULL struct only asks whether the call is available. */
+      const struct retro_variable *var = data;
       if (!g_active) return false;
-      ezcore_free_core_options(g_active);
-      if (!opts_intl || !opts_intl->us) return true;
-      /* us array is terminated by an entry with key == NULL */
-      unsigned count = 0;
-      while (count < 1024 && opts_intl->us[count].key) count++;
-      if (count == 0) return true;
-      g_active->core_options =
-          (struct ezcore_core_option *)calloc(count, sizeof(*g_active->core_options));
-      if (!g_active->core_options) return false;
-      g_active->num_core_options = count;
-      for (unsigned i = 0; i < count; i++) {
-        const struct retro_core_option_definition *d = &opts_intl->us[i];
+      if (!var) return true;
+      if (!var->key || !var->value) return false;
+      for (unsigned i = 0; i < g_active->num_core_options; i++) {
         struct ezcore_core_option *co = &g_active->core_options[i];
-        co->key = ezcore_strdup(d->key);
-        co->desc = ezcore_strdup(d->desc);
-        co->default_value = ezcore_strdup(d->default_value);
-        co->value = ezcore_strdup(d->default_value);
-        unsigned nv = 0;
-        while (nv < RETRO_NUM_CORE_OPTION_VALUES_MAX &&
-               d->values[nv].value) nv++;
-        co->num_values = nv;
-        if (nv > 0) {
-          co->values = (char **)calloc(nv + 1, sizeof(char *));
-          co->labels = (char **)calloc(nv + 1, sizeof(char *));
-          if (co->values && co->labels) {
-            for (unsigned j = 0; j < nv; j++) {
-              co->values[j] = ezcore_strdup(d->values[j].value);
-              co->labels[j] = ezcore_strdup(d->values[j].label);
-            }
-          }
+        if (!co->key || strcmp(co->key, var->key) != 0) continue;
+        /* libretro.h: the value must be one the option defines. */
+        bool defined = false;
+        for (unsigned j = 0; j < co->num_values; j++)
+          if (co->values[j] && strcmp(co->values[j], var->value) == 0)
+            defined = true;
+        if (!defined) return false;
+        if (!co->value || strcmp(co->value, var->value) != 0) {
+          free(co->value);
+          co->value = ezcore_strdup(var->value);
+          g_active->core_options_dirty = true;
+        }
+        return true;
+      }
+      return false;
+    }
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY: {
+      /* Shows or hides one option. A NULL struct only asks whether the
+       * call is available; an unknown key is a core's mistake, not ours. */
+      const struct retro_core_option_display *display = data;
+      if (!g_active) return false;
+      if (!display) return true;
+      if (!display->key) return false;
+      for (unsigned i = 0; i < g_active->num_core_options; i++) {
+        struct ezcore_core_option *co = &g_active->core_options[i];
+        if (co->key && strcmp(co->key, display->key) == 0) {
+          co->visible = display->visible;
+          return true;
         }
       }
+      return false;
+    }
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK: {
+      /* The core registers the function that re-computes visibility. A
+       * NULL struct unsets it but still proves the call is available. */
+      const struct retro_core_options_update_display_callback *update = data;
+      if (!g_active) return false;
+      g_active->options_update_display = update ? update->callback : NULL;
       return true;
     }
     case RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK: {
@@ -1135,6 +1920,65 @@ static bool env_cb(unsigned cmd, void *data) {
       }
       return true;
     }
+    /* ---- Save-state contract ----
+     *
+     * SET_SERIALIZATION_QUIRKS is a two-way answer: the core sends the flags
+     * it wants and the frontend keeps the ones it can honour, clearing the
+     * rest (libretro.h:1714-1727). Silently keeping a flag we do not
+     * implement would tell a core its states are portable when they are not.
+     *
+     * What this host can promise: states are written to disk and may be
+     * loaded in a later session, so a core's single-session, endian- and
+     * platform-dependent state cannot be honoured -- those bytes would be
+     * restored into a session they were never meant for, or on another
+     * machine. They are cleared here and the app refuses to export such a
+     * state (ezcore_serialization_flags says which). Variable size is
+     * honoured: a snapshot is always taken at the size the core reports at
+     * that moment, and loading checks the size the core accepts, never a
+     * remembered one.
+     *
+     * MUST_INITIALIZE is the core telling us its first serialize_size may
+     * be 0; the harness and the app already treat a 0 as "probe again after
+     * a frame" rather than "no save states", so it is kept. INCOMPLETE is
+     * informational -- the state is usable for save/load, just not for
+     * frame-exact netplay -- and is kept so the app can say so. */
+    case RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS: {
+      if (!g_active || !data) return false;
+      uint64_t asked = *(const uint64_t *)data;
+      const uint64_t honoured =
+          RETRO_SERIALIZATION_QUIRK_INCOMPLETE |
+          RETRO_SERIALIZATION_QUIRK_MUST_INITIALIZE |
+          RETRO_SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE |
+          RETRO_SERIALIZATION_QUIRK_FRONT_VARIABLE_SIZE;
+      g_active->serialization_quirks = asked & honoured;
+      *(uint64_t *)data = g_active->serialization_quirks;
+      return true;
+    }
+    /* The legacy shim for the same call (libretro.h:2788-2794). A core that
+     * sends it gets the same answer; a core that sends both is not asked to
+     * care, because the answer is the same either way. */
+    case RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS_2: {
+      if (!g_active || !data) return false;
+      uint64_t asked = *(const uint64_t *)data;
+      const uint64_t honoured =
+          RETRO_SERIALIZATION_QUIRK_INCOMPLETE |
+          RETRO_SERIALIZATION_QUIRK_MUST_INITIALIZE |
+          RETRO_SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE |
+          RETRO_SERIALIZATION_QUIRK_FRONT_VARIABLE_SIZE;
+      g_active->serialization_quirks = asked & honoured;
+      *(uint64_t *)data = g_active->serialization_quirks;
+      return true;
+    }
+    /* A state taken here is the one the player writes to disk and may load
+     * into a later session of the same game, so the answer is NORMAL --
+     * never the runahead or rollback contexts, which allow pointers and a
+     * different byte order. Answering NORMAL is what makes a core leave
+     * those out; answering with a context it is not in would corrupt its
+     * state instead. `data` may be NULL: the call is then a probe for
+     * support, and it is still true (libretro.h:2463-2478). */
+    case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT:
+      if (data) *(int *)data = RETRO_SAVESTATE_CONTEXT_NORMAL;
+      return true;
     /* ---- P8: GPU render context (the GPU render-context design) ----
      *
      * These four answers are what unblocks a GL- or Vulkan-defaulting core.
@@ -1605,7 +2449,16 @@ void ezcore_unload(ezcore_session *s) {
   if (s->game_loaded && s->retro_unload_game) s->retro_unload_game();
   if (battery_len) ezcore_battery_write(s->save_path, battery, battery_len);
   free(battery);
+  /* Cores that save by file wrote into their per-game folder instead of a
+   * memory region; the folder is packed into the same battery file so it is
+   * backed up (and restored) exactly like one. Runs after unload_game, when
+   * the core has flushed its save and closed it. */
+  if (s->save_path[0]) ezcore_backup_save_dir(s->game_save_dir, s->save_path);
   s->game_loaded = false;
+  /* The core is done with its content: release the mapping the session
+   * loaded through ezcore_load_game_from_file. */
+  ezcore_content_map_close(s->content_map);
+  s->content_map = NULL;
   if (s->inited) {
     s->retro_deinit();
     s->inited = false;
@@ -1655,25 +2508,52 @@ bool ezcore_init(ezcore_session *s) {
 bool ezcore_load_game(ezcore_session *s, const char *rom_path, const void *data,
                    size_t size) {
   if (!s) return false;
+  /* A load replaces the content, so the AV record of the previous one -- its
+   * geometry, frame rate, rotation and recorded answers -- goes first. */
+  av_record_clear(s);
+  /* A new game starts at normal speed, and the answers the previous content's
+   * core recorded are not this one's. */
+  s->throttle.mode = EZCORE_THROTTLE_NONE;
+  s->throttle.rate = 0.0f;
+  s->fastforward_answered = false;
+  s->fastforward_answer = false;
+  s->throttle_answered = false;
+  /* The save locations are derived BEFORE the core is loaded, because a core
+   * asks GET_SAVE_DIRECTORY while retro_load_game runs and reads its own save
+   * file there then (the SNES core reads its .srm with the cart). Deriving
+   * them after the call would answer the first query with the bare save
+   * directory and restore the save too late to be seen.
+   *
+   * Restoring here is the reason the bytes are authoritative: the core has
+   * not run a frame yet, so a saved image can only be loaded now. The folder
+   * is created first, so a core that saves at any point finds somewhere. */
+  ezcore_save_path_for(s->save_path, sizeof(s->save_path), rom_path);
+  ezcore_game_save_dir_for(s->game_save_dir, sizeof(s->game_save_dir), rom_path);
+  if (s->game_save_dir[0]) ezcore_make_dirs(s->game_save_dir);
+  ezcore_restore_save_dir(s->game_save_dir, s->save_path);
   struct retro_game_info info = {rom_path, data, size, NULL};
   bool ok = s->retro_load_game(&info);
   if (ok) clear_input(s);
-  /* Battery restore is part of loading, not something the caller remembers:
-   * the core has just allocated its save memory and has not run a frame, so
-   * this is the one moment where the saved image is still authoritative. */
+  /* The memory-interface save is restored after the load: the core allocates
+   * its save RAM in retro_load_game, so the region does not exist before. */
   if (ok) {
-    ezcore_save_path_for(s->save_path, sizeof(s->save_path), rom_path);
     ezcore_battery_restore(s, s->save_path);
   } else {
     s->save_path[0] = '\0';
+    s->game_save_dir[0] = '\0';
   }
+  /* libretro: the frontend asks for the AV info after loading content, and
+   * cores rely on that. ClownMDEmu chooses its scanline renderer there, so a
+   * host that only asked GPU cores left it with an unset callback and the
+   * first frame jumped to a null pointer. The answer is also what the GPU
+   * sizing below needs, so it is asked once, for every core. */
+  struct retro_system_av_info av;
+  memset(&av, 0, sizeof(av));
+  if (ok) s->retro_get_system_av_info(&av);
   /* A GPU core renders into our framebuffer; size it to the largest frame
    * the core can produce, now that it can say (SET_HW_RENDER came during
    * load, before the geometry was known). */
   if (ok && s->gpu) {
-    struct retro_system_av_info av;
-    memset(&av, 0, sizeof(av));
-    s->retro_get_system_av_info(&av);
     unsigned mw = av.geometry.max_width ? av.geometry.max_width : av.geometry.base_width;
     unsigned mh = av.geometry.max_height ? av.geometry.max_height : av.geometry.base_height;
     if (mw && mh) ezcore_gpu_resize(s->gpu, (int)mw, (int)mh);
@@ -1690,7 +2570,56 @@ bool ezcore_load_game(ezcore_session *s, const char *rom_path, const void *data,
     }
   }
   s->game_loaded = ok;
+  /* The AV record starts fresh for this content and takes whatever the core
+   * announced while loading; the rest comes from its own report now that
+   * loading is over and querying is safe. */
+  if (ok) av_record_fill_from_core(s);
+  /* A core that asks the speed questions during load gets the same answer a
+   * frame would give it: normal speed at its own rate. */
+  if (ok) ezcore_set_throttle(s, EZCORE_THROTTLE_NONE, (float)s->fps);
+  /* libretro.h: the host may call the visibility callback after loading a
+   * game, to learn each option's initial visibility. */
+  if (ok) run_option_display_callback(s);
   return ok;
+}
+
+/* Load content straight from a file: the runtime maps it copy-on-write and
+ * hands the core a view of the mapping, so a multi-gigabyte disc image costs
+ * the pages the core actually touches instead of its whole size in the heap.
+ * Private and writable on purpose: some cores patch or byte-swap content in
+ * place, and those writes stay in this process's private pages. A core that
+ * declares need_fullpath gets the path and no data, exactly as with
+ * ezcore_load_game. The mapping lives until ezcore_unload (the core may keep
+ * pointers into content for the whole session).
+ *
+ * `content_offset` is where the content starts inside the file, for a disc's
+ * data track or a container with a header; 0 means the whole file.
+ *
+ * Returns false when the file cannot be opened or mapped, or the core refuses
+ * the content. */
+bool ezcore_load_game_from_file(ezcore_session *s, const char *rom_path,
+                                size_t content_offset) {
+  if (!s || !rom_path) return false;
+  struct retro_system_info sys = {0};
+  s->retro_get_system_info(&sys);
+  if (sys.need_fullpath) {
+    return ezcore_load_game(s, rom_path, NULL, 0);
+  }
+
+  struct ezcore_content_map *map =
+      ezcore_content_map_open(rom_path, content_offset);
+  if (!map) return false;
+  bool ok = ezcore_load_game(s, rom_path, ezcore_content_map_data(map),
+                             ezcore_content_map_size(map));
+  if (!ok) {
+    ezcore_content_map_close(map);
+    return false;
+  }
+  /* Loaded: the mapping is now owned by the session. An earlier one (a
+   * second load without an unload) is released. */
+  ezcore_content_map_close(s->content_map);
+  s->content_map = map;
+  return true;
 }
 
 void ezcore_run_frame(ezcore_session *s) {
@@ -1718,7 +2647,12 @@ void ezcore_run_frame(ezcore_session *s) {
 void ezcore_reset(ezcore_session *s) {
   if (!s || !s->game_loaded || !s->retro_reset) return;
   clear_input(s);
+  /* A reset returns the core to its boot state, so an AV change the previous
+   * run announced is gone with it: rotation back to upright, then the core's
+   * own report is read again for geometry, rate and sample rate. */
+  av_record_clear(s);
   s->retro_reset();
+  av_record_fill_from_core(s);
 }
 
 const char *ezcore_core_name(ezcore_session *s) { return s ? s->name : "?"; }
@@ -1726,31 +2660,66 @@ const char *ezcore_core_version(ezcore_session *s) { return s ? s->version : "?"
 
 /* Requires a loaded game: several cores (e.g. mGBA) dereference active
  * content here and segfault when called pre-load. Frontends must only
- * query geometry after ezcore_load_game succeeds. */
+ * query geometry after ezcore_load_game succeeds. Answers from the live AV
+ * record, which follows the core's own SET_GEOMETRY / SET_SYSTEM_AV_INFO
+ * announcements, so a resolution switch is reported without asking the core. */
 void ezcore_system_geometry(ezcore_session *s, unsigned *w, unsigned *h,
                          double *fps) {
-  if (!s) return;
-  if (!s->game_loaded) {
+  if (!s || !s->game_loaded) {
     if (w) *w = 0;
     if (h) *h = 0;
     if (fps) *fps = 0;
     return;
   }
-  struct retro_system_av_info av;
-  memset(&av, 0, sizeof(av));
-  s->retro_get_system_av_info(&av);
-  if (w) *w = av.geometry.base_width;
-  if (h) *h = av.geometry.base_height;
-  if (fps) *fps = av.timing.fps;
+  if (w) *w = s->base_w;
+  if (h) *h = s->base_h;
+  if (fps) *fps = s->fps;
+}
+
+void ezcore_aspect_ratio(ezcore_session *s, double *ratio) {
+  if (ratio) *ratio = s && s->game_loaded ? s->aspect_ratio : 0.0;
+}
+
+double ezcore_current_fps(ezcore_session *s) {
+  return s && s->game_loaded ? s->fps : 0.0;
+}
+
+void ezcore_set_throttle(ezcore_session *s, ezcore_throttle_mode mode,
+                         float rate) {
+  if (!s) return;
+  s->throttle.mode = (unsigned)mode;
+  s->throttle.rate = rate > 0.0f ? rate : 0.0f;
+}
+
+bool ezcore_last_fastforwarding_answer(ezcore_session *s, bool *out) {
+  if (out) *out = false;
+  if (!s || !s->fastforward_answered) return false;
+  if (out) *out = s->fastforward_answer;
+  return true;
+}
+
+bool ezcore_last_throttle_answer(ezcore_session *s, ezcore_throttle_state *out) {
+  if (out) memset(out, 0, sizeof(*out));
+  if (!s || !s->throttle_answered) return false;
+  if (out) *out = s->throttle_answer;
+  return true;
+}
+
+unsigned ezcore_rotation(ezcore_session *s) {
+  return s && s->game_loaded ? s->rotation : 0;
+}
+
+bool ezcore_last_av_answers(ezcore_session *s, ezcore_av_query_answers *out) {
+  if (out) memset(out, 0, sizeof(*out));
+  if (!s || !s->game_loaded || !s->av_answers_recorded) return false;
+  if (out) *out = s->av_answers;
+  return true;
 }
 
 /* Sample rate from AV timing (valid after load_game). Returns 0 if unavailable. */
 double ezcore_sample_rate(ezcore_session *s) {
   if (!s || !s->game_loaded) return 0.0;
-  struct retro_system_av_info av;
-  memset(&av, 0, sizeof(av));
-  s->retro_get_system_av_info(&av);
-  return av.timing.sample_rate;
+  return s->sample_rate;
 }
 
 void ezcore_cheat_reset(ezcore_session *s) {
@@ -1900,6 +2869,16 @@ bool ezcore_unserialize(ezcore_session *s, const void *data, size_t size) {
   return s->retro_unserialize(data, size);
 }
 
+uint64_t ezcore_serialization_flags(ezcore_session *s) {
+  if (!s || !s->game_loaded) return 0;
+  return s->serialization_quirks;
+}
+
+const char *ezcore_game_save_dir(ezcore_session *s) {
+  if (!s || !s->game_loaded || !s->game_save_dir[0]) return NULL;
+  return s->game_save_dir;
+}
+
 /* ---- Core Options & Capability Surface ---- */
 
 /* Returns the version that the host reported to the core via
@@ -1921,6 +2900,15 @@ bool ezcore_get_core_option(ezcore_session *s, unsigned index,
   return true;
 }
 
+bool ezcore_get_core_option_visible(ezcore_session *s, unsigned index) {
+  if (!s || index >= s->num_core_options) return true;
+  return s->core_options[index].visible;
+}
+
+bool ezcore_update_core_option_display(ezcore_session *s) {
+  return run_option_display_callback(s);
+}
+
 bool ezcore_set_core_option(ezcore_session *s, const char *key,
                             const char *value) {
   if (!s || !key) return false;
@@ -1934,6 +2922,8 @@ bool ezcore_set_core_option(ezcore_session *s, const char *key,
         free(co->value);
         co->value = ezcore_strdup(value);
         s->core_options_dirty = true;
+        /* The core decides which options still apply to this value. */
+        run_option_display_callback(s);
       }
       return true;
     }

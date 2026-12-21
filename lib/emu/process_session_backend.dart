@@ -211,6 +211,8 @@ class ProcessSessionBackend implements CoreSessionBackend {
     required String systemDir,
     required String saveDir,
     Map<String, String> coreOptions = const {},
+    int language = 0,
+    String username = '',
   }) async {
     final w = _Writer()
       ..u8(_opOpen)
@@ -370,7 +372,12 @@ class ProcessSessionBackend implements CoreSessionBackend {
     final r = await _call(_Writer()..u8(_opOptions));
     return [
       for (var i = r.u32(); i > 0; i--)
-        {'key': r.str(), 'default': r.str(), 'value': r.str()},
+        {
+          'key': r.str(),
+          'default': r.str(),
+          'value': r.str(),
+          'visible': r.u8() == 1 ? '1' : '0',
+        },
     ];
   }
 

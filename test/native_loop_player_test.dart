@@ -10,6 +10,7 @@ import 'package:ezcore/emu/core_session_backend.dart';
 import 'package:ezcore/emu/native_loop_session.dart';
 import 'package:ezcore/emu/pcm_output.dart';
 import 'package:ezcore/emu/player_controller.dart';
+import 'package:ezcore/emu/video_texture.dart';
 import 'package:ezcore/models/cheat.dart';
 import 'package:ezcore/models/memory_region.dart';
 import 'package:ezcore/state/save_sync.dart';
@@ -46,6 +47,8 @@ class _FakeBackend implements CoreSessionBackend {
     required String systemDir,
     required String saveDir,
     Map<String, String> coreOptions = const {},
+    int language = 0,
+    String username = '',
   }) async {
     return {
       'name': 'fake',
@@ -61,9 +64,14 @@ class _FakeBackend implements CoreSessionBackend {
   @override
   Future<Map<String, dynamic>?> frame({int count = 1}) async {
     frames++;
+    // A core that changes its rate and orientation after the second frame, the
+    // way a PAL switch or a vertical arcade game does.
+    final changing = frames > 2;
     return {
       'width': 2,
       'height': 2,
+      'fps': changing ? 50.0 : 60.0,
+      'rotation': changing ? 1 : 0,
       'rgba': Uint8List.fromList(List<int>.filled(16, 255)),
       'pcm': Uint8List.fromList(const [0, 0, 0, 0]),
     };
@@ -119,6 +127,7 @@ class _FakeBinding implements NativeLoopBinding {
   final buttonsWritten = <String>[];
   final pauseCalls = <bool>[];
   final speedCalls = <int>[];
+  final slowCalls = <int>[];
   final audioCalls = <String>[];
 
   @override
@@ -150,6 +159,8 @@ class _FakeBinding implements NativeLoopBinding {
         frameP95Ms: 9.0,
         stateSize: 4,
         audioOpen: true,
+        rotation: 1,
+        fps: 50.0,
       );
   @override
   bool pause(int loop, bool paused) {
@@ -160,6 +171,12 @@ class _FakeBinding implements NativeLoopBinding {
   @override
   bool fastForward(int loop, int factor) {
     speedCalls.add(factor);
+    return true;
+  }
+
+  @override
+  bool slowMotion(int loop, int divisor) {
+    slowCalls.add(divisor);
     return true;
   }
 
@@ -193,13 +210,25 @@ class _FakeBinding implements NativeLoopBinding {
 Future<void> _pump(int milliseconds) =>
     Future<void>.delayed(Duration(milliseconds: milliseconds));
 
+/// The desktop texture the runner provides in the real app.
+class _RunnerTexture extends DesktopVideoTexture {
+  @override
+  int? get textureId => 7;
+  @override
+  Future<int?> open(int sessionAddress) async => 7;
+  @override
+  Future<bool> frameReady() async => true;
+}
+
 PlayerController _player({
   required _FakeBackend backend,
   required NativeLoopProbe probe,
   Map<String, dynamic> settings = const {},
   PcmOutput? audio,
+  DesktopVideoTexture? texture,
 }) {
   final player = PlayerController(
+    videoTexture: texture ?? _RunnerTexture(),
     audio: audio ?? _SilentAudio(),
     nativeLoopProbe: probe,
     settings: settings,
@@ -242,6 +271,32 @@ void main() {
     expect(binding.buttonsWritten, hasLength(2));
   });
 
+  test('without a texture the player draws the frames itself', () async {
+    final backend = _FakeBackend();
+    final binding = _FakeBinding();
+    final player = _player(
+      backend: backend,
+      texture: DesktopVideoTexture(isDesktop: false),
+      settings: const {kNativeFrameLoopSetting: 'loop'},
+      probe: ({required runtimeRef, required sessionAddress, required fps}) =>
+          NativeLoopSession(
+        binding: binding,
+        sessionAddress: sessionAddress,
+        fps: fps,
+      ),
+    );
+    try {
+      await _open(player);
+      await _pump(80);
+      expect(player.usingNativeLoop, isFalse);
+      expect(binding.starts, 0);
+      expect(backend.frames, greaterThan(0));
+    } finally {
+      await player.close();
+      player.dispose();
+    }
+  });
+
   test('the player runs on the loop when it is asked for', () async {
     final backend = _FakeBackend();
     final binding = _FakeBinding();
@@ -279,11 +334,31 @@ void main() {
       player.fastForward = true;
       expect(binding.speedCalls, [4]);
 
+      // Slow motion is a real speed change on the loop, and the two speeds
+      // are exclusive: turning one on turns the other off, so a core is
+      // never told two rates at once.
+      player.slowMotion = true;
+      expect(player.fastForward, isFalse);
+      expect(player.slowMotion, isTrue);
+      expect(binding.slowCalls, [player.slowDivisor]);
+      // Back to normal: the loop is told both the slow-motion reset and the
+      // normal fast-forward factor, so no stale speed survives.
+      player.slowMotion = false;
+      expect(binding.slowCalls, [player.slowDivisor, 1]);
+      expect(binding.speedCalls, [4, 1]);
+      player.fastForward = true;
+      expect(player.slowMotion, isFalse);
+      expect(binding.speedCalls, [4, 1, 4]);
+
       final stats = await player.loopStatsStream.first.timeout(
         const Duration(seconds: 1),
       );
       expect(stats.framesRun, greaterThan(0));
       expect(player.loopStats, isNotNull);
+      // The loop's statistics are the only source of the core's rotation and
+      // rate when the picture is the runtime's texture.
+      expect(player.rotation, 1);
+      expect(stats.fps, 50.0);
     } finally {
       await player.close();
       player.dispose();
@@ -415,6 +490,34 @@ void main() {
       expect(probed, isFalse);
       expect(player.usingNativeLoop, isFalse);
       expect(backend.frames, greaterThan(0));
+    } finally {
+      await player.close();
+      player.dispose();
+    }
+  });
+
+  test('the picture follows a core that changes its rate and rotation',
+      () async {
+    final backend = _FakeBackend();
+    final player = _player(
+      backend: backend,
+      settings: const {kNativeFrameLoopSetting: 'timer'},
+      probe: ({required runtimeRef, required sessionAddress, required fps}) =>
+          null,
+    );
+    try {
+      await _open(player);
+      await _pump(20);
+      expect(player.rotation, 0, reason: 'upright before the core asks');
+      await _pump(200);
+      expect(player.rotation, 1, reason: 'the core turned the picture');
+      final image = player.frame;
+      expect(image, isNotNull);
+      // A 2x2 frame turned a quarter turn is still 2x2; a 90-degree turn of a
+      // wider frame would swap the dimensions. The point checked here is that
+      // the turned picture reached the stage at all, at the core's size.
+      expect(image!.width, 2);
+      expect(image.height, 2);
     } finally {
       await player.close();
       player.dispose();

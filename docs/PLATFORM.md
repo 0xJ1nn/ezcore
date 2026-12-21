@@ -75,22 +75,30 @@ it.
 3. The largest single blocker is not architecture — it is that the kernel
    answers "no" to almost everything a core asks.
 
-**The keystone gap (verified 2026-09-26; count re-verified 2026-11-25 — 102 was
-the number of unique `RETRO_ENVIRONMENT_*` defines in the vendored
-`runtime/external/libretro-common/include/libretro.h` at the last recorded
-check):** `env_cb` implements **23 of the 102** `RETRO_ENVIRONMENT_*` commands;
+**The keystone gap (count re-measured against the pinned header
+`LIBRETRO_COMMON_PIN` in `scripts/build_core.sh`; `scripts/check_env_coverage_docs.py`
+recomputes it from `runtime/external/libretro-common/include/libretro.h` and
+`runtime/src/runtime.c`):** `env_cb` implements **42 of the 104** `RETRO_ENVIRONMENT_*` commands;
 everything else hits `default: return false` (`runtime/src/runtime.c:197`).
 Still unimplemented and relevant here: `GET_RUMBLE_INTERFACE`,
-`SET_GEOMETRY`, `SET_SYSTEM_AV_INFO`, `SET_PERFORMANCE_LEVEL`,
-`GET_LANGUAGE`, `SET_VARIABLES` (legacy options) and disk control. Landed
+`SET_PERFORMANCE_LEVEL`, `GET_LANGUAGE` and disk control. Landed
 since the previous revision of this file, and no longer "unimplemented":
-`SET_CORE_OPTIONS_V2*` (both v2 and intl variants), `SET_INPUT_DESCRIPTORS`,
+`SET_CORE_OPTIONS_V2*` (both v2 and intl variants), `SET_CORE_OPTIONS`,
+`SET_CORE_OPTIONS_INTL`, `SET_VARIABLES` (legacy options), `SET_VARIABLE`,
+`SET_CORE_OPTIONS_DISPLAY`, `SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK`,
+`SET_INPUT_DESCRIPTORS`,
 `SET_CONTROLLER_INFO`, and `SET_MEMORY_MAPS` (PRs #45/#48/#50); the GPU
 negotiation set `SET_HW_RENDER`, `GET_PREFERRED_HW_RENDER`,
-`GET_HW_RENDER_INTERFACE`, `SET_PROC_ADDRESS_CALLBACK` (#88); and
+`GET_HW_RENDER_INTERFACE`, `SET_PROC_ADDRESS_CALLBACK` (#88);
 `GET_VARIABLE` / `GET_VARIABLE_UPDATE`, without which no option value ever
-reached a core (#89); and `SET_KEYBOARD_CALLBACK` / `GET_INPUT_BITMASKS` with the P3 input
-devices (analog, mouse, keyboard, pointer). This single fact is why `MATRIX.md`
+reached a core (#89); `SET_KEYBOARD_CALLBACK` / `GET_INPUT_BITMASKS` with the P3 input
+devices (analog, mouse, keyboard, pointer); and the AV-change set
+`SET_GEOMETRY`, `SET_SYSTEM_AV_INFO`, `SET_ROTATION`, `GET_OVERSCAN` and
+`GET_TARGET_REFRESH_RATE`, so a core that switches resolution, aspect, frame
+rate or orientation mid-session is followed instead of ignored; and the
+save-state set `SET_SERIALIZATION_QUIRKS`, `SET_SERIALIZATION_QUIRKS_2` and
+`GET_SAVESTATE_CONTEXT`, so a core's snapshot quirks are honoured. This single
+fact is why `MATRIX.md`
 records PS2, N64, GameCube, Wii, Dreamcast and PC-architecture cores as
 frame-unverified.
 
@@ -193,9 +201,12 @@ no symlinks, bidirectional set equality, per-file pins) rather than inventing a
 new one.
 
 **Layer 3 — Content and saves.** ROM plausibility checking already exists
-(`lib/services/rom_validator.dart`). P4 adds save-state integrity and explicit
-handling of untrusted save sources; P6 containment limits decoder exploits to
-a killable process.
+(`lib/services/rom_validator.dart`): per-format size limits, content
+identification and text/empty rejection. Content is handed to a core through
+a file mapping rather than a whole-file read, so a multi-gigabyte disc image
+costs the pages the core touches (see [`NATIVE_CONTENT.md`](NATIVE_CONTENT.md)).
+P4 adds save-state integrity and explicit handling of untrusted save sources;
+P6 containment limits decoder exploits to a killable process.
 
 **Cryptography:** do not hand-roll. Keep the SHA-256 pins that already work,
 use platform code signing where it is free, and make a real signature scheme

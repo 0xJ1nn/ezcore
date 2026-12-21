@@ -221,8 +221,9 @@ EZCORE_PLATFORM=ios scripts/build_core.sh --tier-ios           # macOS + Xcode, 
 
 The staging step strips debug symbols but keeps the exports used by `dlopen`,
 writes `SHA256SUMS`, and ad-hoc signs the library on macOS; on iOS it also
-repairs the link-time minimum OS version to 15.0. If you copy that staging
-behaviour, pin the bytes after stripping and signing, not before.
+repairs the link-time minimum OS version to the floor pinned in
+`toolchain.json`. If you copy that staging behaviour, pin the bytes after
+stripping and signing, not before.
 
 The platform layer resolves the architecture, the library suffix, the manifest
 pin key and the staging directory:

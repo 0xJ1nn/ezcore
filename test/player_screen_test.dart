@@ -8,6 +8,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ezcore/controls/control_overlay.dart';
 import 'package:ezcore/emu/core_session_backend.dart';
+import 'package:ezcore/emu/pcm_output.dart';
+import 'package:ezcore/emu/player_controller.dart';
+import 'package:ezcore/services/gamepad.dart';
 import 'package:ezcore/models/cheat.dart';
 import 'package:ezcore/models/game_entry.dart';
 import 'package:ezcore/screens/player_screen.dart';
@@ -73,6 +76,14 @@ class _SaveBackend implements CoreSessionBackend {
   Future<bool> attachVideo(int window, int width, int height) async => false;
   int saves = 0;
 
+  /// RetroPad ids the game itself received.
+  final gameButtons = <int>[];
+
+  @override
+  Future<void> button(int id, bool pressed, {int port = 0}) async {
+    if (pressed) gameButtons.add(id);
+  }
+
   @override
   Future<Uint8List> save() async {
     saves++;
@@ -86,6 +97,26 @@ class _SaveBackend implements CoreSessionBackend {
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('${invocation.memberName}');
 }
+
+/// A silent sink, so a preview player never opens a real audio device.
+class _SilentAudio implements PcmOutput {
+  @override
+  String get sinkName => 'test';
+  @override
+  Future<void> start(double sampleRate) async {}
+  @override
+  Future<void> write(Uint8List stereoS16) async {}
+  @override
+  Future<void> stop() async {}
+}
+
+/// A preview player on the scripted backend: a preview skips the launch that
+/// would otherwise install it. Running lets button events through, and the
+/// silent sink keeps the real audio device out of the test.
+PlayerController _previewPlayer(_SaveBackend backend) =>
+    PlayerController(audio: _SilentAudio())..useBackend(backend);
+
+
 
 AppState _state({SaveSyncProvider? saves}) {
   final state = saves == null
@@ -144,6 +175,7 @@ Future<ui.Image> _frame(WidgetTester tester, Size size) async {
 Future<void> _pumpPlayer(
   WidgetTester tester, {
   required AppState state,
+  PlayerController? previewPlayer,
   String gameId = 'lanterns',
   Size size = const Size(1440, 900),
   Size frameSize = const Size(120, 90),
@@ -157,6 +189,10 @@ Future<void> _pumpPlayer(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final picture = frame ? await _frame(tester, frameSize) : null;
+  if (previewPlayer != null) {
+    PlayerScreen.debugPlayerFactory = () => previewPlayer;
+    addTearDown(() => PlayerScreen.debugPlayerFactory = null);
+  }
   await tester.pumpWidget(
     MaterialApp(
       theme: Tokens.theme(),
@@ -175,6 +211,10 @@ Future<void> _pumpPlayer(
     ),
   );
   await tester.pump(const Duration(milliseconds: 100));
+  // A preview skips the launch, so nothing would ever mark the player running;
+  // do it now that the screen has applied its session settings, as opening a
+  // game would.
+  previewPlayer?.running = true;
 }
 
 /// A PNG of a flat [size] field, the shape of a captured still.
@@ -218,6 +258,17 @@ Future<void> _openPause(WidgetTester tester) async {
   await tester.tap(find.byKey(const Key('player-hud')));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 700));
+}
+
+
+/// Sends one controller button event as a connected pad would.
+Future<void> _sendPad(
+  WidgetTester tester,
+  String code, {
+  bool pressed = true,
+}) async {
+  GamepadService.shared.testEmit(GamepadEvent(code, pressed));
+  await tester.pump();
 }
 
 Future<void> _dispose(WidgetTester tester, AppState state) async {
@@ -365,6 +416,38 @@ void main() {
     expect(shadow.blurRadius, 90);
     expect(shadow.spreadRadius, -24);
     await _dispose(tester, state);
+  });
+
+  testWidgets('a turned core changes the stage box to its display shape', (
+    tester,
+  ) async {
+    final state = _state();
+    // A wide frame, upright: the desktop stage fits it by its width.
+    await _pumpPlayer(
+      tester,
+      state: state,
+      size: const Size(1440, 900),
+      frameSize: const Size(160, 90),
+    );
+    final upright = tester.getRect(find.byKey(const Key('player-frame')));
+    expect(upright.width, greaterThan(upright.height));
+    await _dispose(tester, state);
+
+    // The same frame with the core's quarter turn: the stage must lay it out
+    // by the displayed shape, which is tall.
+    final turned = _state();
+    final player = _previewPlayer(_SaveBackend())..rotation = 1;
+    await _pumpPlayer(
+      tester,
+      state: turned,
+      size: const Size(1440, 900),
+      frameSize: const Size(160, 90),
+      previewPlayer: player,
+    );
+    final box = tester.getRect(find.byKey(const Key('player-frame')));
+    expect(box.height, greaterThan(box.width),
+        reason: 'a quarter turn makes the wide frame tall on screen');
+    await _dispose(tester, turned);
   });
 
   testWidgets('phone portrait puts the HUD on top and the pad below the game', (
@@ -858,4 +941,116 @@ void main() {
     expect(flash.color.a, closeTo(0.4, 0.001));
     await _dispose(tester, state);
   });
+
+  group('controller host bindings', () {
+    testWidgets('an unset binding does nothing and the button reaches the game', (
+      tester,
+    ) async {
+      final backend = _SaveBackend();
+      final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+      await _pumpPlayer(
+        tester,
+        state: state,
+        backend: backend,
+        previewPlayer: _previewPlayer(backend),
+      );
+
+      await _sendPad(tester, 'lb');
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(backend.saves, 0);
+      expect(backend.gameButtons, [10]);
+      expect(find.text('Fast-forward'), findsNothing);
+      await _dispose(tester, state);
+    });
+
+    testWidgets('a bound Quick save button saves and never reaches the game', (
+      tester,
+    ) async {
+      final saves = _FixedSaves({'lanterns': <SaveSlot>[]});
+      final backend = _SaveBackend();
+      final state = _state(saves: saves);
+      await state.setSetting('quickSaveButton', 'lb');
+      await _pumpPlayer(
+        tester,
+        state: state,
+        backend: backend,
+        previewPlayer: _previewPlayer(backend),
+      );
+
+      await _sendPad(tester, 'lb');
+      await _waitUntil(tester, () => saves.slots['lanterns']!.isNotEmpty);
+      expect(backend.saves, 2);
+      expect(backend.gameButtons, isEmpty);
+      await _dispose(tester, state);
+    });
+
+    testWidgets('a bound Fast-forward button toggles and never reaches the game', (
+      tester,
+    ) async {
+      final backend = _SaveBackend();
+      final state = _state();
+      await state.setSetting('fastForwardButton', 'lb');
+      await _pumpPlayer(
+        tester,
+        state: state,
+        backend: backend,
+        previewPlayer: _previewPlayer(backend),
+      );
+
+      await _sendPad(tester, 'lb');
+      expect(find.text('Fast-forward'), findsOneWidget);
+      await _sendPad(tester, 'lb');
+      expect(find.text('Fast-forward'), findsNothing);
+      expect(backend.gameButtons, isEmpty);
+      await _dispose(tester, state);
+    });
+
+    testWidgets('changing the binding changes which button is swallowed', (
+      tester,
+    ) async {
+      final saves = _FixedSaves({'lanterns': <SaveSlot>[]});
+      final backend = _SaveBackend();
+      final state = _state(saves: saves);
+      await state.setSetting('quickSaveButton', 'lb');
+      await _pumpPlayer(
+        tester,
+        state: state,
+        backend: backend,
+        previewPlayer: _previewPlayer(backend),
+      );
+
+      await _sendPad(tester, 'lb');
+      await _waitUntil(tester, () => saves.slots['lanterns']!.isNotEmpty);
+      expect(backend.gameButtons, isEmpty);
+
+      // Moving the binding to RB gives LB back to the game.
+      await state.setSetting('quickSaveButton', 'rb');
+      await _sendPad(tester, 'lb');
+      expect(backend.gameButtons, [10]);
+
+      await _sendPad(tester, 'rb');
+      await _waitUntil(tester, () => backend.saves == 4);
+      expect(backend.gameButtons, [10]);
+      await _dispose(tester, state);
+    });
+
+    testWidgets('an Off binding does nothing', (tester) async {
+      final backend = _SaveBackend();
+      final state = _state();
+      await state.setSetting('quickSaveButton', 'Off');
+      await _pumpPlayer(
+        tester,
+        state: state,
+        backend: backend,
+        previewPlayer: _previewPlayer(backend),
+      );
+
+      await _sendPad(tester, 'lb');
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(backend.saves, 0);
+      expect(backend.gameButtons, [10]);
+      await _dispose(tester, state);
+    });
+  });
+
 }

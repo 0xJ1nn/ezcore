@@ -38,6 +38,27 @@ void main() {
       expect(toPointer(const Offset(1, 1)), (32767, 32767));
       expect(toPointer(const Offset(0.5, 0.5)), (0, 0));
     });
+
+    test('a turned picture maps a picked point back to the buffer', () {
+      // The picture is drawn turned counter-clockwise, so the point the player
+      // picked has to be turned clockwise before it means anything to the
+      // core. Each case names where a buffer corner ends up on screen.
+      const topLeft = Offset(0, 1);   // buffer (0,0) after one CCW turn
+      const topRight = Offset(0, 0);  // buffer (1,0)
+      expect(unturnFramePoint(topLeft, 1), const Offset(0, 0));
+      expect(unturnFramePoint(topRight, 1), const Offset(1, 0));
+      expect(unturnFramePoint(const Offset(0.25, 0.75), 1),
+          const Offset(0.25, 0.25));
+      expect(unturnFramePoint(const Offset(0.2, 0.3), 0), const Offset(0.2, 0.3));
+      expect(unturnFramePoint(const Offset(0.2, 0.3), 2), const Offset(0.8, 0.7));
+      // Four quarter turns come back to where they started.
+      var p = const Offset(0.2, 0.3);
+      for (var i = 0; i < 4; i++) {
+        p = unturnFramePoint(p, 1);
+      }
+      expect(p.dx, closeTo(0.2, 1e-9));
+      expect(p.dy, closeTo(0.3, 1e-9));
+    });
   });
 
   testWidgets('a finger on the picture is the pointer; on a button it is not',

@@ -18,6 +18,7 @@
 #include <time.h>
 
 #include "ezcore_runtime.h"
+#include "test_env_util.h"
 #include "../src/ezcore_audio_internal.h"
 
 #define TARGET_FRAMES 600u
@@ -184,6 +185,41 @@ int main(int argc, char **argv) {
         result, "cheat set control applied");
   CHECK(apply(loop, ezcore_loop_control_option(loop, "unused", "1"), &result),
         "option control applied");
+
+  /* The visibility callback is core code, so it must run on the thread that
+   * runs frames. The synthetic core's callback (EZCORE_SYNTH_DISPLAY_CALLBACK)
+   * answers exactly "am I on the frame thread?", and the control's result
+   * carries that answer. Calling ezcore_update_core_option_display from THIS
+   * thread while the loop keeps running must also return, with the same
+   * answer, instead of running the core here or deadlocking. */
+  /* The first loop pauses: both sessions share one dlopened core image, so
+   * its frames would overwrite the frame thread the callback compares. */
+  CHECK(apply(loop, ezcore_loop_control_pause(loop, true), &result) && result,
+        "first loop paused for the thread check");
+  test_setenv("EZCORE_SYNTH_DISPLAY_CALLBACK", "1");
+  char err2[512] = {0};
+  ezcore_session *with_cb = ezcore_load(argv[1], err2, sizeof(err2));
+  REQUIRE(with_cb != NULL, "second session with a display callback loaded");
+  REQUIRE(ezcore_init(with_cb), "second session initialised");
+  ezcore_loop *loop2 = ezcore_loop_start(with_cb, &config, err, sizeof(err));
+  REQUIRE(loop2 != NULL, "second loop started");
+  double cb_elapsed = 0.0;
+  REQUIRE(wait_for_frames(loop2, 4, 4.0, &cb_elapsed) >= 4,
+          "second loop ran frames");
+  CHECK(ezcore_session_loop(with_cb) == loop2,
+        "a session reports the loop that drives it");
+  CHECK(!ezcore_loop_thread_is_current(loop2),
+        "this thread is not the loop's run thread");
+  CHECK(apply(loop2, ezcore_loop_control_option_display(loop2), &result) &&
+            result,
+        "the loop ran the callback on its own thread");
+  CHECK(ezcore_update_core_option_display(with_cb),
+        "a host call from another thread got the callback run on the loop");
+  ezcore_loop_stop(loop2);
+  ezcore_unload(with_cb);
+  test_unsetenv("EZCORE_SYNTH_DISPLAY_CALLBACK");
+  CHECK(apply(loop, ezcore_loop_control_pause(loop, false), &result) && result,
+        "first loop resumed after the thread check");
   CHECK(apply(loop, ezcore_loop_control_fast_forward(loop, 2), &result) && result,
         "fast-forward control applied");
   CHECK(apply(loop, ezcore_loop_control_fast_forward(loop, 1), &result) && result,

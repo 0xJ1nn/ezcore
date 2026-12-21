@@ -254,6 +254,23 @@ class CoverageTest(unittest.TestCase):
         for cid, rec in self.recipes.items():
             self.assertIn(rec["source_dir"], script, cid)
 
+    def test_declared_licence_files_exist_in_the_checked_out_source(self):
+        """A licence entry is a path in the upstream tree, not a wish.
+
+        The Windows packaging step reads the first declared licence file
+        that exists, so a recipe whose names all miss fails only when that
+        target is built -- and until then the pin looks fine.
+        """
+        for cid, rec in self.recipes.items():
+            src = cb.ROOT / "native" / "src" / rec["source_dir"]
+            if not src.is_dir():
+                continue
+            with self.subTest(core=cid):
+                self.assertTrue(
+                    [n for n in rec["license_files"] if (src / n).is_file()],
+                    f"{cid}: none of {rec['license_files']} exists in "
+                    f"{rec['source_dir']}")
+
     def test_recipes_carry_no_private_notes(self):
         forbidden = re.compile(
             r"(/home/|/Users/|LP-\d{3}|ezcore-workspace|\bworkspace\b|"
@@ -373,12 +390,31 @@ class DriverArgumentTest(unittest.TestCase):
 
     def test_unknown_held_and_undeclared_cores_are_refused(self):
         for cid, reason in (("no-such-core", "no-such-core"),
-                            ("citra_hold", "hold"), ("gw", "ios-arm64")):
-            platform = "ios" if cid == "gw" else "linux"
+                            ("citra_hold", "hold"),
+                            ("geometry1", "ios-arm64")):
+            platform = "ios" if cid == "geometry1" else "linux"
             rc, out = self.quiet(["--platform", platform, "--core", cid,
                                   "--dry-run"])
             self.assertEqual(rc, 2, out)
             self.assertIn(reason, out.lower())
+
+    def test_ios_dry_run_plans_every_ios_core(self):
+        catalog = cb.load_json(cb.CATALOG)
+        recipes = cb.load_recipes(cb.RECIPES)
+        ios = sorted(cid for cid, rec in recipes.items()
+                     if "ios-arm64" in rec.get("platforms", []))
+        self.assertGreaterEqual(len(ios), 16)
+        for cid in ios:
+            with self.subTest(core=cid):
+                # Nothing is downloaded on iOS, whatever the delivery says.
+                self.assertNotEqual(catalog[cid]["delivery"]["ios"], "download")
+                rc, out = self.quiet(["--platform", "ios", "--core", cid,
+                                      "--dry-run"])
+                self.assertEqual(rc, 0, out)
+                self.assertIn(f"dry-run {cid} ios-arm64:", out)
+                self.assertIn(recipes[cid]["pin"], out)
+                self.assertIn(f"{cid}-", out)
+                self.assertNotIn("REFUSED", out)
 
     def test_a_build_choice_is_required(self):
         rc, out = self.quiet(["--platform", "linux", "--dry-run"])

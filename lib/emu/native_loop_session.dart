@@ -50,6 +50,8 @@ class NativeLoopStats {
     this.frameP95Ms = 0,
     this.stateSize = 0,
     this.audioOpen = false,
+    this.rotation = 0,
+    this.fps = 0,
   });
 
   final int framesRun;
@@ -64,6 +66,12 @@ class NativeLoopStats {
 
   /// Whether the loop is driving an audio device.
   final bool audioOpen;
+
+  /// Quarter turns counter-clockwise the core asked the display for.
+  final int rotation;
+
+  /// The frame rate the loop is pacing at now, following the core's changes.
+  final double fps;
 
   @override
   String toString() =>
@@ -85,6 +93,10 @@ abstract interface class NativeLoopBinding {
   NativeLoopStats? stats(int loop);
   bool pause(int loop, bool paused);
   bool fastForward(int loop, int factor);
+
+  /// Runs one frame every [divisor] frame periods (1 = normal speed). The
+  /// core is told the resulting rate through GET_THROTTLE_STATE.
+  bool slowMotion(int loop, int divisor);
 
   /// Serialises the session through the loop's control queue. [size] comes from
   /// the loop's own statistics, so the core is never queried off its thread.
@@ -197,6 +209,11 @@ class NativeLoopSession {
   bool fastForward(int factor) {
     final loop = _loop;
     return loop == null || binding.fastForward(loop, factor);
+  }
+
+  bool slowMotion(int divisor) {
+    final loop = _loop;
+    return loop == null || binding.slowMotion(loop, divisor);
   }
 
   /// Snapshots the running core through the loop. Null when the core cannot
@@ -314,6 +331,10 @@ final class _LoopStats extends Struct {
   external int stateSize;
   @Uint32()
   external int audioOpen;
+  @Uint32()
+  external int rotation;
+  @Double()
+  external double fps;
 }
 
 typedef _StartNative = Pointer<Void> Function(
@@ -397,6 +418,7 @@ class FfiNativeLoopBinding implements NativeLoopBinding {
   _AnalogDart? _analog;
   _ControlDart? _pause;
   _SpeedDart? _speed;
+  _SpeedDart? _slow;
   _WaitDart? _wait;
   _StatsDart? _statsFn;
   _SaveDart? _save;
@@ -430,6 +452,15 @@ class FfiNativeLoopBinding implements NativeLoopBinding {
       _speed = lib
           .lookup<NativeFunction<_SpeedNative>>('ezcore_loop_control_fast_forward')
           .asFunction<_SpeedDart>();
+      // Optional like the other later controls: a runtime built before slow
+      // motion still plays, only slow motion is unavailable.
+      try {
+        _slow = lib
+            .lookup<NativeFunction<_SpeedNative>>('ezcore_loop_control_slow_motion')
+            .asFunction<_SpeedDart>();
+      } on Object {
+        _slow = null;
+      }
       _wait = lib
           .lookup<NativeFunction<_WaitNative>>('ezcore_loop_control_wait')
           .asFunction<_WaitDart>();
@@ -557,6 +588,8 @@ class FfiNativeLoopBinding implements NativeLoopBinding {
         frameP95Ms: value.ref.p95Ms,
         stateSize: value.ref.stateSize,
         audioOpen: value.ref.audioOpen != 0,
+        rotation: value.ref.rotation,
+        fps: value.ref.fps,
       );
     } finally {
       _free(value.cast());
@@ -586,6 +619,22 @@ class FfiNativeLoopBinding implements NativeLoopBinding {
     if (enqueue == null || wait == null) return false;
     final ptr = Pointer<Void>.fromAddress(loop);
     final token = enqueue(ptr, factor < 1 ? 1 : factor);
+    if (token == 0) return false;
+    final result = _alloc(sizeOf<Bool>()).cast<Bool>();
+    try {
+      return wait(ptr, token, 2000, result) && result.value;
+    } finally {
+      _free(result.cast());
+    }
+  }
+
+  @override
+  bool slowMotion(int loop, int divisor) {
+    final enqueue = _slow;
+    final wait = _wait;
+    if (enqueue == null || wait == null) return false;
+    final ptr = Pointer<Void>.fromAddress(loop);
+    final token = enqueue(ptr, divisor < 1 ? 1 : divisor);
     if (token == 0) return false;
     final result = _alloc(sizeOf<Bool>()).cast<Bool>();
     try {

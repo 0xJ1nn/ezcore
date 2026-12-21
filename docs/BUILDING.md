@@ -132,7 +132,10 @@ The driver checks those files before it touches a source tree, checks out the
 recorded commit, then calls `scripts/build_core.sh` for the build itself. It
 packages the staged library with its manifest, licence and source record into
 `dist/cores/<platform>/` and writes SHA-256 sums to `index.json`. Held cores
-and cores gated from distribution have no recipe and cannot be selected.
+and cores gated from distribution have no recipe and cannot be selected. A
+recipe can also record a target as unavailable with a reason (for example a
+core whose upstream makefile has no iOS platform): the driver then refuses
+that target by name instead of treating the core as buildable there.
 
 ```bash
 python3 scripts/corebuild.py --validate-recipes
@@ -147,6 +150,23 @@ matching Android NDK, Xcode on macOS and iOS, or an x64 Windows toolchain (or
 its pinned cross toolchain on Linux). The driver warns when it selects a pin
 without a verified artifact; refresh those pins from the commits that produced
 a release before shipping it.
+
+### Windows cores on a Linux host
+
+`--platform windows` cross-compiles the Windows cores with the pinned
+llvm-mingw release (`toolchain.json`, `llvm_mingw`). Install it under
+`~/.cache/ezcore-work/llvm-mingw`, put its `bin` directory on `PATH`, and the
+driver builds the PE DLLs with the same recipes a Windows host uses:
+
+```bash
+export PATH="$HOME/.cache/ezcore-work/llvm-mingw/bin:$PATH"
+python3 scripts/corebuild.py --platform windows --core gw --jobs 2
+```
+
+The artifacts are x86-64 PE DLLs, checked with `llvm-readobj`; nothing loads
+them on Linux, so a Windows result here is BUILT, not BOOTS. A Windows host
+keeps using its MSYS2 MinGW-w64 GCC exactly as before, and only that host can
+run a DLL.
 
 ## Core Tiers
 
@@ -165,7 +185,9 @@ it refuses to serialize until a program runs, so no frame was kept.
 The same tier means different evidence on the other targets: Android cells
 are ELF and symbol checks on the built arm64 artifacts, with no on-device core
 run recorded here; iOS cells are dated build evidence with no current
-`ios-arm64` artifact pins; Windows x64 has no per-core boot evidence. A core
+`ios-arm64` artifact pins; Windows x64 has no per-core boot evidence, and a
+Windows DLL cross-built on Linux is checked as a PE image only (machine type,
+exports, imports), never loaded. A core
 result on one target proves that target alone. [`MATRIX.md`](MATRIX.md) is the
 per-core record; read it before quoting a tier as proven on any platform.
 

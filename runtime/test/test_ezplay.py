@@ -137,6 +137,112 @@ class EzplayTest(unittest.TestCase):
         self.assertEqual(result["checks"]["min_colours"], "PASS")
         self.assertEqual(result["verdict"], "FAIL")
 
+    def _gate_result(self, core_name, checks, spec_frames=120):
+        """Run ezplay with one gate enabled and return its JSON result."""
+        core = build_dir() / f"lib{core_name}_libretro{lib_suffix()}"
+        self.assertTrue(core.is_file(), f"build the {core_name} core: {core}")
+        base = {"video_changes_after_input": False, "min_colours": 1,
+                "audio_rms_min": 0.005, "speed_min": 0,
+                "save_state_roundtrip": "n/a",
+                "battery_save_roundtrip": "n/a",
+                "fast_forward": {}, "cheat": False}
+        base.update(checks)
+        spec = {
+            "system": "synth",
+            "frames": spec_frames,
+            "input": [{"at": 20, "press": ["a"], "hold": 6},
+                      {"at": 40, "press": ["start"], "hold": 6}],
+            "checks": base,
+        }
+        with tempfile.TemporaryDirectory() as d:
+            spec_path = Path(d) / "spec.json"
+            spec_path.write_text(json.dumps(spec), encoding="utf-8")
+            content = Path(d) / "fixture.synth"
+            content.write_text("Synthetic harness fixture. Not game content.\n",
+                               encoding="utf-8")
+            proc = subprocess.run(
+                [str(ezplay_bin()), "--core", str(core), "--content", str(content),
+                 "--system-dir", d, "--save-dir", d, "--spec", str(spec_path)],
+                capture_output=True, text=True, timeout=600)
+        return proc, json.loads(proc.stdout)
+
+    def test_reset_gate_passes_on_a_core_that_restarts(self):
+        """A soft reset must return the core to the frame a fresh session shows."""
+        _, result = self._gate_result("synth", {"reset": True})
+        self.assertEqual(result["reset"]["verdict"], "PASS",
+                         result["reset"]["reason"])
+        self.assertEqual(result["checks"]["reset"], "PASS")
+
+    def test_reset_gate_fails_on_a_core_that_ignores_it(self):
+        """A core that accepts retro_reset and does nothing must not pass."""
+        _, result = self._gate_result("synth_reset_ignored", {"reset": True})
+        self.assertEqual(result["reset"]["verdict"], "FAIL")
+        self.assertEqual(result["checks"]["reset"], "FAIL")
+        self.assertEqual(result["verdict"], "FAIL")
+
+    def test_option_change_gate_sees_a_mid_session_change(self):
+        """Half the frames run with one value, then the other: the picture must move."""
+        _, result = self._gate_result(
+            "synth_option_tint",
+            {"option_change": {"key": "tint", "from": "off", "to": "on"}})
+        self.assertEqual(result["option_change"]["verdict"], "PASS",
+                         result["option_change"]["reason"])
+        self.assertEqual(result["checks"]["option_change"], "PASS")
+
+    def test_option_change_gate_fails_when_the_core_caches_the_value(self):
+        """A core that reads its option once at load time never sees the change."""
+        _, result = self._gate_result(
+            "synth_option_cached",
+            {"option_change": {"key": "tint", "from": "off", "to": "on"}})
+        self.assertEqual(result["option_change"]["verdict"], "FAIL")
+        self.assertEqual(result["checks"]["option_change"], "FAIL")
+
+    def test_option_change_gate_refuses_a_core_that_varies_between_runs(self):
+        """Two identical runs must agree, or the option's effect cannot be told
+        from the core's own noise."""
+        _, result = self._gate_result(
+            "synth_nondeterministic",
+            {"option_change": {"key": "tint", "from": "off", "to": "on"}})
+        self.assertEqual(result["option_change"]["verdict"], "FAIL")
+        self.assertIn("does not run the same way twice",
+                      result["option_change"]["reason"])
+        self.assertEqual(result["checks"]["option_change"], "FAIL")
+
+    def test_save_cycles_gate_passes_when_state_survives(self):
+        """A hundred save/load round trips must replay every frame identically."""
+        _, result = self._gate_result("synth", {"save_cycles": True})
+        self.assertEqual(result["save_cycles"]["verdict"], "PASS",
+                         result["save_cycles"]["reason"])
+        self.assertEqual(result["save_cycles"]["cycles"], 100)
+        self.assertEqual(result["save_cycles"]["mismatches"], 0)
+        self.assertEqual(result["checks"]["save_cycles"], "PASS")
+
+    def test_save_cycles_gate_fails_when_state_does_not_survive(self):
+        """A snapshot that restores the wrong state must be caught."""
+        _, result = self._gate_result("synth_save_diverge", {"save_cycles": True})
+        self.assertEqual(result["save_cycles"]["verdict"], "FAIL")
+        self.assertGreater(result["save_cycles"]["mismatches"], 0)
+        self.assertEqual(result["checks"]["save_cycles"], "FAIL")
+
+    def test_unknown_check_key_is_refused(self):
+        """A typo used to turn a gate into a silent PASS; it must be an error."""
+        core = build_dir() / f"libsynth_libretro{lib_suffix()}"
+        self.assertTrue(core.is_file(), f"build the synthetic core: {core}")
+        spec = {"system": "synth", "frames": 120,
+                "checks": {"min_colours": 1, "save_cycle": True}}
+        with tempfile.TemporaryDirectory() as d:
+            spec_path = Path(d) / "spec.json"
+            spec_path.write_text(json.dumps(spec), encoding="utf-8")
+            content = Path(d) / "fixture.synth"
+            content.write_text("Synthetic harness fixture. Not game content.\n",
+                               encoding="utf-8")
+            proc = subprocess.run(
+                [str(ezplay_bin()), "--core", str(core), "--content", str(content),
+                 "--system-dir", d, "--save-dir", d, "--spec", str(spec_path)],
+                capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 10)
+        self.assertIn("unknown check 'save_cycle'", proc.stderr)
+
     def _save_state_result(self, core_name, spec_frames=120):
         core = build_dir() / f"lib{core_name}_libretro{lib_suffix()}"
         self.assertTrue(core.is_file(), f"build the {core_name} core: {core}")
@@ -169,6 +275,20 @@ class EzplayTest(unittest.TestCase):
         self.assertEqual(result["save_state"]["verdict"], "PASS",
                          result["save_state"]["reason"])
         self.assertGreater(result["save_state"]["size"], 0)
+        self.assertEqual(result["save_state"]["mismatches"], 0)
+        self.assertGreaterEqual(result["save_state"]["frames_compared"], 60)
+        self.assertEqual(result["checks"]["save_state_roundtrip"], "PASS")
+
+    def test_save_size_is_re_read_at_the_save_point(self):
+        """A snapshot that grows after boot must still be taken, not refused.
+
+        DOSBox-pure reports a small size at boot and a larger one once content
+        is mounted; reusing the boot size makes retro_serialize refuse a state
+        the core can produce.
+        """
+        result = self._save_state_result("synth_growing_save")
+        self.assertEqual(result["save_state"]["verdict"], "PASS",
+                         result["save_state"]["reason"])
         self.assertEqual(result["save_state"]["mismatches"], 0)
         self.assertGreaterEqual(result["save_state"]["frames_compared"], 60)
         self.assertEqual(result["checks"]["save_state_roundtrip"], "PASS")
@@ -385,6 +505,28 @@ class EzplayTest(unittest.TestCase):
         self.assertEqual(battery["verdict"], "FAIL")
         self.assertEqual(battery["bytes"], 0)
         self.assertEqual(result["checks"]["battery_save_roundtrip"], "FAIL")
+
+    def test_file_based_save_survives_a_restart(self):
+        """A core that saves by file, with no battery memory, must pass.
+
+        The SNES core is one: it writes <game>.srm into the save directory and
+        returns no SAVE_RAM. The harness proves the save by writing it,
+        unloading, wiping the folder and reloading, then comparing what the
+        runtime's backup put back.
+        """
+        self.assertTrue(ezplay_bin().is_file(), f"build ezplay first: {ezplay_bin()}")
+        core = build_dir() / f"libsynth_file_save_libretro{lib_suffix()}"
+        self.assertTrue(core.is_file(), f"build the file-save core first: {core}")
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            proc = self._run_legacy(core, self._battery_spec(tmp), tmp)
+        self.assertEqual(proc.returncode, 0,
+                         f"ezplay: {proc.stdout[-1500:]}\n{proc.stderr[-1500:]}")
+        result = json.loads(proc.stdout)
+        battery = result["battery_save"]
+        self.assertEqual(battery["verdict"], "PASS", battery.get("reason"))
+        self.assertGreater(battery["bytes"], 0)
+        self.assertEqual(result["checks"]["battery_save_roundtrip"], "PASS")
 
     def test_battery_session_runs_scripted_input(self):
         """Battery evidence must include the spec's scripted button presses.

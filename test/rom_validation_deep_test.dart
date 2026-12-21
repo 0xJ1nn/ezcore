@@ -61,6 +61,10 @@ const headerless = {
   // Neither has a reliable byte-0 signature, so both validate on the same
   // binary size/text gates; content validation stays in the core.
   'sv', 'mgw',
+  // Self-describing Sega 8-bit dumps: .mv = Othello Multivision cartridges,
+  // the same raw cart dump as .sg, and .rom is a generic dump. Neither has a
+  // reliable byte-0 signature, so both validate on binary size/text gates.
+  'mv', 'rom',
 };
 
 /// Spec-level magic per extension: (offset, bytes) checks as the real

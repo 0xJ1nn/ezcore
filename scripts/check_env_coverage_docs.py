@@ -128,6 +128,17 @@ def measure() -> tuple[int, int]:
     return handled, total
 
 
+# A path as the report should show it: relative to the repository when it is
+# inside it, absolute otherwise. A clean checkout fetches the header into its
+# build tree, which may live anywhere, and the finding must still be printable
+# then instead of raising ValueError on the way out.
+def _shown(path: Path) -> str:
+    try:
+        return str(path.relative_to(ROOT))
+    except ValueError:
+        return str(path)
+
+
 def iter_docs() -> list[Path]:
     seen: dict[Path, None] = {}
     for pattern in SCAN_GLOBS:
@@ -183,7 +194,7 @@ def check(verbose: bool = False) -> tuple[list[str], list[str]]:
                 findings.append(
                     f"{rel}:{lineno} states {n} of {d}, but the measured "
                     f"figures are {handled} of {total} "
-                    f"(header {HEADER.relative_to(ROOT)}, source "
+                    f"(header {_shown(HEADER)}, source "
                     f"{RUNTIME_C.relative_to(ROOT)}). Fix the doc, not the code."
                 )
     if verbose:

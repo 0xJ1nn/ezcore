@@ -333,6 +333,9 @@ static int op_options(void) {
     wr_str(&w, k);
     wr_str(&w, d);
     wr_str(&w, v);
+    /* Trailing per entry, so a reader that stops early still parses the
+     * rest: 1 when the core wants this option shown. */
+    wr_u8(&w, E->option_visible(g_engine, i) ? 1 : 0);
   }
   int ok = send_body(w.buf, w.len);
   free(w.buf);
