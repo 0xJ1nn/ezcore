@@ -183,6 +183,7 @@ credited by name wherever the core appears (repo description, core README,
 | PowerCube | GameCube / Wii | Dolphin (libretro/dolphin) | GPL-2.0-or-later |
 | RealMode | DOS | DOSBox Pure (libretro/dosbox-pure) | GPL-2.0-or-later |
 | PointClick | SCUMM / adventure | ScummVM (scummvm/scummvm) | GPL-3.0-or-later |
+| ZigZag | Master System / Game Gear / SG-1000 | Gearsystem (drhelius/Gearsystem) | GPL-3.0-only |
 
 Cores with a non-commercial upstream licence are not part of ezCORE and are
 never distributed as binaries.
@@ -193,9 +194,12 @@ never distributed as binaries.
 |---|---|
 | Switch | Hold — upstream projects fell to Nintendo's 2024 anti-circumvention actions |
 | 3DS | Hold — same |
+| Genesis / Mega Drive, Mega CD | Hold — the core's AGPL-3.0-or-later licence obliges a source offer this release does not carry |
 
-Hold manifests live in `cores/*_hold/manifest.json`; validation refuses
-blocked cores that carry artifacts.
+Hold manifests carry `blocked_reason`, and validation refuses blocked cores
+that carry artifacts. The Switch and 3DS holds live in `cores/*_hold/`; the
+Genesis / Mega CD hold is `cores/hexdrive/`, whose recipe stays as an
+architecture slot that refuses to build.
 
 ## Adding a core (contributors)
 

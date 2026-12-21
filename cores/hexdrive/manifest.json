@@ -4,6 +4,7 @@
   "version": "1.6.13.1",
   "license": "AGPL-3.0-or-later",
   "license_url": "https://github.com/Clownacy/clownmdemu-libretro/blob/master/LICENCE.txt",
+  "blocked_reason": "AGPL-3.0-or-later: distributing this core obliges us to offer its complete corresponding source to everyone who receives it, and this release carries no such source offer. Not built, not pinned, not shipped.",
   "homepage": "https://github.com/Clownacy/clownmdemu-libretro",
   "upstream": "Clownacy/clownmdemu-libretro",
   "systems": [
@@ -32,13 +33,6 @@
     "ios": "absent"
   },
   "artifacts": {},
-  "execution": {
-    "macos": "interpreter",
-    "windows": "interpreter",
-    "linux": "interpreter",
-    "android": "interpreter",
-    "ios": "interpreter"
-  },
   "provenance": {
     "built_from": "https://github.com/Clownacy/clownmdemu-libretro",
     "upstream_license": "AGPL-3.0-or-later",
