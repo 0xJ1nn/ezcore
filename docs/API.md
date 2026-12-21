@@ -1055,6 +1055,17 @@ between two frames, and its result reports what the callback returned. A
 core registers that callback because its options hide and show by context;
 entering the core anywhere but the frame thread would race a frame.
 
+#### `ezcore_loop_control_port_device`
+
+```c
+uint64_t ezcore_loop_control_port_device(ezcore_loop *loop, unsigned port,
+                                          unsigned device);
+```
+
+Queues a port-device selection (`ezcore_set_controller_port_device`) on the
+loop thread, between two frames, and returns its token. The result reports
+whether the core took it. `port` outside 0–3 returns 0 and queues nothing.
+
 #### `ezcore_session_loop`
 
 ```c
@@ -1427,6 +1438,38 @@ core accepts on every port — `RETRO_DEVICE_JOYPAD`, `RETRO_DEVICE_MOUSE`,
 the right control scheme per port, and it is the prerequisite for P3's
 non-joypad device support: until a core's declared capabilities were readable,
 a frontend could only assume every port is a joypad.
+
+#### `ezcore_set_controller_port_device`
+
+```c
+bool ezcore_set_controller_port_device(ezcore_session *s, unsigned port,
+                                       unsigned device);
+```
+
+Selects the device a port is treated as, exactly as libretro's
+`retro_set_controller_port_device` does: `device` is a type id the core listed
+for `port` through `SET_CONTROLLER_INFO` (`RETRO_DEVICE_JOYPAD`, a
+`RETRO_DEVICE_*` class or a `RETRO_DEVICE_SUBCLASS` of one). The runtime
+forwards it to the core when the core exports that entry point, so a light
+gun, paddle, mouse or analog pad the core publishes can actually be chosen.
+Ports 0–3 are kept.
+
+Call it after `ezcore_load_game`: a core sets its defaults while loading, and
+the runtime re-sends every port's device after the load anyway (a plain joypad
+for a port with no choice).
+
+**Returns:** `true` when the core took it, `false` for a NULL session, a port
+outside 0–3, no loaded game, or a core without the entry point.
+
+#### `ezcore_get_controller_port_device`
+
+```c
+unsigned ezcore_get_controller_port_device(ezcore_session *s, unsigned port);
+```
+
+The device last selected for `port`, or `RETRO_DEVICE_NONE` (0) when none was
+selected yet, or for an out-of-range port or a NULL session. After a game
+loads, a port with no selection runs as `RETRO_DEVICE_JOYPAD`.
 
 ### Memory Map
 
