@@ -342,7 +342,7 @@ scripts/build_core.sh --fetch-headers                 # once per checkout
 EZCORE_PLATFORM=android scripts/build_core.sh <core-id>
 ```
 
-`EZCORE_PLATFORM=android` selects `arm64-v8a` and API 21 by default, installs
+`EZCORE_PLATFORM=android` selects `arm64-v8a` and API 24 by default, installs
 the NDK compiler wrappers and uses `llvm-strip` for staging. Outputs land in
 `native/cores-android-arm64-v8a/<core-id>/`. The recipes use half the host's
 CPU count by default because cross-compilation is memory-bound. The `rgbds`

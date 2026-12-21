@@ -39,7 +39,7 @@ case "$PLATFORM" in
     ABI="${ANDROID_ABI:-arm64-v8a}"
     cmake_args+=(
       -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake"
-      -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-21
+      -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-24
     )
     ;;
   ios)

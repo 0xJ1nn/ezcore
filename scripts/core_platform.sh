@@ -116,8 +116,11 @@ android_toolchain() {
   # Compiler goes through a wrapper that drops -lrt (no librt in the NDK;
   # bionic libc covers it). Several upstream makefiles add -lrt
   # unconditionally; argv is otherwise preserved byte-exact.
-  export REAL_CC="$tc/aarch64-linux-android21-clang"
-  export REAL_CXX="$tc/aarch64-linux-android21-clang++"
+  # API 24 is the app's minimum (android/app build.gradle minSdk, docs/INSTALL.md):
+  # compiling cores against a lower level hides symbols the app can use
+  # (getifaddrs, for one) and produces undefined references at link time.
+  export REAL_CC="$tc/aarch64-linux-android24-clang"
+  export REAL_CXX="$tc/aarch64-linux-android24-clang++"
   export CC="$ROOT/scripts/android-wrappers/clang"
   export CXX="$ROOT/scripts/android-wrappers/clang++"
   export AR="llvm-ar" RANLIB="llvm-ranlib"

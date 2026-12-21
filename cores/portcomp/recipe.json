@@ -29,6 +29,7 @@
     "LICENSE.TXT"
   ],
   "outputs": {
+    "android-arm64": "ppsspp_libretro.so",
     "ios-arm64": "ppsspp_libretro_ios.dylib",
     "linux-x64": "ppsspp_libretro.so",
     "macos-arm64": "ppsspp_libretro.dylib",
@@ -54,6 +55,7 @@
   },
   "source_dir": "ppsspp",
   "strip": {
+    "android-arm64": "llvm-strip -g",
     "ios-arm64": "strip -x",
     "linux-x64": "strip -g",
     "macos-arm64": "strip -x",

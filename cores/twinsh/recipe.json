@@ -16,6 +16,7 @@
     "LICENSE.md"
   ],
   "outputs": {
+    "android-arm64": "mednafen_saturn_libretro.so",
     "ios-arm64": "mednafen_saturn_libretro_ios.dylib",
     "linux-x64": "mednafen_saturn_libretro.so",
     "macos-arm64": "mednafen_saturn_libretro.dylib",
@@ -41,6 +42,7 @@
   },
   "source_dir": "beetle-saturn",
   "strip": {
+    "android-arm64": "llvm-strip -g",
     "ios-arm64": "strip -x",
     "linux-x64": "strip -g",
     "macos-arm64": "strip -x",

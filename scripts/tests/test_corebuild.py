@@ -225,20 +225,24 @@ class CoverageTest(unittest.TestCase):
 
     def test_a_declared_android_target_has_an_output_and_a_strip_rule(self):
         # A recipe that declares android-arm64 but names no output fails only
-        # after the whole core has compiled (packaging), so check it here.
-        # The four cores below were declared before their outputs existed;
-        # they are not built for Android yet, so they are listed, not fixed.
-        pending = {"pointclick", "portcomp", "powercube", "twinsh"}
+        # after the whole core has compiled (packaging), so validate_recipe
+        # has to catch it at the data boundary.
         for cid, rec in self.recipes.items():
             if "android-arm64" not in rec.get("platforms", []):
-                continue
-            if cid in pending:
-                self.assertNotIn("android-arm64", rec["outputs"], cid)
                 continue
             with self.subTest(core=cid):
                 self.assertIn("android-arm64", rec["outputs"])
                 self.assertTrue(rec["outputs"]["android-arm64"].endswith(".so"))
                 self.assertIn("android-arm64", rec["strip"])
+                self.assertEqual(cb.validate_recipe(rec, self.lock, self.catalog,
+                                                    self.toolchain, "android-arm64"), [])
+
+    def test_a_declared_target_without_an_output_is_an_error(self):
+        r = recipe()
+        r["outputs"].pop("linux-x64")
+        errors = cb.validate_recipe(r, documents()["lock"], documents()["catalog"],
+                                    documents()["toolchain"], "linux-x64")
+        self.assertTrue(any("linux-x64" in e and "no output" in e for e in errors), errors)
 
     def test_recipes_name_existing_build_functions(self):
         script = cb.BUILD_SCRIPT.read_text(encoding="utf-8")

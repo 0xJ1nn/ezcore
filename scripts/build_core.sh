@@ -265,7 +265,7 @@ build_advancebit() {
     cmake -S "$SRC_DIR/mgba-libretro" -B "$SRC_DIR/mgba-libretro/build-android" \
       -G Ninja -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
-      -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21 \
+      -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 \
       -DCMAKE_C_FLAGS="-Wno-error=implicit-function-declaration -Wno-error=int-conversion" \
       -DBUILD_LIBRETRO=ON -DBUILD_QT=OFF -DBUILD_SDL=OFF -DBUILD_SUITE=OFF \
       -DBUILD_TEST=OFF -DBUILD_PYTHON=OFF -DBUILD_EXAMPLE=OFF \
@@ -540,6 +540,27 @@ PY
   local extra=()
   case "$PLATFORM" in
     macos|ios) extra=(TARGET_ARCH=arm64) ;;
+    # The unix branch injects -DVK_USE_PLATFORM_XLIB_KHR and includes
+    # <X11/Xlib.h>, which Android does not have; PLATFORM_EXT=android
+    # replaces that (the makefile assigns it, so the override is on the
+    # command line). -DANDROID is what the VR headers test to pull in
+    # <jni.h>; the makefile's own android branch is the only place it is set
+    # and that branch is unreachable for arm64. A command-line COREFLAGS
+    # replaces the makefile's, so repeat its definitions.
+    # The FFmpeg flags point the link at the Android arm64 static libraries
+    # that ship in the ppsspp tree (the unix branch would name the desktop
+    # ones), and PTHREAD_FLAGS= drops -lpthread (bionic libc covers it).
+    # LDFLAGS replaces the makefile's own link line (the arm64 branch builds
+    # it with +=), so it is restated here with the NDK libraries only: -llog
+    # for the log calls, -lGLESv2 -lEGL for the GLES renderer, and neither
+    # -lpthread nor -lrt (bionic libc covers both).
+    android) extra=(TARGET_ARCH=arm64 platform=android-arm64-gles PLATFORM_EXT=android
+      HAVE_NEON=0
+      "LDFLAGS=-shared -Wl,--version-script=link.T -Wl,--no-undefined -llog -lGLESv2 -lEGL -static-libstdc++"
+      PTHREAD_FLAGS= FFMPEGINCFLAGS=-I../ffmpeg/android/arm64/include
+      FFMPEGLIBDIR=../ffmpeg/android/arm64/lib
+      "FFMPEGLDFLAGS=-L../ffmpeg/android/arm64/lib -lavformat -lavcodec -lavutil -lswresample -lswscale"
+      "COREFLAGS=-DANDROID -D__LIBRETRO__ -DPPSSPP -DWITH_UPNP -DGLEW_STATIC -DGLEW_NO_GLU -DMINIUPNP_STATICLIB -DZ7_ST -DHTTPS_NOT_AVAILABLE -DSTACK_LINE_READER_BUFFER_SIZE=1024 -DARMIPS_USE_STD_FILESYSTEM -DRC_DISABLE_LUA -DHAVE_DLFCN_H -DPNG_ARM_NEON_OPT=0") ;;
   esac
   if [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ]; then
     # The Windows branch assigns CC = gcc and CXX = g++ unconditionally, so
@@ -702,7 +723,13 @@ build_cardcon() {
 build_twinsh() {
   clone https://github.com/libretro/beetle-saturn-libretro.git "$SRC_DIR/beetle-saturn"
   core_reset "$SRC_DIR/beetle-saturn"
-  core_make "$SRC_DIR/beetle-saturn"
+  # Android ships no C++ runtime of its own: link it statically so the core
+  # does not depend on libc++_shared.so, which nothing provides there.
+  if [ "$PLATFORM" = android ]; then
+    LDFLAGS="${LDFLAGS:-} -static-libstdc++" core_make "$SRC_DIR/beetle-saturn"
+  else
+    core_make "$SRC_DIR/beetle-saturn"
+  fi
   out="mednafen_saturn_libretro.$LIB_SUFFIX"
   [ "$PLATFORM" = ios ] && out="mednafen_saturn_libretro_ios.dylib"
   stage twinsh "$SRC_DIR/beetle-saturn/$out"
@@ -787,6 +814,14 @@ build_dreamarc() {
   # Thin arm64 on macOS: upstream defaults to universal (x86_64 slice wasted).
   extra=""
   [ "$PLATFORM" = macos ] && extra="-DCMAKE_OSX_ARCHITECTURES=arm64"
+  if [ "$PLATFORM" = android ]; then
+    # Without the NDK toolchain file CMake configures a desktop build with
+    # the host compiler, and the core fails on a missing desktop GL header.
+    # The toolchain file is what defines ANDROID, which selects the GLES
+    # sources and the static C++ runtime here.
+    rm -rf "$SRC_DIR/flycast/build-$PLATFORM-$ARCH"
+    extra="-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DUSE_GLES=ON -DUSE_VULKAN=OFF"
+  fi
   if [ "$PLATFORM" = ios ]; then
     # Without CMAKE_SYSTEM_NAME CMake uses the host macOS SDK and produces a
     # MACOS dylib that the App Store rejects.
@@ -900,8 +935,17 @@ PY
     if grep -q "defined(TARGET_OS_MAC)" "$pngpriv" 2>/dev/null && ! grep -q "TARGET_OS_IPHONE" "$pngpriv" 2>/dev/null; then
       sed -i.bak 's/defined(TARGET_OS_MAC)/(defined(TARGET_OS_MAC) \&\& !defined(TARGET_OS_IPHONE))/g' "$pngpriv" && rm -f "$pngpriv.bak"
     fi
+    # Android ships no C++ runtime of its own: link it statically. The
+    # makefile assigns LDFLAGS itself (discarding the environment), so the
+    # value goes on the command line and repeats the unix branch's own flags.
+    if [ "$PLATFORM" = android ]; then
       core_make "$SRC_DIR/scummvm/backends/platform/libretro" \
-      DEBUG_ALLOW_DIRTY_SUBMODULES=1
+        DEBUG_ALLOW_DIRTY_SUBMODULES=1 \
+        "LDFLAGS=-shared -Wl,--version-script=$SRC_DIR/scummvm/backends/platform/libretro/link.T -fPIC -static-libstdc++"
+    else
+      core_make "$SRC_DIR/scummvm/backends/platform/libretro" \
+        DEBUG_ALLOW_DIRTY_SUBMODULES=1
+    fi
   fi
   out="scummvm_libretro.$LIB_SUFFIX"
   [ "$PLATFORM" = ios ] && out="scummvm_libretro_ios.dylib"
@@ -955,12 +999,38 @@ if needle in s and "#undef HAVE_PIPE2 /* ezCORE iOS */" not in s:
 PY
     rm -rf "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH"
   fi
+  if [ "$PLATFORM" = android ]; then
+    # Without the NDK toolchain file CMake keeps the host's processor, and
+    # Dolphin reads that as x86_64: it compiles x86 intrinsics (__m64) that
+    # the arm64 compiler rejects. The toolchain file sets
+    # CMAKE_SYSTEM_PROCESSOR=aarch64, which selects the ARM64 path.
+    rm -rf "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH"
+    # Two upstream headers hold a unique_ptr whose type they only
+    # forward-declare (BlobReader in VolumeWad.h, PCAP in
+    # DSPCaptureLogger.h); libc++ rejects the destructor instantiation
+    # (incomplete type) where the macOS libstdc++ build accepted it. Shim
+    # headers earlier on the include path pull in the definition and then
+    # the real header with include_next -- generated files in the build
+    # tree, not upstream edits. -include cannot be used: it runs in CMake's
+    # compiler check, before the project include paths exist. -iquote, not
+    # -I: a quoted include searches -iquote dirs before any -I dir, whatever
+    # their order on the command line (CMake puts the project includes first).
+    local shim="$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH/shim"
+    mkdir -p "$shim/DiscIO" "$shim/Core/DSP"
+    printf '%s\n' '#pragma once' '#include "DiscIO/Blob.h"' \
+      '#include_next "DiscIO/VolumeWad.h"' > "$shim/DiscIO/VolumeWad.h"
+    printf '%s\n' '#pragma once' '#include "Common/PcapFile.h"' \
+      '#include_next "Core/DSP/DSPCaptureLogger.h"' > "$shim/Core/DSP/DSPCaptureLogger.h"
+    extra="-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DCMAKE_SYSTEM_PROCESSOR=aarch64 -DCMAKE_CXX_FLAGS=-iquote$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH/shim"
+  fi
   # shellcheck disable=SC2086
   cmake -S "$SRC_DIR/dolphin-libretro" -B "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH" \
     -G Ninja -DCMAKE_BUILD_TYPE=Release -DLIBRETRO=ON $extra
   cmake --build "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH" -j"$JOBS"
   out="dolphin_libretro.$LIB_SUFFIX"
   [ "$PLATFORM" = ios ] && out="dolphin_libretro_ios.dylib"
+  # The Android build appends upstream's SUFFIX (_android.so).
+  [ "$PLATFORM" = android ] && out="dolphin_libretro_android.$LIB_SUFFIX"
   [ -f "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH/$out" ] || out="dolphin_libretro.$LIB_SUFFIX"
   stage powercube "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH/$out"
   stage_system_data powercube "$SRC_DIR/dolphin-libretro/Data/Sys" dolphin-emu/Sys
@@ -980,8 +1050,21 @@ build_lrps2() {
   # The arm64 backend is selected from `uname -m` and is unaffected.
   x86flag="IS_X86=1"
   [ "$PLATFORM" = ios ] && x86flag="IS_X86=0"
-  # shellcheck disable=SC2086
-  core_make "$SRC_DIR/lrps2" $x86flag
+  # Android arm64 is the target here, not this x86_64 build computer.
+  # arch=aarch64 selects the arm64 recompilers and clears IS_X86 (upstream's
+  # own comment: a cross build would otherwise keep the x86 SIMD baseline
+  # and pass -msse/-msse4.1 to an aarch64 compiler); IS_X86= must also be
+  # emptied on the command line, since a command-line value wins over the
+  # makefile's clear. platform=unix-gles picks the GLESv2 GL library, and
+  # PTHREAD_FLAGS= drops -lpthread (bionic libc covers it).
+  if [ "$PLATFORM" = android ]; then
+    x86flag="arch=aarch64 IS_X86="
+    MAKE_PLATFORM_OVERRIDE="platform=unix-gles" core_make "$SRC_DIR/lrps2" \
+      $x86flag PTHREAD_FLAGS=
+  else
+    # shellcheck disable=SC2086
+    core_make "$SRC_DIR/lrps2" $x86flag
+  fi
   out="pcsx2_libretro.$LIB_SUFFIX"
   [ "$PLATFORM" = ios ] && out="pcsx2_libretro_ios.dylib"
   stage lrps2 "$SRC_DIR/lrps2/$out"
@@ -1023,6 +1106,14 @@ build_dualvu() {
     ioscmake="-DTARGET_IOS=ON -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=$IOSSDK -DCMAKE_OSX_DEPLOYMENT_TARGET=$IOS_MINOS -DCMAKE_OSX_ARCHITECTURES=arm64"
     rm -rf "$SRC_DIR/play/build-libretro"
   fi
+  if [ "$PLATFORM" = android ]; then
+    # The NDK ships no ICU, and Framework's find_package(ICUUC) would
+    # otherwise find this build computer's copy (it searches /usr/include)
+    # and compile a desktop-only branch. Pointed at the NDK sysroot it is
+    # not found, and the source falls back to its no-ICU stub.
+    rm -rf "$SRC_DIR/play/build-libretro"
+    ioscmake="-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY"
+  fi
   # shellcheck disable=SC2086
   cmake -S "$SRC_DIR/play" -B "$SRC_DIR/play/build-libretro" \
     -DCMAKE_BUILD_TYPE=Release $ioscmake \
@@ -1031,6 +1122,8 @@ build_dualvu() {
     -j"${DUALVU_JOBS:-2}"
   out="play_libretro.$LIB_SUFFIX"
   [ "$PLATFORM" = ios ] && out="play_libretro_ios.dylib"
+  # Upstream suffixes the Android artifact too (CMakeLists SUFFIX rule).
+  [ "$PLATFORM" = android ] && out="play_libretro_android.$LIB_SUFFIX"
   stage dualvu "$SRC_DIR/play/build-libretro/Source/ui_libretro/$out"
 }
 
