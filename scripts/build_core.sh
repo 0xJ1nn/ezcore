@@ -570,7 +570,13 @@ build_cardcon() {
 build_twinsh() {
   clone https://github.com/libretro/beetle-saturn-libretro.git "$SRC_DIR/beetle-saturn"
   core_reset "$SRC_DIR/beetle-saturn"
-  core_make "$SRC_DIR/beetle-saturn"
+  # Android ships no C++ runtime of its own: link it statically so the core
+  # does not depend on libc++_shared.so, which nothing provides there.
+  if [ "$PLATFORM" = android ]; then
+    LDFLAGS="${LDFLAGS:-} -static-libstdc++" core_make "$SRC_DIR/beetle-saturn"
+  else
+    core_make "$SRC_DIR/beetle-saturn"
+  fi
   out="mednafen_saturn_libretro.$LIB_SUFFIX"
   [ "$PLATFORM" = ios ] && out="mednafen_saturn_libretro_ios.dylib"
   stage twinsh "$SRC_DIR/beetle-saturn/$out"
