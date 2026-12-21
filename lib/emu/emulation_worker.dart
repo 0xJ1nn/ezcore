@@ -64,6 +64,11 @@ class EmulationWorker implements CoreSessionBackend {
     required String systemDir,
     required String saveDir,
     Map<String, String> coreOptions = const {},
+
+    /// The player's identity, answered to the core through GET_LANGUAGE and
+    /// GET_USERNAME while the game loads.
+    int language = 0,
+    String username = '',
   }) async {
     if (_opening || _isolate != null) throw StateError('Worker already open');
     _opening = true;
@@ -79,6 +84,8 @@ class EmulationWorker implements CoreSessionBackend {
               'system': systemDir,
               'save': saveDir,
               'options': coreOptions,
+              'language': language,
+              'username': username,
             })
             as Map,
       );
@@ -255,6 +262,8 @@ Future<void> _workerMain(SendPort ready) async {
           coreOptions: Map<String, String>.from(
             (args['options'] as Map?) ?? const {},
           ),
+          language: (args['language'] as int?) ?? 0,
+          username: (args['username'] as String?) ?? '',
         );
         final geo = service.geometry;
         result = {

@@ -83,6 +83,8 @@ class EmulationService {
     required String romPath,
     Uint8List? rom,
     Map<String, String> coreOptions = const {},
+    int language = 0,
+    String username = '',
   }) async {
     if (isRunning) {
       throw StateError('Close the current session before starting');
@@ -93,6 +95,10 @@ class EmulationService {
       if (!runtime.init(candidate)) {
         throw const EmulationException('Core initialization failed');
       }
+      // Identity before the game loads: a core asks for its text language and
+      // the player's name inside retro_load_game.
+      runtime.setLanguage(language);
+      runtime.setUsername(username);
       final rejected = <String>[];
       for (final option in coreOptions.entries) {
         if (!runtime.setCoreOption(candidate, option.key, option.value)) {

@@ -21,6 +21,12 @@ abstract interface class CoreSessionBackend {
 
     /// Option values applied after the core loads and before the game does.
     Map<String, String> coreOptions = const {},
+
+    /// The player's identity, answered to the core through GET_LANGUAGE and
+    /// GET_USERNAME while the game loads. [language] is libretro's
+    /// RETRO_LANGUAGE_*; the name may be empty.
+    int language = 0,
+    String username = '',
   });
 
   /// Runs [count] frames (1-8); null when paused or no frame exists yet.

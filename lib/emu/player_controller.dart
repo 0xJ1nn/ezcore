@@ -117,8 +117,26 @@ class PlayerController extends ChangeNotifier {
   set fastForward(bool value) {
     if (_fastForward == value) return;
     _fastForward = value;
+    if (value) _slowMotion = false;
     if (_usingNativeLoop) _loop?.fastForward(value ? ffFrames : 1);
   }
+
+  /// Slow motion runs the native loop at one frame every [slowDivisor] frame
+  /// periods and turns fast-forward off. The timer path has no slow motion.
+  bool _slowMotion = false;
+  bool get slowMotion => _slowMotion;
+  set slowMotion(bool value) {
+    if (_slowMotion == value) return;
+    _slowMotion = value;
+    if (value) _fastForward = false;
+    if (_usingNativeLoop) {
+      _loop?.slowMotion(value ? slowDivisor : 1);
+      if (!value) _loop?.fastForward(1);
+    }
+  }
+
+  /// How many frame periods one frame takes in slow motion (2-8).
+  int slowDivisor = 4;
 
   /// False when the core has no save states at all (the LCD-handheld core
   /// reports a zero serialize size). The pause menu then hides the snapshot
@@ -167,6 +185,8 @@ class PlayerController extends ChangeNotifier {
     required String systemDir,
     required String saveDir,
     Map<String, String> coreOptions = const {},
+    int language = 0,
+    String username = '',
   }) async {
     final info = await worker.open(
       runtimeRef: runtimeRef,
@@ -175,6 +195,8 @@ class PlayerController extends ChangeNotifier {
       systemDir: systemDir,
       saveDir: saveDir,
       coreOptions: coreOptions,
+      language: language,
+      username: username,
     );
     if (_closed) {
       await worker.close();
@@ -223,6 +245,7 @@ class PlayerController extends ChangeNotifier {
             _notify();
           });
           if (_fastForward) candidate.fastForward(ffFrames);
+          if (_slowMotion) candidate.slowMotion(slowDivisor);
           _applyLoopAudio();
         } on Object {
           // A loop that cannot start is not a failed game: keep the timer.
