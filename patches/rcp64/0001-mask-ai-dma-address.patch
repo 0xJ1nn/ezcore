@@ -1,0 +1,21 @@
+diff --git a/mupen64plus-core/src/device/rcp/ai/ai_controller.c b/mupen64plus-core/src/device/rcp/ai/ai_controller.c
+index c494f5c..de9c206 100644
+--- a/mupen64plus-core/src/device/rcp/ai/ai_controller.c
++++ b/mupen64plus-core/src/device/rcp/ai/ai_controller.c
+@@ -216,6 +216,16 @@ void write_ai_regs(void* opaque, uint32_t address, uint32_t value, uint32_t mask
+         return;
+     }
+ 
++    if (reg == AI_DRAM_ADDR_REG)
++    {
++        /* The AI address register is 24 bits wide. Software stores the
++         * uncached KSEG1 pointer it hands the DMA (0xa0...); the hardware
++         * drops the top byte, so an emulator that keeps it indexes RDRAM
++         * far out of bounds. */
++        masked_write(&ai->regs[reg], value & UINT32_C(0x00ffffff), mask);
++        return;
++    }
++
+     if (reg < AI_REGS_COUNT)
+     {
+         masked_write(&ai->regs[reg], value, mask);

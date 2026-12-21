@@ -718,6 +718,16 @@ build_rcp64() {
     rm -f "$SRC_DIR/mupen64plus-nx/.ezcore-build-ok"
   fi
   core_reset "$SRC_DIR/mupen64plus-nx"
+  # AI DMA address masking: upstream stores the 32-bit KSEG1 pointer a game
+  # writes into AI_DRAM_ADDR and indexes RDRAM with it, so any game whose
+  # audio buffer is at a nonzero offset crashes the core on the first AI
+  # interrupt. See patches/rcp64/.
+  local patch="$ROOT/patches/rcp64/0001-mask-ai-dma-address.patch"
+  if git -C "$SRC_DIR/mupen64plus-nx" apply --reverse --check "$patch" >/dev/null 2>&1; then
+    echo "-- patch already applied: $(basename "$patch")"
+  else
+    git -C "$SRC_DIR/mupen64plus-nx" apply "$patch"
+  fi
   # SYSTEM_LIBPNG/ZLIB: vendored libpng hits the TARGET_OS_MAC/fp.h SDK rot
   # and vendored zlib-1.2.11 hits the _stdio.h rot (same as beetle-pce).
   require_interpreter_ios rcp64
