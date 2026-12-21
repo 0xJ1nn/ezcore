@@ -78,7 +78,7 @@ it.
 **The keystone gap (verified 2026-09-26; count re-verified 2026-11-25 — 102 was
 the number of unique `RETRO_ENVIRONMENT_*` defines in the vendored
 `runtime/external/libretro-common/include/libretro.h` at the last recorded
-check):** `env_cb` implements **28 of the 104** `RETRO_ENVIRONMENT_*` commands;
+check):** `env_cb` implements **31 of the 104** `RETRO_ENVIRONMENT_*` commands;
 everything else hits `default: return false` (`runtime/src/runtime.c:197`).
 Still unimplemented and relevant here: `GET_RUMBLE_INTERFACE`,
 `SET_PERFORMANCE_LEVEL`, `GET_LANGUAGE`, `SET_VARIABLES` (legacy options) and
@@ -93,7 +93,9 @@ without which no option value ever reached a core (#89);
 devices (analog, mouse, keyboard, pointer); and the AV-change set
 `SET_GEOMETRY`, `SET_SYSTEM_AV_INFO`, `SET_ROTATION`, `GET_OVERSCAN` and
 `GET_TARGET_REFRESH_RATE`, so a core that switches resolution, aspect, frame
-rate or orientation mid-session is followed instead of ignored. This single
+rate or orientation mid-session is followed instead of ignored; and the
+save-state set `SET_SERIALIZATION_QUIRKS`, `SET_SERIALIZATION_QUIRKS_2` and
+`GET_SAVESTATE_CONTEXT`, so a core's snapshot quirks are honoured. This single
 fact is why `MATRIX.md`
 records PS2, N64, GameCube, Wii, Dreamcast and PC-architecture cores as
 frame-unverified.

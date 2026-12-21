@@ -239,7 +239,16 @@ class EmulationService {
   /// Whether the loaded core can serialize at all. False for a core whose
   /// `retro_serialize_size` is 0: offering it a snapshot can only fail, so
   /// the player hides the affordance instead.
-  bool get canSaveState => runtime.serializeSize(_active) > 0;
+  ///
+  /// Also false for a core whose state cannot leave this session -- one that
+  /// declared SINGLE_SESSION, ENDIAN_DEPENDENT or PLATFORM_DEPENDENT through
+  /// SET_SERIALIZATION_QUIRKS. Those bytes would be written to disk and
+  /// loaded by a later session, possibly on another machine, where they are
+  /// corruption rather than a save. The runtime clears those flags when it
+  /// cannot honour them, so the check is on what it kept.
+  bool get canSaveState =>
+      runtime.serializeSize(_active) > 0 &&
+      SaveStateQuirk.exportable(runtime.serializationFlags(_active));
 
   bool loadState(Uint8List bytes) => runtime.loadState(_active, bytes);
 

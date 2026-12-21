@@ -115,7 +115,7 @@ Sets host-owned content directories. Must be called before `ezcore_load` when co
 
 **Parameters:**
 - `system_dir` — path to system directory (BIOS, firmware, etc.)
-- `save_dir` — path to save directory (save states, SRAM, etc.). The runtime also uses it for battery saves: see `ezcore_load_game`.
+- `save_dir` — path to save directory (save states, SRAM, etc.). Each game gets its own folder inside it, and the runtime uses it for battery saves too: see `ezcore_load_game` and `ezcore_game_save_dir`.
 
 **Thread safety:** Not thread-safe. Call once at startup before any sessions are created.
 
@@ -275,6 +275,11 @@ copies it in before the first frame. `ezcore_unload` writes the region back, so
 a battery save survives the session without the host asking. A file of the
 wrong length is ignored rather than spliced into the core's memory; sessions
 started without a save directory persist nothing.
+
+A core that saves by file rather than through save RAM (the SNES core writes
+its own `.srm` into the save directory) is covered too: every file it leaves in
+its per-game folder is packed into that same battery file on unload, and
+unpacked back before the core is loaded next time. See `ezcore_game_save_dir`.
 
 **Note:** Several cores (e.g., mGBA) dereference the game info here and segfault if called before `retro_init`. The runtime handles this by calling `retro_init` first if not already done.
 
@@ -1080,6 +1085,60 @@ Restores a previously saved state. Calls `retro_unserialize`.
 - `size` — size of data in bytes
 
 **Returns:** `true` on success, `false` on failure.
+
+---
+
+#### `ezcore_serialization_flags`
+
+```c
+uint64_t ezcore_serialization_flags(ezcore_session *s);
+```
+
+Serialization quirks the core declared through
+`RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS` and this host kept, as libretro's
+`RETRO_SERIALIZATION_QUIRK_*` bits.
+
+The quirks call is two-way: the core sends the flags it wants and the frontend
+keeps the ones it can honour, clearing the rest in the same buffer. This host
+writes states to disk for a later session, possibly on another machine, so it
+keeps `INCOMPLETE`, `MUST_INITIALIZE`, `CORE_VARIABLE_SIZE` and
+`FRONT_VARIABLE_SIZE`, and clears `SINGLE_SESSION`, `ENDIAN_DEPENDENT` and
+`PLATFORM_DEPENDENT`. A state carrying one of the cleared three cannot be
+exported: it would load as corruption in another session, byte order or
+platform. The app refuses to save such a state rather than store it.
+
+The same session answers `RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT` with
+`RETRO_SAVESTATE_CONTEXT_NORMAL`, the context of a state written to disk, so a
+core leaves pointers and host-specific layout out of its state.
+
+**Parameters:**
+- `s` — session pointer
+
+**Returns:** the kept flags, or 0 when no game is loaded or the core declared
+nothing.
+
+---
+
+#### `ezcore_game_save_dir`
+
+```c
+const char *ezcore_game_save_dir(ezcore_session *s);
+```
+
+The per-game folder the core was given through
+`RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY`, inside the location passed to
+`ezcore_set_dirs`. Cores that save by file (the SNES core writes `<game>.srm`)
+put their files there, so a frontend backs up this folder instead of guessing a
+file name. The folder's files are packed into the same battery file the
+memory-interface save uses when the session unloads, and unpacked before the
+next load.
+
+**Parameters:**
+- `s` — session pointer
+
+**Returns:** the path, owned by the session and valid until `ezcore_unload`,
+or `NULL` when no game is loaded or no save location was configured (the core
+was then answered with the working directory).
 
 ---
 
