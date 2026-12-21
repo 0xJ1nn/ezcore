@@ -193,13 +193,14 @@ per-core record; read it before quoting a tier as proven on any platform.
 
 ## Fetching the emulator sources
 
-Cores are not vendored. `scripts/build_core.sh` clones **19 upstream
+Cores are not vendored. `scripts/build_core.sh` clones **21 upstream
 repositories** at build time — one for the libretro header (`--fetch-headers`,
 into `runtime/external/libretro-common`) plus one per core recipe — and five of
 those recipes then run `git submodule update --init --recursive` (PPSSPP,
 Flycast, Dolphin, LRPS2, and Play!, which nests zstd/xxHash/zlib). Both
 destination directories are gitignored and never committed, so a second
-checkout starts empty.
+checkout starts empty. A core on hold (the Mega Drive / Mega CD one) keeps its
+recipe and its upstream URL, but refuses to build before cloning anything.
 
 Building cores therefore needs network access and enough disk for the upstream
 trees (PPSSPP and Dolphin are the large ones). Four recipes pin a commit:

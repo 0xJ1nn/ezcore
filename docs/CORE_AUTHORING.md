@@ -127,7 +127,7 @@ marker records the last successful platform; a mismatch triggers
 Set `EZCORE_NO_RESET=1` for single-core iteration only — never for pins or
 releases (the `EZCORE_NO_RESET` guard in `core_reset()`).
 
-Hold cores (`citra_hold`, `switch_hold`) refuse to build via
+Hold cores (`citra_hold`, `switch_hold`, `hexdrive`) refuse to build via
 `hold()` which exits 4.
 
 ## 2. Package
@@ -202,7 +202,7 @@ Validation never throws for policy failures — problems are collected in
 > `build_catalog.py` `build_release()` all use `download`.
 >
 > ⚠️ **Extra manifest fields.** Real manifests carry `blocked_reason` (holds:
-> citra_hold, switch_hold), `notes` (ten cores), `default_options` (rcp64), and
+> citra_hold, switch_hold, hexdrive), `notes` (ten cores), `default_options` (rcp64), and
 > `system_data` (portcomp, powercube). All are in `kKnownManifestFields`, so the
 > validator accepts every manifest in this repository.
 
@@ -286,7 +286,7 @@ works today: install a core from a file.
 | Hold (never built) | `blocked_reason` | `hold()` → exit 4 | Recipe retained as architecture slot only |
 | Recipe-only | — | Built locally, not pinned | User-built only |
 
-Hold cores (citra_hold, switch_hold) declare `blocked_reason`
+Hold cores (citra_hold, switch_hold, hexdrive) declare `blocked_reason`
 explaining the IP/legal block. `pin_artifacts.py` `main()` refuses to pin any
 core with `blocked_reason`.
 

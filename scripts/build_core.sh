@@ -1168,8 +1168,14 @@ build_gw() {
 #
 # Product names are ezCORE's own. The upstream project names appear only in
 # provenance: never in a product name, because they are someone else's mark.
+#
+# HexDrive is on hold: its licence obliges a source offer this release does
+# not carry, so nothing is built, pinned or shipped for it (see
+# cores/hexdrive/manifest.json blocked_reason). The recipe stays here as the
+# architecture slot the hold policy records, exactly like the _hold cores.
 CLOWNMDEMU_SHA=a4e557c73258e890fd94542d88c6249d8d98ed75
 build_hexdrive() {
+  hold "HexDrive is on hold: AGPL-3.0-or-later needs a source offer we do not carry (see cores/hexdrive/manifest.json)"
   clone https://github.com/Clownacy/clownmdemu-libretro.git "$SRC_DIR/clownmdemu"
   core_reset "$SRC_DIR/clownmdemu"
   git -C "$SRC_DIR/clownmdemu" cat-file -e "$CLOWNMDEMU_SHA^{commit}" 2>/dev/null \

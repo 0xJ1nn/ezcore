@@ -434,6 +434,7 @@
     "bios_files": [],
     "bios_notes": "Mega CD content needs the user's Mega CD BIOS files in the system folder; plain cartridges do not.",
     "bios_required": false,
+    "blocked_reason": "AGPL-3.0-or-later: distributing this core obliges us to offer its complete corresponding source to everyone who receives it, and this release carries no such source offer. Not built, not pinned, not shipped.",
     "cheat_families": [],
     "cheats_supported": false,
     "delivery": {
@@ -442,13 +443,6 @@
       "linux": "absent",
       "macos": "absent",
       "windows": "absent"
-    },
-    "execution": {
-      "android": "interpreter",
-      "ios": "interpreter",
-      "linux": "interpreter",
-      "macos": "interpreter",
-      "windows": "interpreter"
     },
     "extensions": [
       "bin",

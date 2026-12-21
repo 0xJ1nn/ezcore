@@ -6,6 +6,9 @@ All notable changes to ezCORE are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- The Mega Drive / Mega CD core is no longer offered. Its licence requires a source offer that this release does not carry, so it is listed as a hold like the Switch and 3DS cores, and nothing is built, downloaded or bundled for it. Master System, Game Gear and SG-1000 content is unaffected. [ios, android, macos, linux, windows]
+
 ### Added
 - A core's declared controller types can now be selected, not only listed: the runtime forwards each port's chosen device (light gun, paddle, mouse, analog pad, multitap or subclass) to the core after a game loads and whenever it changes, and a core that starts a port as 'none' finally gets the pad the game needs. The same choice is available from the play harness (a spec's `controller_devices`) and the ezview control channel (`port <1-4> <device>`). [ios, android, macos, linux, windows]
 - Three more cores build for Android arm64: the N64, PlayStation and DS cores (RCP64, Geometry1, DualScreen) now compile for arm64 with their fast recompilers instead of the build computer's x86 settings, so Android gains the three systems it was missing. Every Android core now carries its C++ runtime inside the library, so none of them asks for a `libc++_shared.so` that Android does not provide. [android]

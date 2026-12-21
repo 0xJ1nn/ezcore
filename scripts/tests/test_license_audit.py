@@ -8,7 +8,8 @@ licence could be shipped as if it were permissive. Each family the project
 actually ships is checked here, and an AGPL core must be classed as GPL-3
 family (the AGPL's network clause is an obligation to record, not a reason to
 refuse it): the AGPL is compatible with a GPL-3 application, and the Sega
-Mega Drive core is AGPL-licensed.
+Mega Drive core is AGPL-licensed, so it is held: its licence obliges a source
+offer the first release does not carry.
 """
 import importlib.util
 import unittest
