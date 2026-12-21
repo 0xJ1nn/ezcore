@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
-/* Windows dynamic loading (.dll via LoadLibraryA). */
+/* Windows dynamic loading (.dll), through LoadLibraryW: a core inside a
+ * folder named 日本語 is only found when the path is UTF-16. */
 #include "dynload.h"
+
+#include "ezcore_path.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <stdio.h>
 #include <windows.h>
 
 void *ez_dyn_open(const char *path, char *err, size_t err_len) {
-  HMODULE module = LoadLibraryA(path);
+  wchar_t *wide = ezcore_path_wide(path);
+  HMODULE module = wide ? LoadLibraryW(wide) : NULL;
+  free(wide);
   if (!module && err && err_len > 0) {
     DWORD code = GetLastError();
     char *msg = NULL;

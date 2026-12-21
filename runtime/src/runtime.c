@@ -27,12 +27,15 @@
 #include "ezcore_audio_internal.h"
 #include "ezcore_content_map.h"
 #include "ezcore_file_replace.h"
+#include "ezcore_path.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #if defined(_WIN32)
 #include <direct.h>
+#include <sys/stat.h>
+#include <windows.h>
 #else
 #include <dirent.h>
 #include <sys/stat.h>
@@ -540,24 +543,24 @@ static bool ezcore_make_dirs(const char *path) {
     char sep = *p;
     *p = '\0';
 #if defined(_WIN32)
-    _mkdir(buf);
+    ezcore_mkdir(buf);
 #else
-    mkdir(buf, 0755);
+    ezcore_mkdir(buf, 0755);
 #endif
     *p = sep;
   }
 #if defined(_WIN32)
-  _mkdir(buf);
+  ezcore_mkdir(buf);
 #else
-  mkdir(buf, 0755);
+  ezcore_mkdir(buf, 0755);
 #endif
   /* Existing is success: callers only care that the folder is there. */
 #if defined(_WIN32)
   struct _stat st;
-  return _stat(buf, &st) == 0 && (st.st_mode & _S_IFDIR);
+  return ezcore_stat(buf, &st) == 0 && (st.st_mode & _S_IFDIR);
 #else
   struct stat st;
-  return stat(buf, &st) == 0 && S_ISDIR(st.st_mode);
+  return ezcore_stat(buf, &st) == 0 && S_ISDIR(st.st_mode);
 #endif
 }
 
@@ -621,7 +624,7 @@ static void ezcore_battery_restore(ezcore_session *s, const char *path) {
   void *p;
   size_t n;
   if (!path[0] || !ezcore_battery_region(s, &p, &n)) return;
-  FILE *f = fopen(path, "rb");
+  FILE *f = ezcore_fopen(path, "rb");
   if (!f) return; /* no save yet: the first run of this content */
   unsigned char *buf = (unsigned char *)malloc(n);
   size_t got = buf ? fread(buf, 1, n, f) : 0;
@@ -652,7 +655,7 @@ static void ezcore_battery_write(const char *path, const unsigned char *data,
   char tmp[1200];
   int n = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
   if (n < 0 || (size_t)n >= sizeof(tmp)) return;
-  FILE *f = fopen(tmp, "wb");
+  FILE *f = ezcore_fopen(tmp, "wb");
   if (!f) {
     emit_log(3, "[ezcore] cannot write battery save: %s\n", path);
     return;
@@ -660,7 +663,7 @@ static void ezcore_battery_write(const char *path, const unsigned char *data,
   bool ok = fwrite(data, 1, len, f) == len;
   if (fclose(f) != 0) ok = false;
   if (!ok || !ezcore_file_replace(tmp, path)) {
-    remove(tmp);
+    ezcore_remove(tmp);
     emit_log(3, "[ezcore] cannot write battery save: %s\n", path);
   }
 }
@@ -737,7 +740,7 @@ static void free_members(save_member *m, unsigned count) {
  * larger than the ceiling, or trailing bytes after the last member -- an
  * archive this function did not write is not one to trust with a save. */
 static bool read_archive(const char *archive, save_member *out, unsigned *count) {
-  FILE *f = fopen(archive, "rb");
+  FILE *f = ezcore_fopen(archive, "rb");
   if (!f) return false;
   unsigned n = 0;
   bool ok = true;
@@ -792,31 +795,12 @@ static bool collect_members(const char *dir, save_member *out, unsigned *count) 
   unsigned n = 0;
   uint64_t total = 0;
   bool ok = true;
-#if defined(_WIN32)
-  char pattern[1200];
-  snprintf(pattern, sizeof(pattern), "%s\\*", dir);
-  WIN32_FIND_DATAA fd;
-  HANDLE h = FindFirstFileA(pattern, &fd);
-  if (h == INVALID_HANDLE_VALUE) return false;
-  bool more = true;
-  while (ok && more) {
-    const char *name = fd.cFileName;
-    bool is_dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-    uint64_t size = ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
-#else
-  DIR *d = opendir(dir);
-  if (!d) return false;
-  struct dirent *ent;
-  while (ok && (ent = readdir(d)) != NULL) {
-    const char *name = ent->d_name;
-    if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
-    char full[1200];
-    struct stat st;
-    int m = snprintf(full, sizeof(full), "%s/%s", dir, name);
-    bool is_dir = m <= 0 || (size_t)m >= sizeof(full) || stat(full, &st) != 0 ||
-                  !S_ISREG(st.st_mode);
-    uint64_t size = is_dir ? 0 : (uint64_t)st.st_size;
-#endif
+  ezcore_dir_iter *it = ezcore_dir_open(dir);
+  if (!it) return false;
+  char name[300];
+  bool is_dir = false;
+  unsigned long long size = 0;
+  while (ok && ezcore_dir_next(it, name, sizeof(name), &is_dir, &size)) {
     size_t name_len = strlen(name);
     bool usable = !is_dir && name_len > 0 && name_len <= EZCORE_SAVE_NAME_MAX &&
                   !strchr(name, '/') && !strchr(name, '\\') &&
@@ -824,8 +808,8 @@ static bool collect_members(const char *dir, save_member *out, unsigned *count) 
     if (usable && n < EZCORE_SAVE_ARCHIVE_MEMBERS &&
         total + name_len + size + 12 <= EZCORE_SAVE_ARCHIVE_MAX) {
       char path[1200];
-      int m = snprintf(path, sizeof(path), "%s/%s", dir, name);
-      FILE *in = (m > 0 && (size_t)m < sizeof(path)) ? fopen(path, "rb") : NULL;
+      ezcore_path_join(path, sizeof(path), dir, name);
+      FILE *in = ezcore_fopen(path, "rb");
       if (!in) {
         ok = false;
         break;
@@ -844,15 +828,8 @@ static bool collect_members(const char *dir, save_member *out, unsigned *count) 
       total += name_len + size + 12;
       n++;
     }
-#if defined(_WIN32)
-    more = FindNextFileA(h, &fd) != 0;
-#endif
   }
-#if defined(_WIN32)
-  FindClose(h);
-#else
-  closedir(d);
-#endif
+  ezcore_dir_close(it);
   if (!ok) {
     free_members(out, n);
     return false;
@@ -870,7 +847,7 @@ static void ezcore_backup_save_dir(const char *dir, const char *archive) {
   if (!collect_members(dir, members, &count)) return;
   char tmp[1200];
   int n = snprintf(tmp, sizeof(tmp), "%s.tmp", archive);
-  FILE *f = (n > 0 && (size_t)n < sizeof(tmp)) ? fopen(tmp, "wb") : NULL;
+  FILE *f = (n > 0 && (size_t)n < sizeof(tmp)) ? ezcore_fopen(tmp, "wb") : NULL;
   bool ok = f != NULL;
   for (unsigned i = 0; ok && i < count; i++) {
     uint32_t name_len = (uint32_t)strlen(members[i].name);
@@ -879,7 +856,7 @@ static void ezcore_backup_save_dir(const char *dir, const char *archive) {
   }
   if (f && fclose(f) != 0) ok = false;
   if (!ok || !ezcore_file_replace(tmp, archive)) {
-    remove(tmp);
+    ezcore_remove(tmp);
     emit_log(3, "[ezcore] cannot back up the core's save folder: %s\n", dir);
   }
   free_members(members, count);
@@ -907,16 +884,16 @@ static void ezcore_restore_save_dir(const char *dir, const char *archive) {
       emit_log(3, "[ezcore] cannot restore a battery save into: %s\n", dir);
       break;
     }
-    FILE *existing = fopen(path, "rb");
+    FILE *existing = ezcore_fopen(path, "rb");
     if (existing) {
       fclose(existing);
       continue;
     }
-    FILE *f = fopen(tmp, "wb");
+    FILE *f = ezcore_fopen(tmp, "wb");
     bool wrote = f && write_exact(f, members[i].data, members[i].len);
     if (f && fclose(f) != 0) wrote = false;
     if (!wrote || !ezcore_file_replace(tmp, path)) {
-      remove(tmp);
+      ezcore_remove(tmp);
       emit_log(3, "[ezcore] cannot restore a battery save into: %s\n", dir);
       break;
     }
@@ -1504,11 +1481,12 @@ static void env_declined(unsigned cmd) {
  * bare "." which would follow it to the new one. */
 static void dir_or_cwd(char *dir, size_t len) {
   if (dir[0]) return;
-#if defined(_WIN32)
-  if (_fullpath(dir, ".", len)) return;
-#else
-  if (getcwd(dir, len)) return;
-#endif
+  char *abs = ezcore_getcwd_abs();
+  if (abs) {
+    snprintf(dir, len, "%s", abs);
+    free(abs);
+    return;
+  }
   snprintf(dir, len, ".");
 }
 

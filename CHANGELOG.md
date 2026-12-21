@@ -7,6 +7,7 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- The Windows build can now run cores that need a GPU: the runtime creates an OpenGL context through WGL on a hidden offscreen window, hands the core a complete framebuffer to render into, and resolves every GL entry point at run time, so the runtime still loads on a machine with no GPU. Core-profile and compatibility requests are honoured through WGL_ARB_create_context, with the same version fallback the Linux backend uses. The N64 core now loads and plays on Windows. [windows]
 - The Mega Drive / Mega CD core is no longer offered. Its licence requires a source offer that this release does not carry, so it is listed as a hold like the Switch and 3DS cores, and nothing is built, downloaded or bundled for it. Master System, Game Gear and SG-1000 content is unaffected. [ios, android, macos, linux, windows]
 
 ### Added
@@ -38,6 +39,7 @@ All notable changes to ezCORE are documented here. The format follows
 - `ezcore_set_log_callback` lets a host receive the runtime's and the core's log lines as they are written. [ios, android, macos, linux, windows]
 
 ### Fixed
+- A game stored in a folder whose name is not in the system's own character set now opens on Windows: a folder named 日本語 or ж used to fail with "Invalid argument", because the runtime handed those paths to the old ANSI file calls. Every path the app passes -- content, system, save and core folders -- is now UTF-8 on every platform, and Windows converts it to UTF-16 and uses the wide call instead. The play harness also receives its command line as UTF-8 on Windows. [windows, linux, macos, android, ios]
 - The N64 core now plays sound: it crashed on the first audio interrupt of any game that queues audio DMA, because the AI address register kept the top byte of the pointer the game stored and the emulator indexed RDRAM far out of bounds. The address is 24 bits wide, as on the hardware. [linux, windows, macos, android]
 - A battery save is no longer lost when the core reports a different save size at the next launch than when it wrote the save: the GBA core answers 1M of flash until the game first reads its save region and the cart type is known, so a save written at 32K was refused as the wrong size on the next run. A save shorter than the region is now restored at its start, while one longer than the region is still refused as a different cart revision. [ios, android, macos, linux, windows]
 - The play harness's battery check compares the bytes that were saved instead of requiring both sessions to report the same region length, so a correctly restored save is no longer reported as differing when the reloading session reports a larger region. [ios, android, macos, linux, windows]

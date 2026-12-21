@@ -18,7 +18,7 @@ extern "C" {
 #endif
 
 /* Moves `from` onto `to`, replacing `to` if it exists. Both paths are UTF-8
- * on POSIX and ANSI on Windows, matching what stdio already accepts there.
+ * on every target; the Windows side converts to UTF-16 for MoveFileExW.
  * Returns false on failure; the caller decides whether to remove `from`. */
 bool ezcore_file_replace(const char *from, const char *to);
 

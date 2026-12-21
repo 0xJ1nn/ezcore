@@ -19,6 +19,8 @@
 
 #ifdef _WIN32
 #include <windows.h>
+
+#include "ezcore_path.h"
 #else
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -54,8 +56,11 @@ size_t ezcore_content_map_size(const struct ezcore_content_map *map) {
 struct ezcore_content_map *ezcore_content_map_open(const char *path,
                                                    size_t offset) {
   if (!path) return NULL;
-  HANDLE file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL,
+  wchar_t *wide = ezcore_path_wide(path);
+  if (!wide) return NULL;
+  HANDLE file = CreateFileW(wide, GENERIC_READ, FILE_SHARE_READ, NULL,
                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  free(wide);
   if (file == INVALID_HANDLE_VALUE) return NULL;
   LARGE_INTEGER size;
   if (!GetFileSizeEx(file, &size) || (uint64_t)size.QuadPart <= offset) {

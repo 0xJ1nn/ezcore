@@ -58,10 +58,12 @@ if(WIN32)
   set(EZCORE_DYNLOAD_SRC src/dynload_win32.c)
   set(EZCORE_VIDEO_LOCK_SRC src/ezcore_video_lock_win32.c)
   set(EZCORE_FILE_REPLACE_SRC src/ezcore_file_replace_win32.c)
+  set(EZCORE_PATH_SRC src/ezcore_path_win32.c)
 else()
   set(EZCORE_DYNLOAD_SRC src/dynload_posix.c)
   set(EZCORE_VIDEO_LOCK_SRC src/ezcore_video_lock_posix.c)
   set(EZCORE_FILE_REPLACE_SRC src/ezcore_file_replace_posix.c)
+  set(EZCORE_PATH_SRC src/ezcore_path_posix.c)
 endif()
 
 # GPU render context (the GPU render-context design). ezcore_gpu.c is the only file that
@@ -77,6 +79,11 @@ else()
   set(EZCORE_GPU_BACKEND src/ezcore_gpu_egl.c)
 endif()
 
+# The path seam as its own small library, so a test core built without the
+# runtime can still open a file by a UTF-8 path on every platform.
+add_library(ezcore_path_only STATIC ${EZCORE_PATH_SRC})
+target_include_directories(ezcore_path_only PUBLIC src)
+
 add_library(ezcore_runtime SHARED
   src/runtime.c
   src/ezcore_audio.c
@@ -91,6 +98,7 @@ add_library(ezcore_runtime SHARED
   ${EZCORE_DYNLOAD_SRC}
   ${EZCORE_FILE_REPLACE_SRC}
 )
+target_link_libraries(ezcore_runtime PRIVATE ezcore_path_only)
 target_include_directories(ezcore_runtime PUBLIC
   include
   ${EZCORE_LIBRETRO_COMMON_INCLUDE}
@@ -852,6 +860,29 @@ add_test(NAME file_battery COMMAND test_file_battery
          $<TARGET_FILE:synth_file_save_libretro>
          ${CMAKE_BINARY_DIR}/file_battery_work)
 
+# Every path the runtime takes from the frontend is UTF-8, and a folder
+# outside the system code page must work like any other: the core library,
+# the content and the save/system folders all live in one 日本語 folder, and
+# the save folder round-trips through the battery archive. Runs on every
+# platform -- on Windows the ANSI calls this replaced could not open the
+# folder at all, on POSIX the same code is exercised so the test's own paths
+# are proven, not just assumed.
+add_library(synth_utf8_libretro SHARED test/synth_core/synth_utf8_core.c)
+target_include_directories(synth_utf8_libretro PRIVATE
+  src ${EZCORE_LIBRETRO_COMMON_INCLUDE})
+target_link_libraries(synth_utf8_libretro PRIVATE ezcore_path_only)
+if(APPLE)
+  set_target_properties(synth_utf8_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
+add_executable(test_utf8_paths test/test_utf8_paths.c)
+target_include_directories(test_utf8_paths PRIVATE include src)
+target_link_libraries(test_utf8_paths PRIVATE ezcore_runtime)
+add_dependencies(test_utf8_paths synth_utf8_libretro)
+add_test(NAME utf8_paths COMMAND test_utf8_paths
+         $<TARGET_FILE:synth_utf8_libretro>
+         ${CMAKE_BINARY_DIR}/utf8_paths_work)
+
 # The frontend must answer GET_TARGET_SAMPLE_RATE. A core that asks and is
 # refused reports its own crystal rate, which for one real core was 2097152 Hz:
 # unopenable on every platform and larger than the audio ring. The fixture asks
@@ -1063,7 +1094,7 @@ if(MSVC)
 else()
   target_link_libraries(ezplay PRIVATE ezcore_runtime m)
 endif()
-target_include_directories(ezplay PRIVATE include ${EZCORE_LIBRETRO_COMMON_INCLUDE})
+target_include_directories(ezplay PRIVATE include src ${EZCORE_LIBRETRO_COMMON_INCLUDE})
 # The adb driver stages ezplay with libezcore_runtime.so beside it. An absolute
 # build-tree rpath cannot exist on a device. CMake's Android platform drops
 # BUILD_RPATH, so pass the relative search path to the linker directly.
@@ -1071,6 +1102,11 @@ if(APPLE)
   target_link_options(ezplay PRIVATE "LINKER:-rpath,@loader_path")
 elseif(UNIX)
   target_link_options(ezplay PRIVATE "LINKER:-rpath,$ORIGIN")
+endif()
+if(MINGW)
+  # ezplay's Windows entry point is wmain (UTF-8 arguments from the wide
+  # command line); MinGW's default startup calls main instead.
+  target_link_options(ezplay PRIVATE -municode)
 endif()
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/ezplay-system"
                     "${CMAKE_CURRENT_BINARY_DIR}/ezplay-save")
@@ -1208,7 +1244,7 @@ add_executable(ezcore_core_host
   host/ezcore_engine_synthetic.c
 )
 target_link_libraries(ezcore_core_host PRIVATE ezcore_runtime)
-target_include_directories(ezcore_core_host PRIVATE include host)
+target_include_directories(ezcore_core_host PRIVATE include host src)
 # Finds libezcore_runtime beside itself, in the build tree and in a release
 # bundle alike (release.sh ships the two side by side).
 if(APPLE)
