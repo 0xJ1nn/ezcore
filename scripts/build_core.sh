@@ -649,8 +649,21 @@ PY
       ffinc="-I$ffprefix/include"
       ffld="-L$ffprefix/lib -lavformat -lavcodec -lavutil -lswresample -lswscale"
     fi
-    extra=("CC=$REAL_CC -I$shim -Wno-incompatible-function-pointer-types"
-           "CXX=$REAL_CXX -I$shim"
+    # MinGW's import libraries the libretro win32 branch does not name:
+    # version.lib for Common/OSVersion.cpp (the #pragma comment is MSVC-only)
+    # and iphlpapi.lib for miniupnpc's adapter discovery. Exported, not a make
+    # argument: a command-line LDFLAGS would replace the makefile's own
+    # -shared link line, while an environment value is only the starting point
+    # the makefile appends to (it is placed after the objects, so the import
+    # libraries resolve in order).
+    export LDFLAGS="${LDFLAGS:-} -lversion -liphlpapi"
+    # zstd's x86-64 Huffman asm is GAS source that the win32 branch of
+    # Makefile.common never assembles, but huf_decompress.c still selects the
+    # asm loop whenever __GNUC__ and _WIN32 are both defined (clang is GCC-like,
+    # MSVC is not): the two loop symbols would stay undefined. Turn the asm
+    # path off; zstd falls back to its C loops.
+    extra=("CC=$REAL_CC -I$shim -Wno-incompatible-function-pointer-types -DZSTD_DISABLE_ASM"
+           "CXX=$REAL_CXX -I$shim -DZSTD_DISABLE_ASM"
            "LD=bash $ROOT/scripts/win-wrappers/cc --cxx"
            "FFMPEGINCFLAGS=$ffinc" "FFMPEGLDFLAGS=$ffld")
   fi
