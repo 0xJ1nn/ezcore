@@ -1143,6 +1143,62 @@ PY
       '#include_next "Core/DSP/DSPCaptureLogger.h"' > "$shim/Core/DSP/DSPCaptureLogger.h"
     extra="-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DCMAKE_SYSTEM_PROCESSOR=aarch64 -DCMAKE_CXX_FLAGS=-iquote$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH/shim"
   fi
+  if [ "$PLATFORM" = windows ]; then
+    # CMAKE_SYSTEM_NAME makes the target Windows even on a Linux host. The
+    # compiler is named explicitly: this recipe's CC is the shared-link
+    # wrapper (`bash <script>`), which CMake runs but whose compiler probe
+    # leaves CMAKE_SIZEOF_VOID_P empty, and Dolphin then refuses the
+    # platform as "x86_64 with -byte pointers".
+    local cc="$REAL_CC" cxx="$REAL_CXX"
+    # CMake needs a Windows path it can stat; only a Windows shell has
+    # cygpath at all (a Linux cross build passes the POSIX paths through).
+    if command -v cygpath >/dev/null 2>&1; then
+      cc="$(cygpath -w "$REAL_CC")"
+      cxx="$(cygpath -w "$REAL_CXX")"
+    fi
+    extra="-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCMAKE_C_COMPILER=$cc -DCMAKE_CXX_COMPILER=$cxx"
+    if command -v x86_64-w64-mingw32-windres >/dev/null 2>&1; then
+      extra="$extra -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres"
+    fi
+    # A fresh configure: a build directory configured for another target
+    # keeps its cached compiler and never re-probes.
+    rm -rf "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH"
+    if [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ]; then
+      # The find root is the MinGW sysroot next to the cross compiler, so
+      # the probes cannot pick this Linux host's headers and libraries, and
+      # pkg-config answers for the target too.
+      local mingw_root
+      mingw_root="$(cd "$(dirname "$(command -v x86_64-w64-mingw32-gcc)")/.." && pwd)/x86_64-w64-mingw32"
+      extra="$extra -DCMAKE_FIND_ROOT_PATH=$mingw_root -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY"
+      # The D3D backend (compiled for a Windows target) initialises a
+      # D3D11_BOX with expressions of a wider type than its UINT fields;
+      # MSVC and GCC accept it, clang makes list narrowing an error by
+      # default. Keep the code, downgrade the diagnostic.
+      # The MinGW winsock2.h declares its functions __declspec(dllimport), and
+      # clang refuses the address of a dllimport function as a constant
+      # expression (Dolphin's Socket.cpp stores &WSAGetLastError in a
+      # constexpr pointer). MSVC and GCC accept it. An empty
+      # WINSOCK_API_LINKAGE keeps the declarations plain, and MinGW's
+      # auto-import links the calls anyway (checked by running a probe exe
+      # under Wine).
+      # -fexceptions is on for every C++ translation unit: the build passes
+      # -fno-exceptions globally, but Externals/watcher propagates
+      # -fexceptions to whoever links it (common), and clang tags libc++
+      # inline symbols differently with exceptions off ([abi:nn...] vs
+      # [abi:ne...]), so InputCommon's Common::LoadPNG reference did not
+      # match Common's definition (undefined symbol at link). GCC mangles
+      # the same either way, which is why only a clang cross build sees it.
+      # A compiler launcher appends the flag after all others (a launcher
+      # file, not an executable bit: a Windows checkout has none).
+      # Through the environment: CMake seeds CMAKE_CXX_FLAGS from CXXFLAGS
+      # with the value kept whole, while $extra is word-split and the flags
+      # contain a space.
+      export CXXFLAGS="${CXXFLAGS:-} -Wno-c++11-narrowing -DWINSOCK_API_LINKAGE="
+      extra="$extra -DCMAKE_CXX_COMPILER_LAUNCHER=bash;$ROOT/scripts/win-wrappers/fexceptions"
+      export PKG_CONFIG_LIBDIR="$(mktemp -d)"
+      trap 'rm -rf "$PKG_CONFIG_LIBDIR"' EXIT
+    fi
+  fi
   # shellcheck disable=SC2086
   cmake -S "$SRC_DIR/dolphin-libretro" -B "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH" \
     -G Ninja -DCMAKE_BUILD_TYPE=Release -DLIBRETRO=ON $extra
@@ -1152,6 +1208,9 @@ PY
   # The Android build appends upstream's SUFFIX (_android.so).
   [ "$PLATFORM" = android ] && out="dolphin_libretro_android.$LIB_SUFFIX"
   [ -f "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH/$out" ] || out="dolphin_libretro.$LIB_SUFFIX"
+  # A Windows build sets RUNTIME_OUTPUT_DIRECTORY, so the DLL lands in
+  # Binaries/ rather than the build root.
+  [ -f "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH/$out" ] || out="Binaries/$out"
   stage powercube "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH/$out"
   stage_system_data powercube "$SRC_DIR/dolphin-libretro/Data/Sys" dolphin-emu/Sys
 }
