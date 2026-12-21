@@ -465,11 +465,24 @@ target_compile_definitions(synth_input_sram_libretro PRIVATE
 target_include_directories(synth_input_sram_libretro PRIVATE
   ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
+# Battery RAM a game writes over several frames after the button that
+# started the save is released (µCity's MBC5 save): the region is still
+# uniform at the release frame and only holds data once the route is over.
+add_library(synth_late_sram_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_late_sram_libretro PRIVATE
+  EZCORE_SYNTH_LATE_SRAM_WRITE
+)
+target_include_directories(synth_late_sram_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
 if(APPLE)
   set_target_properties(synth_legacy_sram_libretro PROPERTIES SUFFIX ".dylib")
   set_target_properties(synth_legacy_sram_zero_libretro PROPERTIES SUFFIX ".dylib")
   set_target_properties(synth_legacy_sram_erased_libretro PROPERTIES SUFFIX ".dylib")
   set_target_properties(synth_input_sram_libretro PROPERTIES SUFFIX ".dylib")
+  set_target_properties(synth_late_sram_libretro PROPERTIES SUFFIX ".dylib")
   set_target_properties(synth_sram_cleared_libretro PROPERTIES SUFFIX ".dylib")
   set_target_properties(synth_sram_resized_libretro PROPERTIES SUFFIX ".dylib")
 endif()
@@ -1071,6 +1084,8 @@ configure_file(test/ezplay_spec_watara.json
                "${CMAKE_CURRENT_BINARY_DIR}/ezplay_spec_watara.json" COPYONLY)
 configure_file(test/ezplay_spec_sram_cleared.json
                "${CMAKE_CURRENT_BINARY_DIR}/ezplay_spec_sram_cleared.json" COPYONLY)
+configure_file(test/ezplay_spec_late_sram.json
+               "${CMAKE_CURRENT_BINARY_DIR}/ezplay_spec_late_sram.json" COPYONLY)
 configure_file(test/ezplay_content.synth
                "${CMAKE_CURRENT_BINARY_DIR}/ezplay_content.sv" COPYONLY)
 add_test(NAME ezplay
@@ -1112,6 +1127,18 @@ add_test(NAME ezplay_sram_cleared
     --save-dir ${CMAKE_CURRENT_BINARY_DIR}/ezplay-save
     --spec ${CMAKE_CURRENT_SOURCE_DIR}/test/ezplay_spec_sram_cleared.json)
 
+# A game whose SRAM write finishes after the button that started it: the
+# battery check must run the whole scripted route, not stop at the last
+# release, or the region is read while it is still uniform (µCity's MBC5 save
+# copies its banks over the frames after the player confirms the slot).
+add_test(NAME ezplay_late_sram
+  COMMAND ezplay
+    --core $<TARGET_FILE:synth_late_sram_libretro>
+    --content ${CMAKE_CURRENT_SOURCE_DIR}/test/ezplay_content.synth
+    --system-dir ${CMAKE_CURRENT_BINARY_DIR}/ezplay-system
+    --save-dir ${CMAKE_CURRENT_BINARY_DIR}/ezplay-save
+    --spec ${CMAKE_CURRENT_SOURCE_DIR}/test/ezplay_spec_late_sram.json)
+
 # Battery RAM read path: a core that exposes SRAM only through the legacy
 # libretro memory API must round-trip; zero-filled and erased-flash regions
 # must not count as battery evidence. The synthetic cores carry no content.
@@ -1123,6 +1150,7 @@ if(PYTHON3_EXECUTABLE)
             test_ezplay.EzplayTest.test_erased_flash_is_not_battery_evidence
             test_ezplay.EzplayTest.test_file_based_save_survives_a_restart
             test_ezplay.EzplayTest.test_battery_session_runs_scripted_input
+            test_ezplay.EzplayTest.test_battery_session_runs_the_whole_route
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/test)
   set_tests_properties(ezplay_legacy_sram PROPERTIES
     ENVIRONMENT "EZPLAY_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}")

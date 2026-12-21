@@ -796,6 +796,9 @@ typedef struct {
   size_t content_size;
   const spec_t *spec;
   frame_input *input;
+  /* What --save-dir named, so a check can prove its own evidence instead of
+   * inheriting a previous session's save. */
+  const char *save_dir;
 } context_t;
 
 static ezcore_session *open_session(const context_t *ctx, int *rc) {
@@ -1313,12 +1316,21 @@ static int check_battery(const context_t *ctx, result_t *r) {
     return 0;
   }
   /* Battery memory is often written only after scripted input starts
-   * gameplay. Run through the last event's release frame instead of a fixed
-   * boot window, or a real save written after input looks absent. */
-  int frames = save_frame(ctx->spec) + 1;
-  if (frames > ctx->spec->frames) frames = ctx->spec->frames;
+   * gameplay, and the write can outlast the button that started it: µCity's
+   * MBC5 save copies its banks over several frames after the player confirms
+   * the slot, so a session that stopped at the last release read the region
+   * mid-write (or before it) and reported a real save as absent. Replay the
+   * whole scripted route -- the same frames the main session runs -- instead
+   * of guessing a settle window, and read the region once the route is over. */
+  int frames = ctx->spec->frames;
   if (frames < 1) frames = 1;
   int rc = 0;
+  /* The battery session must prove the save its own route wrote, not find the
+   * one the main session left behind: the runtime restores <game>.srm before
+   * the core's first frame, so an inherited save makes the round trip pass
+   * even when the route never saves. Clear the save directory first, exactly
+   * as losing the app's data would, and read what this session alone writes. */
+  if (ctx->save_dir) remove_dir_contents(ctx->save_dir);
   ezcore_session *s = open_session(ctx, &rc);
   if (!s) { r->battery_verdict = "FAIL"; r->battery_reason = "session could not be opened"; return rc; }
   unsigned prev_keys[MAX_KEYS] = {0};
@@ -1961,7 +1973,7 @@ int main(int argc, char **argv) {
   frame_input *input = expand_input(&sp);
   if (!input) { free(data); return 10; }
   context_t ctx = {core, content, load_path ? load_path : content,
-                   data, (size_t)size, &sp, input};
+                   data, (size_t)size, &sp, input, savedir};
 
 #ifdef _WIN32
   int code = do_work(&ctx, &result, stdout);

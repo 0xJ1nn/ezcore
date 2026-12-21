@@ -594,6 +594,36 @@ class EzplayTest(unittest.TestCase):
         self.assertGreater(battery["bytes"], 0)
         self.assertEqual(result["checks"]["battery_save_roundtrip"], "PASS")
 
+    def test_battery_session_runs_the_whole_route(self):
+        """Battery evidence must read the save after the route, not at the release.
+
+        This fixture's save copy starts a few frames after the button is
+        released and takes longer still, so a session that stops at the
+        release reads an erased region. The save file the runtime restores
+        would hide that in a plain round trip, so the check is the region the
+        saving session read: it must hold the finished save.
+        """
+        self.assertTrue(ezplay_bin().is_file(), f"build ezplay first: {ezplay_bin()}")
+        core = build_dir() / f"libsynth_late_sram_libretro{lib_suffix()}"
+        self.assertTrue(core.is_file(), f"build the late-SRAM core first: {core}")
+        spec = RUNTIME / "test" / "ezplay_spec_late_sram.json"
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            content = tmp / "fixture.synth"
+            content.write_text("Synthetic harness fixture. Not game content.\n",
+                               encoding="utf-8")
+            proc = subprocess.run(
+                [str(ezplay_bin()), "--core", str(core), "--content", str(content),
+                 "--system-dir", str(tmp / "system"), "--save-dir", str(tmp / "save"),
+                 "--spec", str(spec)],
+                capture_output=True, text=True, timeout=600)
+        result = json.loads(proc.stdout)
+        battery = result["battery_save"]
+        self.assertEqual(battery["verdict"], "PASS",
+                         f"the battery check did not see the finished save: {battery.get('reason')}")
+        self.assertGreater(battery["bytes"], 0)
+        self.assertEqual(result["checks"]["battery_save_roundtrip"], "PASS")
+
     def test_watara_sv_content_is_accepted(self):
         """Supervision cartridges use .sv; the manifest lists it as supported."""
         self.assertTrue(ezplay_bin().is_file(), f"build ezplay first: {ezplay_bin()}")

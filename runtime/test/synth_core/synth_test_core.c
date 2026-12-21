@@ -123,6 +123,21 @@ static unsigned char g_resized_sram[131072];
 static size_t g_resized_size = 131072;
 #endif
 
+/* EZCORE_SYNTH_LATE_SRAM_WRITE models a game whose save finishes after the
+ * last scripted button release: the game starts copying its SRAM when the
+ * button is pressed and finishes a few frames later, as µCity's MBC5 save
+ * does. The write only becomes visible after the release, so a battery
+ * check that reads the region at the release misses it. */
+#if defined(EZCORE_SYNTH_LATE_SRAM_WRITE)
+static unsigned char g_late_sram[4096];
+static unsigned g_late_write_left;
+static bool g_late_pressed;
+static unsigned g_late_delay;
+/* Long enough that the copy is unfinished at the release frame, short
+ * enough that it finishes well inside the spec's route. */
+#define SYNTH_LATE_WRITE_FRAMES 100
+#endif
+
 /* EZCORE_SYNTH_TARGET_RATE models the one behaviour that made a real core
  * unusable: it asks the frontend for the device rate while loading content and
  * turns its own clock into samples only when nobody answers. SameBoy does
@@ -658,6 +673,15 @@ bool retro_load_game(const struct retro_game_info *game) {
     g_cleared_sram[0] = 0x5A;
     g_cleared_sram[sizeof(g_cleared_sram) - 1] = 0x5A;
 #endif
+#if defined(EZCORE_SYNTH_LATE_SRAM_WRITE)
+    /* Unprogrammed save memory is erased flash, and the pending copy starts
+     * over: a battery session opens the same library again, and a copy left
+     * half done by the previous one must not carry into it. */
+    memset(g_late_sram, 0xFF, sizeof(g_late_sram));
+    g_late_write_left = 0;
+    g_late_delay = 0;
+    g_late_pressed = false;
+#endif
 #if defined(EZCORE_SYNTH_SRAM_RESIZED)
     /* Unprogrammed save memory is erased flash, and the cart type is not
      * known yet: mGBA starts at its 1M default, all 0xFF. */
@@ -730,9 +754,13 @@ void *retro_get_memory_data(unsigned id) {
 #if defined(EZCORE_SYNTH_SRAM_RESIZED)
     if (id == RETRO_MEMORY_SAVE_RAM) return g_resized_sram;
 #endif
+#if defined(EZCORE_SYNTH_LATE_SRAM_WRITE)
+    if (id == RETRO_MEMORY_SAVE_RAM) return g_late_sram;
+#endif
 #if !defined(EZCORE_SYNTH_LEGACY_SRAM) && \
     !defined(EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD) && \
-    !defined(EZCORE_SYNTH_SRAM_RESIZED)
+    !defined(EZCORE_SYNTH_SRAM_RESIZED) && \
+    !defined(EZCORE_SYNTH_LATE_SRAM_WRITE)
     (void)id;
 #endif
     return NULL;
@@ -753,9 +781,13 @@ size_t retro_get_memory_size(unsigned id) {
 #if defined(EZCORE_SYNTH_SRAM_RESIZED)
     if (id == RETRO_MEMORY_SAVE_RAM) return g_resized_size;
 #endif
+#if defined(EZCORE_SYNTH_LATE_SRAM_WRITE)
+    if (id == RETRO_MEMORY_SAVE_RAM) return sizeof(g_late_sram);
+#endif
 #if !defined(EZCORE_SYNTH_LEGACY_SRAM) && \
     !defined(EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD) && \
-    !defined(EZCORE_SYNTH_SRAM_RESIZED)
+    !defined(EZCORE_SYNTH_SRAM_RESIZED) && \
+    !defined(EZCORE_SYNTH_LATE_SRAM_WRITE)
     (void)id;
 #endif
     return 0;
@@ -908,8 +940,36 @@ void retro_run(void) {
         g_resized_sram[2] = 0x53;
     }
 #endif
+#if defined(EZCORE_SYNTH_LATE_SRAM_WRITE)
+    /* The game saves after the button is released, as µCity does once the
+     * player confirms the slot: it first clears the bank it saves to, then
+     * copies its data in over SYNTH_LATE_WRITE_FRAMES frames. The region is
+     * still uniform at the release frame, so a check that stops there sees
+     * no save. */
+    if (g_state.button_state) {
+        if (!g_late_pressed) {
+            /* The save flow clears the bank it writes to, as µCity's
+             * CityMapSave does when the slot is confirmed: from here on the
+             * region is erased until the copy below fills it. */
+            g_late_pressed = true;
+            memset(g_late_sram, 0xFF, sizeof(g_late_sram));
+        }
+    } else if (g_late_pressed && !g_late_write_left && !g_late_delay) {
+        /* The copy starts a few frames after the release, as µCity's does
+         * while it closes the slot menu. A check that stops at the release
+         * frame reads the erased region and sees no save. */
+        g_late_pressed = false;
+        g_late_delay = 3;
+    } else if (g_late_delay && !--g_late_delay) {
+        g_late_write_left = SYNTH_LATE_WRITE_FRAMES;
+    }
+    if (g_late_write_left) {
+        g_late_sram[SYNTH_LATE_WRITE_FRAMES - g_late_write_left] =
+            (unsigned char)(0x40 + g_late_write_left);
+        g_late_write_left--;
+    }
+#endif
     g_state.frame_counter++;
-
 #if defined(EZCORE_SYNTH_REQUIRE_DIR)
     /* Without the expanded location the synthetic engine is stuck on a flat
      * screen and produces no sound, just like an engine that found no data. */
