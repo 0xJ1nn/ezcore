@@ -259,6 +259,8 @@ typedef struct {
   const uint32_t *histogram;   /* bucket i counts frames under (i+1)*max/len ms */
   size_t state_size;           /* bytes the core serialises to; 0 when none */
   uint32_t audio_open;         /* 1 when the loop drives an audio device */
+  uint32_t rotation;           /* the core's SET_ROTATION value, quarter turns */
+  double fps;                  /* the rate the loop is pacing at now */
 } ezcore_loop_statistics;
 
 /* Starts the run thread for a loaded session. Fails when the session is NULL

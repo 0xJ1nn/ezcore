@@ -156,6 +156,8 @@ class _FakeBinding implements NativeLoopBinding {
         frameP95Ms: 9.0,
         stateSize: 4,
         audioOpen: true,
+        rotation: 1,
+        fps: 50.0,
       );
   @override
   bool pause(int loop, bool paused) {
@@ -328,6 +330,10 @@ void main() {
       );
       expect(stats.framesRun, greaterThan(0));
       expect(player.loopStats, isNotNull);
+      // The loop's statistics are the only source of the core's rotation and
+      // rate when the picture is the runtime's texture.
+      expect(player.rotation, 1);
+      expect(stats.fps, 50.0);
     } finally {
       await player.close();
       player.dispose();

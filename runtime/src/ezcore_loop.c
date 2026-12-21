@@ -251,6 +251,10 @@ struct ezcore_loop {
   _Atomic int pinned; /* -1 when no frame is pinned */
 
   double fps;
+  /* The rate the run thread is pacing at now; it follows the core's
+   * mid-session SET_SYSTEM_AV_INFO. Written by the run thread, read by
+   * publish_stats on the same thread or before it starts. */
+  double paced_fps;
   uint32_t buckets;
   double hist_max_ms;
   uint32_t *histogram;
@@ -618,6 +622,10 @@ static void publish_stats(ezcore_loop *loop) {
    * a save-state buffer without racing retro_run. */
   st.state_size = ezcore_serialize_size(loop->session);
   st.audio_open = ezcore_audio_active() ? 1u : 0u;
+  /* What the picture is now, so a player showing the loop's texture can turn
+   * it and show the speed it is actually running at. */
+  st.rotation = ezcore_rotation(loop->session);
+  st.fps = loop->paced_fps;
   loop->stats[buffer] = st;
 
   atomic_store_explicit(&loop->stats_seq, seq + 2, memory_order_release);
@@ -629,7 +637,6 @@ static void run_loop(void *arg) {
   uint64_t audio_cursor = 0;
   uint64_t mono_deadline = 0;
   double period = 1.0 / loop->fps;
-  double paced_fps = loop->fps;
 
   while (!atomic_load_explicit(&loop->stop, memory_order_acquire)) {
     /* Controls run even while paused: save/load/reset must work with the game
@@ -688,9 +695,9 @@ static void run_loop(void *arg) {
      * device either way. Read on this thread, the only one that runs the core
      * or applies controls to it. */
     double core_fps = ezcore_current_fps(loop->session);
-    if (core_fps > 0.0 && core_fps != paced_fps) {
-      paced_fps = core_fps;
-      period = 1.0 / paced_fps;
+    if (core_fps > 0.0 && core_fps != loop->paced_fps) {
+      loop->paced_fps = core_fps;
+      period = 1.0 / loop->paced_fps;
       mono_deadline = 0;   /* the old deadline belongs to the old rate */
       /* The core's frames now hold a different amount of time, so the
        * resampler's ratio is stale: re-time it from the rate it reports now.
@@ -758,6 +765,7 @@ ezcore_loop *ezcore_loop_start(ezcore_session *s, const ezcore_loop_config *conf
   }
   if (fps < 1) fps = 60u;
   loop->fps = (double)fps;
+  loop->paced_fps = loop->fps;
 
   loop->buckets = config && config->histogram_buckets ? config->histogram_buckets
                                                        : EZCORE_HIST_DEFAULT;

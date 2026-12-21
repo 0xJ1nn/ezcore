@@ -214,7 +214,14 @@ class PlayerController extends ChangeNotifier {
           candidate.start();
           _loop = candidate;
           _usingNativeLoop = true;
-          _loopStatsSub = candidate.statsStream.listen((_) => _notify());
+          _loopStatsSub = candidate.statsStream.listen((stats) {
+            // The loop's picture is the runtime's texture: the core's
+            // rotation and current rate only reach the player through the
+            // loop's statistics, never through a frame packet.
+            rotation = stats.rotation;
+            if (stats.fps > 0) _fps = stats.fps;
+            _notify();
+          });
           if (_fastForward) candidate.fastForward(ffFrames);
           _applyLoopAudio();
         } on Object {

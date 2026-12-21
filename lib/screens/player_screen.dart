@@ -1301,7 +1301,17 @@ class _PlayerScreenState extends State<PlayerScreen>
   Widget _videoPicture(ui.Image image, ScreenSpec local) {
     final id = player.textureId;
     if (id != null) {
-      return Texture(textureId: id, filterQuality: FilterQuality.none);
+      // The texture is the runtime's own frame, so a core that asked for
+      // rotation gets the same turn here as a painted frame. libretro
+      // counts counter-clockwise, RotatedBox clockwise.
+      final turns = (4 - player.rotation % 4) % 4;
+      final texture = Texture(
+        key: const Key('player-texture-image'),
+        textureId: id,
+        filterQuality: FilterQuality.none,
+      );
+      if (turns == 0) return texture;
+      return RotatedBox(quarterTurns: turns, child: texture);
     }
     return CustomPaint(
       painter: GamePicturePainter(image, local, rotation: player.rotation),

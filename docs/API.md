@@ -83,7 +83,9 @@ complete frame wins; a reader pins one slot until it releases it.
 
 `ezcore_loop_config` selects the pacing rate and the frame-time histogram.
 `ezcore_loop_statistics` carries frame counts, dropped frames, control counts,
-device underruns, frame-time percentiles and the histogram.
+device underruns, frame-time percentiles and the histogram, plus the core's
+current `rotation` and the `fps` the loop is pacing at now -- the only source
+of both when the picture is the runtime's own texture.
 
 ---
 
