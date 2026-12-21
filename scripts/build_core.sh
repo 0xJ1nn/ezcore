@@ -434,13 +434,32 @@ PY
   fi
   # TARGET_ARCH=arm64: the Makefile misdetects arm64 (contains "64") as
   # x86_64 and injects -msse/-msse2. Override wins. Android is arm64 too.
-  extra=""
+  local extra=()
   case "$PLATFORM" in
-    macos|ios) extra="TARGET_ARCH=arm64" ;;
-    android) extra="TARGET_ARCH=arm64 platform=unix-gles" ;;
+    macos|ios) extra=(TARGET_ARCH=arm64) ;;
+    # The unix branch injects -DVK_USE_PLATFORM_XLIB_KHR and includes
+    # <X11/Xlib.h>, which Android does not have; PLATFORM_EXT=android
+    # replaces that (the makefile assigns it, so the override is on the
+    # command line). -DANDROID is what the VR headers test to pull in
+    # <jni.h>; the makefile's own android branch is the only place it is set
+    # and that branch is unreachable for arm64. A command-line COREFLAGS
+    # replaces the makefile's, so repeat its definitions.
+    # The FFmpeg flags point the link at the Android arm64 static libraries
+    # that ship in the ppsspp tree (the unix branch would name the desktop
+    # ones), and PTHREAD_FLAGS= drops -lpthread (bionic libc covers it).
+    # LDFLAGS replaces the makefile's own link line (the arm64 branch builds
+    # it with +=), so it is restated here with the NDK libraries only: -llog
+    # for the log calls, -lGLESv2 -lEGL for the GLES renderer, and neither
+    # -lpthread nor -lrt (bionic libc covers both).
+    android) extra=(TARGET_ARCH=arm64 platform=android-arm64-gles PLATFORM_EXT=android
+      HAVE_NEON=0
+      "LDFLAGS=-shared -Wl,--version-script=link.T -Wl,--no-undefined -llog -lGLESv2 -lEGL -static-libstdc++"
+      PTHREAD_FLAGS= FFMPEGINCFLAGS=-I../ffmpeg/android/arm64/include
+      FFMPEGLIBDIR=../ffmpeg/android/arm64/lib
+      "FFMPEGLDFLAGS=-L../ffmpeg/android/arm64/lib -lavformat -lavcodec -lavutil -lswresample -lswscale"
+      "COREFLAGS=-DANDROID -D__LIBRETRO__ -DPPSSPP -DWITH_UPNP -DGLEW_STATIC -DGLEW_NO_GLU -DMINIUPNP_STATICLIB -DZ7_ST -DHTTPS_NOT_AVAILABLE -DSTACK_LINE_READER_BUFFER_SIZE=1024 -DARMIPS_USE_STD_FILESYSTEM -DRC_DISABLE_LUA -DHAVE_DLFCN_H -DPNG_ARM_NEON_OPT=0") ;;
   esac
-  # shellcheck disable=SC2086
-  core_make "$SRC_DIR/ppsspp/libretro" $extra
+  core_make "$SRC_DIR/ppsspp/libretro" ${extra[@]+"${extra[@]}"}
   out="ppsspp_libretro.$LIB_SUFFIX"
   [ "$PLATFORM" = ios ] && out="ppsspp_libretro_ios.dylib"
   stage portcomp "$SRC_DIR/ppsspp/libretro/$out"
