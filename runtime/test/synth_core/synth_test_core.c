@@ -58,6 +58,16 @@ static bool g_cheat_reset_seen;
  * their serialization size once that thread is running. */
 static bool g_serialization_ready;
 #endif
+#if defined(EZCORE_SYNTH_GROWING_SAVE)
+/* A core whose snapshot grows once content is mounted: the size reported at
+ * boot is smaller than the size after the first input, and serializing into
+ * the boot-sized buffer fails. DOSBox-pure behaves this way as a program
+ * loads. The engine state is followed by a fixed tail so the serialized bytes
+ * keep their length: only the size the frontend is told varies. */
+#define SYNTH_GROWING_SAVE_TAIL 97u
+static bool g_growing_mounted;
+static unsigned char g_growing_tail[SYNTH_GROWING_SAVE_TAIL];
+#endif
 static bool g_cheat_set_seen;
 #if defined(EZCORE_SYNTH_REQUIRE_DIR)
 static bool g_dir_ready;
@@ -701,6 +711,10 @@ void retro_run(void) {
     }
 #endif
 
+#if defined(EZCORE_SYNTH_GROWING_SAVE)
+    /* The content mounts on the first input, after the boot size was read. */
+    if (g_state.button_state) g_growing_mounted = true;
+#endif
     g_state.frame_counter++;
 
 #if defined(EZCORE_SYNTH_REQUIRE_DIR)
@@ -762,7 +776,13 @@ size_t retro_serialize_size(void) {
     /* A core whose size is unavailable before the first frame. */
     if (!g_serialization_ready) return 0;
 #endif
+#if defined(EZCORE_SYNTH_GROWING_SAVE)
+    /* Before the content mounts the size is the engine state alone; after,
+     * it carries the content's tail too. */
+    return sizeof(g_state) + (g_growing_mounted ? SYNTH_GROWING_SAVE_TAIL : 0);
+#else
     return sizeof(g_state);
+#endif
 #endif
 }
 
@@ -773,7 +793,17 @@ bool retro_serialize(void *data, size_t size) {
     (void)data; (void)size;
     return false;
 #else
+#if defined(EZCORE_SYNTH_GROWING_SAVE)
+    /* A short buffer is refused the way DOSBox-pure refuses it; the bytes it
+     * writes carry the engine state followed by the mounted content's tail. */
+    size_t need = sizeof(g_state) + (g_growing_mounted ? SYNTH_GROWING_SAVE_TAIL : 0);
+    if (size < need) return false;
+    if (g_growing_mounted)
+        memcpy((unsigned char *)data + sizeof(g_state), g_growing_tail,
+               SYNTH_GROWING_SAVE_TAIL);
+#else
     if (size < sizeof(g_state)) return false;
+#endif
     memcpy(data, &g_state, sizeof(g_state));
     return true;
 #endif

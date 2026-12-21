@@ -255,6 +255,22 @@ if(APPLE)
   set_target_properties(synth_target_rate_libretro PROPERTIES SUFFIX ".dylib")
 endif()
 
+# A core whose snapshot size grows after content is mounted, the way
+# DOSBox-pure's does: the harness must ask for the size at the save point, not
+# reuse the boot size, or serialization fails on a core that can save fine.
+add_library(synth_growing_save_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_growing_save_libretro PRIVATE
+  EZCORE_SYNTH_GROWING_SAVE
+)
+target_include_directories(synth_growing_save_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_growing_save_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
 # A core that starts its emulation thread on the first frame and reports its
 # serialization size only after that frame. The harness must ask again once
 # the core is running, while a core that never reports a size still fails.
