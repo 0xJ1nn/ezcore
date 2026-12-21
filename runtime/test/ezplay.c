@@ -1337,7 +1337,13 @@ static int check_battery(const context_t *ctx, result_t *r) {
   memblob second = collect_memory(s, RETRO_MEMDESC_SAVE_RAM);
   ezcore_unload(s);
   r->battery_bytes = first.len;
-  bool same = second.len == first.len && !memcmp(first.data, second.data, first.len);
+  /* The saved bytes must come back where the core reads them. The reloading
+   * core may report a bigger region than it did at the save point -- mGBA
+   * answers its 1M flash default until the game first reads the save region
+   * and the cart type is detected -- so the region only has to be at least
+   * the size that was saved, and every saved byte must match. */
+  bool same = second.len >= first.len &&
+              !memcmp(first.data, second.data, first.len);
   r->battery_verdict = same ? "PASS" : "FAIL";
   if (!same) r->battery_reason = "save memory differs after unload and reload";
   free(first.data);
