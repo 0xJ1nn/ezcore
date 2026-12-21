@@ -346,6 +346,12 @@ uint64_t ezcore_loop_control_cheat_set(ezcore_loop *loop, unsigned index,
                                         bool enabled, const char *code);
 uint64_t ezcore_loop_control_option(ezcore_loop *loop, const char *key,
                                      const char *value);
+/* Selects the device of one controller port on the loop thread, between two
+ * frames, and reports whether the core took it: the runtime API
+ * ezcore_set_controller_port_device, reached from the control channel the
+ * app already uses (ezview's `port <n> <device>`). */
+uint64_t ezcore_loop_control_port_device(ezcore_loop *loop, unsigned port,
+                                          unsigned device);
 
 /* Runs the core's option-visibility callback on the loop thread, between two
  * frames, and reports what it returned. A core registered that callback

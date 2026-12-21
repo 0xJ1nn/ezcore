@@ -958,6 +958,16 @@ add_dependencies(test_controller_ports synth_controller_info_libretro)
 add_test(NAME controller_ports
   COMMAND test_controller_ports $<TARGET_FILE:synth_controller_info_libretro>)
 
+# The same core through the run loop: a device change queued from the control
+# channel is applied on the frame thread, between two frames.
+add_executable(test_loop_port_device test/test_loop_port_device.c)
+target_link_libraries(test_loop_port_device PRIVATE ezcore_runtime)
+target_include_directories(test_loop_port_device PRIVATE include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE})
+add_dependencies(test_loop_port_device synth_controller_info_libretro)
+add_test(NAME loop_port_device
+  COMMAND test_loop_port_device $<TARGET_FILE:synth_controller_info_libretro>)
+
 # Regression: an option value the host sets must reach the core through
 # GET_VARIABLE, with GET_VARIABLE_UPDATE raised exactly once per change.
 add_executable(test_core_variables test/test_core_variables.c)

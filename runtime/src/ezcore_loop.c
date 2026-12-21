@@ -183,7 +183,8 @@ typedef enum {
   CTRL_CHEAT_RESET,
   CTRL_CHEAT_SET,
   CTRL_OPTION,
-  CTRL_OPTION_DISPLAY
+  CTRL_OPTION_DISPLAY,
+  CTRL_PORT_DEVICE
 } ctrl_type;
 
 typedef struct {
@@ -380,6 +381,11 @@ static void fill_option(ctrl_slot *s, void *ctx) {
   if (src->text) s->text = strdup(src->text);
   if (src->text2) s->text2 = strdup(src->text2);
 }
+static void fill_port_device(ctrl_slot *s, void *ctx) {
+  ctrl_slot *src = (ctrl_slot *)ctx;
+  s->number = src->number;
+  s->size = src->size;
+}
 
 static void apply_inputs(ezcore_loop *loop) {
   ezcore_session *s = loop->session;
@@ -526,6 +532,12 @@ static void process_controls(ezcore_loop *loop) {
         /* On this thread, between two frames: the core's visibility
          * callback enters the core, which only the frame thread may do. */
         ok = ezcore_update_core_option_display(loop->session);
+        break;
+      case CTRL_PORT_DEVICE:
+        lock_spin(&g_run_lock);
+        ok = ezcore_set_controller_port_device(loop->session, slot->number,
+                                               (unsigned)slot->size);
+        unlock_spin(&g_run_lock);
         break;
       case CTRL_NONE:
         break;
@@ -1096,6 +1108,16 @@ uint64_t ezcore_loop_control_option(ezcore_loop *loop, const char *key,
 
 uint64_t ezcore_loop_control_option_display(ezcore_loop *loop) {
   return queue_control(loop, CTRL_OPTION_DISPLAY, NULL, NULL);
+}
+
+uint64_t ezcore_loop_control_port_device(ezcore_loop *loop, unsigned port,
+                                          unsigned device) {
+  if (port >= 4) return 0;
+  ctrl_slot ctx;
+  memset(&ctx, 0, sizeof(ctx));
+  ctx.number = port;
+  ctx.size = device;
+  return queue_control(loop, CTRL_PORT_DEVICE, fill_port_device, &ctx);
 }
 
 bool ezcore_loop_control_wait(ezcore_loop *loop, uint64_t token,
