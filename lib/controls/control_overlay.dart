@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -69,33 +70,82 @@ Offset? frameCoordinate(
   ((frame.dy * 2 - 1) * 32767).round(),
 );
 
+/// Turns a point on the displayed picture back into the core's buffer
+/// coordinates. The picture is drawn turned [quarterTurns] counter-clockwise,
+/// so a point the player picked has to be turned clockwise by the same
+/// amount, or a lightgun or touch aims at the wrong part of a vertical
+/// arcade game.
+Offset unturnFramePoint(Offset shown, int quarterTurns) {
+  switch (quarterTurns % 4) {
+    case 1: // buffer turned 90 CCW: the buffer's top row is the shown right column
+      return Offset(1 - shown.dy, shown.dx);
+    case 2:
+      return Offset(1 - shown.dx, 1 - shown.dy);
+    case 3:
+      return Offset(shown.dy, 1 - shown.dx);
+    default:
+      return shown;
+  }
+}
+
 /// Draws the core's frame into the layout's screen area, pixel-crisp.
+///
+/// [rotation] is the core's SET_ROTATION value in quarter turns
+/// counter-clockwise: the picture is drawn turned inside its box, so the
+/// pixels keep their own size and only the orientation changes. A frontend
+/// that ignored it showed a vertical arcade game on its side.
 class GamePicturePainter extends CustomPainter {
-  GamePicturePainter(this.image, this.screen);
+  GamePicturePainter(this.image, this.screen, {this.rotation = 0});
   final ui.Image image;
   final ScreenSpec screen;
+  final int rotation;
 
   @override
   void paint(Canvas canvas, Size size) {
     final w = image.width.toDouble(), h = image.height.toDouble();
     final paint = Paint()..filterQuality = FilterQuality.none;
-    final dest = pictureRects(screen, size, w / h);
+    // The box keeps the layout's arrangement; only the picture inside it is
+    // turned, so a split-screen spec still splits as the device describes.
+    final turns = rotation % 4;
+    final turned = turns.isOdd;
+    final aspect = turned ? h / w : w / h;
+    final dest = pictureRects(screen, size, aspect);
+    void draw(ui.Image src, Rect srcRect, Rect dst) {
+      if (turns == 0) {
+        canvas.drawImageRect(src, srcRect, dst, paint);
+        return;
+      }
+      // Draw the picture into a rect that, once turned, exactly fills dst:
+      // a quarter turn swaps width and height around the same centre.
+      // libretro counts counter-clockwise and the canvas counts clockwise
+      // (y points down), so the angle is negated.
+      canvas.save();
+      canvas.translate(dst.center.dx, dst.center.dy);
+      canvas.rotate(-turns * math.pi / 2);
+      canvas.drawImageRect(
+        src,
+        srcRect,
+        Rect.fromCenter(
+          center: Offset.zero,
+          width: turned ? dst.height : dst.width,
+          height: turned ? dst.width : dst.height,
+        ),
+        paint,
+      );
+      canvas.restore();
+    }
+
     if (screen.split == 1) {
-      canvas.drawImageRect(image, Rect.fromLTWH(0, 0, w, h), dest[0], paint);
+      draw(image, Rect.fromLTWH(0, 0, w, h), dest[0]);
       return;
     }
-    canvas.drawImageRect(image, Rect.fromLTWH(0, 0, w, h / 2), dest[0], paint);
-    canvas.drawImageRect(
-      image,
-      Rect.fromLTWH(0, h / 2, w, h / 2),
-      dest[1],
-      paint,
-    );
+    draw(image, Rect.fromLTWH(0, 0, w, h / 2), dest[0]);
+    draw(image, Rect.fromLTWH(0, h / 2, w, h / 2), dest[1]);
   }
 
   @override
   bool shouldRepaint(GamePicturePainter old) =>
-      old.image != image || old.screen != screen;
+      old.image != image || old.screen != screen || old.rotation != rotation;
 }
 
 /// The device body behind everything: a fill, rounded corners, and for a

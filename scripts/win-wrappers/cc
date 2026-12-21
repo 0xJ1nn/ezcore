@@ -18,6 +18,12 @@
 #                      made two clean builds of the same recipe differ by
 #                      three header bytes; zero removes that difference so a
 #                      pinned sha256 describes the recipe, not the clock.
+#   -Wl,--version-script=FILE is dropped.
+#                      Upstream makefiles use it to export only retro_* from
+#                      an ELF build (some spell it with one dash). PE has no
+#                      version script: lld refuses the flag, and the export
+#                      table comes from __declspec(dllexport), which
+#                      libretro.h already puts on RETRO_API.
 #
 # Invoked as `bash <this file>` (C) or `bash <this file> --cxx` (C++) by
 # windows_toolchain: a Windows checkout carries no executable bit for a file
@@ -36,6 +42,7 @@ else
   real="${REAL_CC:-gcc}"
 fi
 
+argv=()
 shared=0
 static=0
 no_timestamp=0
@@ -46,13 +53,19 @@ for arg in "$@"; do
     # winpthread archive, so they must not count as "already static".
     -static|-Wl,-Bstatic) static=1 ;;
     -Wl,--no-insert-timestamp) no_timestamp=1 ;;
+    -Wl,--version-script=*|-Wl,-version-script=*) continue ;;
   esac
+  argv+=("$arg")
 done
 
 extra=()
 if [ "$shared" = 1 ]; then
   [ "$static" = 0 ] && extra+=(-static)
-  [ "$no_timestamp" = 0 ] && extra+=(-Wl,--no-insert-timestamp)
+  # The flag is a GNU-ld option. llvm-mingw links with ld.lld, which already
+  # writes no timestamp and rejects the option, so ask only a GNU-ld compiler.
+  if [ "$no_timestamp" = 0 ] && "$real" --version 2>/dev/null | grep -q "GNU ld"; then
+    extra+=(-Wl,--no-insert-timestamp)
+  fi
 fi
 
-exec "$real" "$@" ${extra[@]+"${extra[@]}"}
+exec "$real" "${argv[@]}" ${extra[@]+"${extra[@]}"}

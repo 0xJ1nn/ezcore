@@ -33,6 +33,7 @@
     "LICENSE.md"
   ],
   "outputs": {
+    "android-arm64": "mupen64plus_next_libretro.so",
     "ios-arm64": "mupen64plus_next_libretro_ios.dylib",
     "linux-x64": "mupen64plus_next_libretro.so",
     "macos-arm64": "mupen64plus_next_libretro.dylib",
@@ -59,6 +60,7 @@
   },
   "source_dir": "mupen64plus-nx",
   "strip": {
+    "android-arm64": "llvm-strip -g",
     "ios-arm64": "strip -x",
     "linux-x64": "strip -g",
     "macos-arm64": "strip -x",

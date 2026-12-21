@@ -255,14 +255,16 @@ void retro_set_environment(retro_environment_t cb) {
    g_env_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt);
 
    /* Two frontend features the host does not offer (yet), each asked for
-    * twice: the host must decline and say so once per feature. */
+    * twice: the host must decline and say so once per feature. Rotation is
+    * deliberately not one of them any more -- the host follows it now -- and
+    * rumble and disc control still have no implementation. */
    if (getenv("EZCORE_SYNTH_UNSUPPORTED")) {
-      unsigned rotation = 0;
       struct retro_rumble_interface rumble;
-      g_env_cb(RETRO_ENVIRONMENT_SET_ROTATION, &rotation);
+      struct retro_disk_control_callback disk;
       g_env_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble);
-      g_env_cb(RETRO_ENVIRONMENT_SET_ROTATION, &rotation);
+      g_env_cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, &disk);
       g_env_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble);
+      g_env_cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, &disk);
    }
 
    /* Version round-trip: ask the host what core-options API version

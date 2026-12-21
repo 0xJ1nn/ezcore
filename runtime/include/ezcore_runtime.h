@@ -71,10 +71,36 @@ void ezcore_set_log_callback(void (*cb)(int level, const char *msg, void *user),
  * cores crash on pre-load AV queries; the runtime returns zeros before). */
 const char *ezcore_core_name(ezcore_session *s);
 const char *ezcore_core_version(ezcore_session *s);
+/* Current base size and frame rate. Follows a core's mid-session changes
+ * (SET_GEOMETRY, SET_SYSTEM_AV_INFO): it starts from what the core reported
+ * through retro_get_system_av_info at load and is replaced whenever the core
+ * announces a new one. After a reset the core's own report is read again. */
 void ezcore_system_geometry(ezcore_session *s, unsigned *w, unsigned *h,
                          double *fps);
+/* The display aspect ratio the core last announced (width / height for the
+ * base geometry when it announced none). Zero when no game is loaded. */
+void ezcore_aspect_ratio(ezcore_session *s, double *ratio);
+/* The frame rate the core is running at right now, following its mid-session
+ * changes; 0 when no game is loaded. The run loop paces on it. */
+double ezcore_current_fps(ezcore_session *s);
+/* Rotation requested by the core through SET_ROTATION, in quarter turns
+ * counter-clockwise: 0 upright, 1 left, 2 upside down, 3 right. A frontend
+ * applies it to the displayed picture; the frame buffer keeps its own size. */
+unsigned ezcore_rotation(ezcore_session *s);
 /* Sample rate from AV timing. Valid after load_game. */
 double ezcore_sample_rate(ezcore_session *s);
+
+/* What the core last learned from the two questions the frontend owns. */
+typedef struct {
+  bool overscan_asked;        /* the core called GET_OVERSCAN */
+  bool overscan;             /* the answer: draw the full picture */
+  bool refresh_asked;        /* the core called GET_TARGET_REFRESH_RATE */
+  float target_refresh_rate; /* the answer, in Hz */
+} ezcore_av_query_answers;
+
+/* Copies the recorded answers. Returns false with the struct zeroed when no
+ * game is loaded or no core has asked yet. */
+bool ezcore_last_av_answers(ezcore_session *s, ezcore_av_query_answers *out);
 
 /* Input: set/clear individual button state. button_id is RETRO_DEVICE_ID_JOYPAD_*.
  * port is the player index (0..3). */
@@ -233,6 +259,8 @@ typedef struct {
   const uint32_t *histogram;   /* bucket i counts frames under (i+1)*max/len ms */
   size_t state_size;           /* bytes the core serialises to; 0 when none */
   uint32_t audio_open;         /* 1 when the loop drives an audio device */
+  uint32_t rotation;           /* the core's SET_ROTATION value, quarter turns */
+  double fps;                  /* the rate the loop is pacing at now */
 } ezcore_loop_statistics;
 
 /* Starts the run thread for a loaded session. Fails when the session is NULL
@@ -304,6 +332,29 @@ size_t ezcore_audio_pending(ezcore_session *s);
 size_t ezcore_serialize_size(ezcore_session *s);
 bool ezcore_serialize(ezcore_session *s, void *out, size_t size);
 bool ezcore_unserialize(ezcore_session *s, const void *data, size_t size);
+
+/* The per-game save directory the core was given through
+ * RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, inside the location passed to
+ * ezcore_set_dirs. Cores that save by file (the SNES core writes <game>.srm)
+ * put their files there, so a frontend backs up this folder, not one file
+ * name it guessed. Returns NULL when no game is loaded or no save location
+ * was configured -- the core was then answered with the working directory.
+ * The string belongs to the session and lives until ezcore_unload. */
+const char *ezcore_game_save_dir(ezcore_session *s);
+
+/* Serialization quirks the core declared through
+ * RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS and this host kept. Bit values
+ * are libretro's RETRO_SERIALIZATION_QUIRK_*: INCOMPLETE (the state works for
+ * save/load but not frame-exact netplay), MUST_INITIALIZE (the first size may
+ * be 0), CORE_VARIABLE_SIZE and FRONT_VARIABLE_SIZE (the size may change
+ * within a session).
+ *
+ * SINGLE_SESSION, ENDIAN_DEPENDENT and PLATFORM_DEPENDENT are never reported:
+ * this host writes states to disk for a later session, possibly on another
+ * machine, so a state carrying those quirks cannot be exported. The app must
+ * refuse to save one rather than store bytes that would load as corruption.
+ * Returns 0 for a session with no game, or a core that declared nothing. */
+uint64_t ezcore_serialization_flags(ezcore_session *s);
 
 /* --- Core Options & Capability Surface ---
  * The runtime stores deep copies of everything the core hands to

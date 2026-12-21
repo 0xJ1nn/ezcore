@@ -5,6 +5,50 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:convert';
 
+/// Serialization quirks a core can declare (libretro's
+/// RETRO_SERIALIZATION_QUIRK_*). The runtime keeps the ones a disk-writing
+/// host can honour and clears the rest, so only [incomplete],
+/// [mustInitialize], [coreVariableSize] and [frontVariableSize] can ever be
+/// reported; the other three are listed because a frontend has to recognise
+/// them to explain why a state cannot be exported.
+abstract final class SaveStateQuirk {
+  /// The state is usable for save and load, but not frame-exact (netplay,
+  /// rewind) -- a warning, not a refusal.
+  static const int incomplete = 1 << 0;
+  static const int mustInitialize = 1 << 1;
+  static const int coreVariableSize = 1 << 2;
+  static const int frontVariableSize = 1 << 3;
+
+  /// These three can never be exported to a file that a later session loads:
+  /// the state only makes sense in the session, byte order or platform that
+  /// wrote it.
+  static const int singleSession = 1 << 4;
+  static const int endianDependent = 1 << 5;
+  static const int platformDependent = 1 << 6;
+
+  /// The quirks that make a state unfit to write to disk and load later.
+  /// A frontend refuses to save when any of these is set, because the bytes
+  /// would come back as corruption in another session or on another machine.
+  static const int notExportable =
+      singleSession | endianDependent | platformDependent;
+
+  /// Whether a state carrying [flags] can be stored and loaded later. The
+  /// other quirks (incomplete, must-initialize, variable size) describe a
+  /// state that is still valid to save, so they never refuse one.
+  static bool exportable(int flags) => (flags & notExportable) == 0;
+}
+
+/// What a state is taken for, as answered to the core through
+/// RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT. The app only ever takes
+/// [normal] states (written to disk, loaded later); the others exist so a
+/// value the runtime should never answer can be named in a test.
+abstract final class SaveStateContext {
+  static const int normal = 0;
+  static const int runaheadSameInstance = 1;
+  static const int runaheadSameBinary = 2;
+  static const int rollbackNetplay = 3;
+}
+
 /// Dart FFI binding over `runtime/build/libezcore_runtime.dylib` (ABI v1).
 ///
 /// Resolution order for the runtime library (desktop dev only):
@@ -95,6 +139,16 @@ class EzCoreRuntime {
           'ezcore_sample_rate',
         )
         .asFunction<double Function(Pointer<Void>)>();
+    // Optional: a runtime built before rotation was followed simply loads.
+    try {
+      _rotation = _lib
+          .lookup<NativeFunction<Uint32 Function(Pointer<Void>)>>(
+            'ezcore_rotation',
+          )
+          .asFunction<int Function(Pointer<Void>)>();
+    } on Object {
+      _rotation = null;
+    }
     _loadGame = _lib
         .lookup<
           NativeFunction<
@@ -189,6 +243,11 @@ class EzCoreRuntime {
           'ezcore_set_dirs',
         )
         .asFunction<void Function(Pointer<Uint8>, Pointer<Uint8>)>();
+    _serializationFlags = _lib
+        .lookup<NativeFunction<Uint64 Function(Pointer<Void>)>>(
+          'ezcore_serialization_flags',
+        )
+        .asFunction<int Function(Pointer<Void>)>();
     _serializeSize = _lib
         .lookup<NativeFunction<IntPtr Function(Pointer<Void>)>>(
           'ezcore_serialize_size',
@@ -404,6 +463,7 @@ class EzCoreRuntime {
   )
   _geometry;
   late final double Function(Pointer<Void>) _sampleRate;
+  int Function(Pointer<Void>)? _rotation;
   late final bool Function(Pointer<Void>, Pointer<Uint8>, Pointer<Uint8>, int)
   _loadGame;
   bool Function(Pointer<Void>, Pointer<Uint8>, int)? _loadGameFromFile;
@@ -424,6 +484,7 @@ class EzCoreRuntime {
   late final void Function(Pointer<Void>) _cheatReset;
   late final bool Function(Pointer<Void>, int, bool, Pointer<Uint8>) _cheatSet;
   late final void Function(Pointer<Uint8>, Pointer<Uint8>) _setDirs;
+  late final int Function(Pointer<Void>) _serializationFlags;
   late final int Function(Pointer<Void>) _serializeSize;
   late final bool Function(Pointer<Void>, Pointer<Uint8>, int) _serialize;
   late final bool Function(Pointer<Void>, Pointer<Uint8>, int) _unserialize;
@@ -518,6 +579,10 @@ class EzCoreRuntime {
   }
 
   double sampleRate(Pointer<Void> session) => _sampleRate(session);
+
+  /// Quarter turns counter-clockwise the core asked the display for, or 0
+  /// when the runtime predates rotation support.
+  int rotation(Pointer<Void> session) => _rotation?.call(session) ?? 0;
 
   bool loadGame(Pointer<Void> session, String romPath, Uint8List data) {
     final pathPtr = _toNativeUtf8(romPath);
@@ -899,6 +964,14 @@ class EzCoreRuntime {
   /// at all. A core that reports 0 has no save states (the LCD-handheld core
   /// is one); the UI must not offer what can never work.
   int serializeSize(Pointer<Void> session) => _serializeSize(session);
+
+  /// Serialization quirks the core declared and this host kept, as
+  /// [SaveStateQuirk] bits. A state carrying [SaveStateQuirk.singleSession],
+  /// [SaveStateQuirk.endianDependent] or [SaveStateQuirk.platformDependent]
+  /// cannot be written to disk and loaded later, so the player must refuse to
+  /// save it instead of storing bytes that would load as corruption.
+  int serializationFlags(Pointer<Void> session) =>
+      _serializationFlags(session);
 
   /// Captures a save state via the runtime. Null when the core has no
   /// content loaded or omits serialization. Bytes are opaque to the
