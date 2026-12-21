@@ -176,6 +176,7 @@ typedef enum {
   CTRL_NONE = 0,
   CTRL_PAUSE,
   CTRL_FAST_FORWARD,
+  CTRL_SLOW_MOTION,
   CTRL_SAVE,
   CTRL_LOAD,
   CTRL_RESET,
@@ -230,6 +231,9 @@ struct ezcore_loop {
   _Atomic int stop;
   _Atomic int paused;
   _Atomic uint32_t fast_forward;
+  /* Slow motion runs one frame every this many nominal frame periods; 1 is
+   * normal speed. Only ever one of the two is above 1: the last control wins. */
+  _Atomic uint32_t slow_motion;
   _Atomic int user_muted;
   _Atomic int volume_milli;
 
@@ -394,6 +398,37 @@ static void apply_inputs(ezcore_loop *loop) {
   }
 }
 
+/* Tells the core how fast this loop is actually running it, so a core with its
+ * own frame limiter (the DOS core throttles itself to the DOS clock) follows
+ * the frontend's speed instead of cancelling it. Called on the run thread
+ * whenever a control changes speed, and once per frame batch so the rate
+ * follows the core's own frame-rate changes too. The rate for fast-forward and
+ * slow motion is the core's current frame rate times (or divided by) the
+ * factor; normal speed and pause are the core's rate and zero. */
+static void publish_throttle(ezcore_loop *loop) {
+  ezcore_session *s = loop->session;
+  if (!s) return;
+  double fps = ezcore_current_fps(s);
+  if (fps <= 0.0) fps = loop->paced_fps;
+  uint32_t factor = atomic_load_explicit(&loop->fast_forward, memory_order_relaxed);
+  uint32_t divisor = atomic_load_explicit(&loop->slow_motion, memory_order_relaxed);
+  ezcore_throttle_mode mode = EZCORE_THROTTLE_NONE;
+  float rate = (float)fps;
+  if (atomic_load_explicit(&loop->paused, memory_order_acquire)) {
+    mode = EZCORE_THROTTLE_FRAME_STEPPING;
+    rate = 0.0f;
+  } else if (factor > 1) {
+    mode = EZCORE_THROTTLE_FAST_FORWARD;
+    /* A core that runs at its maximum speed reports no fixed rate, which is
+     * what the mode allows; ours is limited by the factor. */
+    rate = (float)(fps * (double)factor);
+  } else if (divisor > 1) {
+    mode = EZCORE_THROTTLE_SLOW_MOTION;
+    rate = (float)(fps / (double)divisor);
+  }
+  ezcore_set_throttle(s, mode, rate);
+}
+
 static void sync_loop_audio(ezcore_loop *loop) {
   ezcore_audio *audio = ezcore_audio_active();
   if (!audio) return;
@@ -428,6 +463,7 @@ static void process_controls(ezcore_loop *loop) {
     switch (slot->type) {
       case CTRL_PAUSE:
         atomic_store(&loop->paused, slot->boolean ? 1 : 0);
+        publish_throttle(loop);
         ok = true;
         break;
       case CTRL_FAST_FORWARD: {
@@ -435,6 +471,21 @@ static void process_controls(ezcore_loop *loop) {
         if (factor < 1) factor = 1;
         if (factor > 8) factor = 8;
         atomic_store(&loop->fast_forward, factor);
+        if (factor > 1) atomic_store(&loop->slow_motion, 1u);
+        publish_throttle(loop);
+        sync_loop_audio(loop);
+        ok = true;
+        break;
+      }
+      case CTRL_SLOW_MOTION: {
+        /* 1 is normal speed. Above that, one frame runs per N periods, so the
+         * rate the core is told is its own frame rate divided by N. */
+        uint32_t divisor = slot->number;
+        if (divisor < 1) divisor = 1;
+        if (divisor > 8) divisor = 8;
+        atomic_store(&loop->slow_motion, divisor);
+        if (divisor > 1) atomic_store(&loop->fast_forward, 1u);
+        publish_throttle(loop);
         sync_loop_audio(loop);
         ok = true;
         break;
@@ -692,6 +743,12 @@ static void run_loop(void *arg) {
       continue;
     }
 
+    /* Slow motion runs one frame per several periods; the wait below then
+     * stretches by the same factor, so the core sees the rate it is told. */
+    uint32_t slow = atomic_load_explicit(&loop->slow_motion, memory_order_relaxed);
+    if (slow < 1) slow = 1;
+    double frame_period = period * (double)slow;
+
     ezcore_audio *active = ezcore_audio_active();
     if (active != paced_audio) {
       paced_audio = active;
@@ -703,7 +760,7 @@ static void run_loop(void *arg) {
       ezcore_audio_statistics ast;
       if (ezcore_audio_stats(paced_audio, &ast) && ast.output_sample_rate > 0) {
         if (!audio_cursor) audio_cursor = ast.frames_played;
-        audio_cursor += (uint64_t)((double)ast.output_sample_rate * period + 0.5);
+        audio_cursor += (uint64_t)((double)ast.output_sample_rate * frame_period + 0.5);
         while (!atomic_load_explicit(&loop->stop, memory_order_acquire) &&
                !atomic_load_explicit(&loop->paused, memory_order_acquire)) {
           if (!ezcore_audio_stats(paced_audio, &ast) ||
@@ -715,7 +772,7 @@ static void run_loop(void *arg) {
     } else {
       uint64_t now = (uint64_t)(ez_now_seconds() * 1e9);
       if (!mono_deadline) mono_deadline = now;
-      mono_deadline += (uint64_t)(period * 1e9);
+      mono_deadline += (uint64_t)(frame_period * 1e9);
       if (mono_deadline < now) mono_deadline = now; /* recover from a long stall */
       while (!atomic_load_explicit(&loop->stop, memory_order_acquire) &&
              !atomic_load_explicit(&loop->paused, memory_order_acquire) &&
@@ -750,10 +807,16 @@ static void run_loop(void *arg) {
 
     uint32_t count = atomic_load_explicit(&loop->fast_forward, memory_order_relaxed);
     if (count < 1) count = 1;
+    /* The core reads this inside retro_run (GET_FASTFORWARDING,
+     * GET_THROTTLE_STATE); keep it in step with the batch about to run. */
+    publish_throttle(loop);
     double started = ez_now_seconds();
     for (uint32_t i = 0; i < count; i++) {
       apply_inputs(loop);
       lock_spin(&g_run_lock);
+      /* Inside the lock, so the state the core is about to read matches the
+       * speed this frame actually runs at, not a control applied after it. */
+      publish_throttle(loop);
       ezcore_run_frame(loop->session);
       unlock_spin(&g_run_lock);
       atomic_fetch_add_explicit(&loop->frames_run, 1, memory_order_relaxed);
@@ -978,6 +1041,10 @@ uint64_t ezcore_loop_control_pause(ezcore_loop *loop, bool paused) {
 
 uint64_t ezcore_loop_control_fast_forward(ezcore_loop *loop, uint32_t factor) {
   return queue_control(loop, CTRL_FAST_FORWARD, fill_ff, &factor);
+}
+
+uint64_t ezcore_loop_control_slow_motion(ezcore_loop *loop, uint32_t divisor) {
+  return queue_control(loop, CTRL_SLOW_MOTION, fill_ff, &divisor);
 }
 
 uint64_t ezcore_loop_control_save(ezcore_loop *loop, void *out, size_t size) {

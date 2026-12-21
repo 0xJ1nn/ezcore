@@ -165,6 +165,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   bool get paused => player.paused;
   bool get fastForward => player.fastForward;
+  bool get slowMotion => player.slowMotion;
 
   /// A session the UI can draw: a real one, or the capture's preview.
   bool get _running => player.running || widget.preview != null;
@@ -440,6 +441,11 @@ class _PlayerScreenState extends State<PlayerScreen>
             coreId: manifest.id,
             gameId: game.id,
           ),
+          // The game's text language and the name it greets the player with.
+          // English and no name until the player sets them.
+          language:
+              int.tryParse('${widget.state.settings['language'] ?? '0'}') ?? 0,
+          username: '${widget.state.settings['username'] ?? ''}',
         );
       });
       // Only a session that actually started counts as a play. This runs after
@@ -1818,6 +1824,12 @@ class _PlayerScreenState extends State<PlayerScreen>
           enabled: _running,
         ),
         OrbitSheetItem(
+          label: slowMotion ? 'Normal speed' : 'Slow motion',
+          icon: Symbols.hourglassTop,
+          value: 'slow',
+          enabled: _running && player.usingNativeLoop,
+        ),
+        OrbitSheetItem(
           label: 'Turbo buttons',
           icon: Symbols.bolt,
           value: 'turbo',
@@ -1865,6 +1877,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         if (mounted) setState(() {});
       case 'ff':
         setState(() => player.fastForward = !fastForward);
+      case 'slow':
+        setState(() => player.slowMotion = !slowMotion);
       case 'turbo':
         await _turboSheet();
       case 'remap':

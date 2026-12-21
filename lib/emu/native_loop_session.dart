@@ -94,6 +94,10 @@ abstract interface class NativeLoopBinding {
   bool pause(int loop, bool paused);
   bool fastForward(int loop, int factor);
 
+  /// Runs one frame every [divisor] frame periods (1 = normal speed). The
+  /// core is told the resulting rate through GET_THROTTLE_STATE.
+  bool slowMotion(int loop, int divisor);
+
   /// Serialises the session through the loop's control queue. [size] comes from
   /// the loop's own statistics, so the core is never queried off its thread.
   /// Returns null when the core has no save states.
@@ -205,6 +209,11 @@ class NativeLoopSession {
   bool fastForward(int factor) {
     final loop = _loop;
     return loop == null || binding.fastForward(loop, factor);
+  }
+
+  bool slowMotion(int divisor) {
+    final loop = _loop;
+    return loop == null || binding.slowMotion(loop, divisor);
   }
 
   /// Snapshots the running core through the loop. Null when the core cannot
@@ -409,6 +418,7 @@ class FfiNativeLoopBinding implements NativeLoopBinding {
   _AnalogDart? _analog;
   _ControlDart? _pause;
   _SpeedDart? _speed;
+  _SpeedDart? _slow;
   _WaitDart? _wait;
   _StatsDart? _statsFn;
   _SaveDart? _save;
@@ -442,6 +452,15 @@ class FfiNativeLoopBinding implements NativeLoopBinding {
       _speed = lib
           .lookup<NativeFunction<_SpeedNative>>('ezcore_loop_control_fast_forward')
           .asFunction<_SpeedDart>();
+      // Optional like the other later controls: a runtime built before slow
+      // motion still plays, only slow motion is unavailable.
+      try {
+        _slow = lib
+            .lookup<NativeFunction<_SpeedNative>>('ezcore_loop_control_slow_motion')
+            .asFunction<_SpeedDart>();
+      } on Object {
+        _slow = null;
+      }
       _wait = lib
           .lookup<NativeFunction<_WaitNative>>('ezcore_loop_control_wait')
           .asFunction<_WaitDart>();
@@ -600,6 +619,22 @@ class FfiNativeLoopBinding implements NativeLoopBinding {
     if (enqueue == null || wait == null) return false;
     final ptr = Pointer<Void>.fromAddress(loop);
     final token = enqueue(ptr, factor < 1 ? 1 : factor);
+    if (token == 0) return false;
+    final result = _alloc(sizeOf<Bool>()).cast<Bool>();
+    try {
+      return wait(ptr, token, 2000, result) && result.value;
+    } finally {
+      _free(result.cast());
+    }
+  }
+
+  @override
+  bool slowMotion(int loop, int divisor) {
+    final enqueue = _slow;
+    final wait = _wait;
+    if (enqueue == null || wait == null) return false;
+    final ptr = Pointer<Void>.fromAddress(loop);
+    final token = enqueue(ptr, divisor < 1 ? 1 : divisor);
     if (token == 0) return false;
     final result = _alloc(sizeOf<Bool>()).cast<Bool>();
     try {

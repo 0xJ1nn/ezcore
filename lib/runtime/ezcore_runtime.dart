@@ -243,6 +243,14 @@ class EzCoreRuntime {
           'ezcore_set_dirs',
         )
         .asFunction<void Function(Pointer<Uint8>, Pointer<Uint8>)>();
+    _setLanguage = _lib
+        .lookup<NativeFunction<Void Function(Uint32)>>('ezcore_set_language')
+        .asFunction<void Function(int)>();
+    _setUsername = _lib
+        .lookup<NativeFunction<Void Function(Pointer<Uint8>)>>(
+          'ezcore_set_username',
+        )
+        .asFunction<void Function(Pointer<Uint8>)>();
     _serializationFlags = _lib
         .lookup<NativeFunction<Uint64 Function(Pointer<Void>)>>(
           'ezcore_serialization_flags',
@@ -358,6 +366,11 @@ class EzCoreRuntime {
         .asFunction<
           bool Function(Pointer<Void>, Pointer<Uint8>, Pointer<Uint8>)
         >();
+    _setThrottle = _lib
+        .lookup<
+          NativeFunction<Void Function(Pointer<Void>, Uint32, Float)>
+        >('ezcore_set_throttle')
+        .asFunction<void Function(Pointer<Void>, int, double)>();
     _inputDescriptorCount = _lib
         .lookup<NativeFunction<Uint32 Function(Pointer<Void>)>>(
           'ezcore_get_input_descriptor_count',
@@ -484,6 +497,8 @@ class EzCoreRuntime {
   late final void Function(Pointer<Void>) _cheatReset;
   late final bool Function(Pointer<Void>, int, bool, Pointer<Uint8>) _cheatSet;
   late final void Function(Pointer<Uint8>, Pointer<Uint8>) _setDirs;
+  late final void Function(int) _setLanguage;
+  late final void Function(Pointer<Uint8>) _setUsername;
   late final int Function(Pointer<Void>) _serializationFlags;
   late final int Function(Pointer<Void>) _serializeSize;
   late final bool Function(Pointer<Void>, Pointer<Uint8>, int) _serialize;
@@ -510,6 +525,7 @@ class EzCoreRuntime {
   late final bool Function(Pointer<Void>) _updateCoreOptionDisplay;
   late final bool Function(Pointer<Void>, Pointer<Uint8>, Pointer<Uint8>)
   _setCoreOption;
+  late final void Function(Pointer<Void>, int, double) _setThrottle;
   late final int Function(Pointer<Void>) _inputDescriptorCount;
   late final bool Function(
     Pointer<Void>,
@@ -650,6 +666,19 @@ class EzCoreRuntime {
     } finally {
       _free(sysPtr);
       _free(savePtr);
+    }
+  }
+
+  /// The language a game's text should be in, as libretro's RETRO_LANGUAGE_*.
+  void setLanguage(int language) => _setLanguage(language);
+
+  /// The player's name, for games that ask. Empty gives none.
+  void setUsername(String name) {
+    final ptr = _toNativeUtf8(name);
+    try {
+      _setUsername(ptr);
+    } finally {
+      _free(ptr);
     }
   }
 
@@ -807,6 +836,13 @@ class EzCoreRuntime {
       _free(valuePtr);
     }
   }
+
+  /// Sets the speed the core is told the session runs at, so a core with its
+  /// own frame limiter (the DOS core) follows the frontend's fast-forward and
+  /// slow motion instead of cancelling them. [mode] is libretro's
+  /// RETRO_THROTTLE_* and [rate] the frames per second aimed for.
+  void setThrottle(Pointer<Void> session, int mode, double rate) =>
+      _setThrottle(session, mode, rate);
 
   /// Number of input descriptors registered via
   /// RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS.

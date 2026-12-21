@@ -47,6 +47,8 @@ class _FakeBackend implements CoreSessionBackend {
     required String systemDir,
     required String saveDir,
     Map<String, String> coreOptions = const {},
+    int language = 0,
+    String username = '',
   }) async {
     return {
       'name': 'fake',
@@ -125,6 +127,7 @@ class _FakeBinding implements NativeLoopBinding {
   final buttonsWritten = <String>[];
   final pauseCalls = <bool>[];
   final speedCalls = <int>[];
+  final slowCalls = <int>[];
   final audioCalls = <String>[];
 
   @override
@@ -168,6 +171,12 @@ class _FakeBinding implements NativeLoopBinding {
   @override
   bool fastForward(int loop, int factor) {
     speedCalls.add(factor);
+    return true;
+  }
+
+  @override
+  bool slowMotion(int loop, int divisor) {
+    slowCalls.add(divisor);
     return true;
   }
 
@@ -324,6 +333,22 @@ void main() {
 
       player.fastForward = true;
       expect(binding.speedCalls, [4]);
+
+      // Slow motion is a real speed change on the loop, and the two speeds
+      // are exclusive: turning one on turns the other off, so a core is
+      // never told two rates at once.
+      player.slowMotion = true;
+      expect(player.fastForward, isFalse);
+      expect(player.slowMotion, isTrue);
+      expect(binding.slowCalls, [player.slowDivisor]);
+      // Back to normal: the loop is told both the slow-motion reset and the
+      // normal fast-forward factor, so no stale speed survives.
+      player.slowMotion = false;
+      expect(binding.slowCalls, [player.slowDivisor, 1]);
+      expect(binding.speedCalls, [4, 1]);
+      player.fastForward = true;
+      expect(player.slowMotion, isFalse);
+      expect(binding.speedCalls, [4, 1, 4]);
 
       final stats = await player.loopStatsStream.first.timeout(
         const Duration(seconds: 1),
