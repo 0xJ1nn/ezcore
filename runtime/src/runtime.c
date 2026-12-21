@@ -587,10 +587,17 @@ static void ezcore_battery_restore(ezcore_session *s, const char *path) {
   if (!f) return; /* no save yet: the first run of this content */
   unsigned char *buf = (unsigned char *)malloc(n);
   size_t got = buf ? fread(buf, 1, n, f) : 0;
-  bool exact = buf && got == n && fgetc(f) == EOF;
+  bool at_end = buf && fgetc(f) == EOF;
   fclose(f);
-  if (exact)
+  /* A shorter file is the same save written before the core detected its
+   * cart type: mGBA answers 1M of flash until the game reads the save
+   * region, then the cart's real 32K. Restore it at the start of the region
+   * and leave the rest at the core's erased fill; a file longer than the
+   * region is a different cart revision and is still refused. */
+  if (at_end && got == n)
     memcpy(p, buf, n);
+  else if (at_end && got > 0 && got < n)
+    memcpy(p, buf, got);
   else if (buf)
     emit_log(2, "[ezcore] ignoring battery save with the wrong size: %s\n", path);
   free(buf);
