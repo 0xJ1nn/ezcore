@@ -159,6 +159,8 @@ void main() {
       'Automatic snapshots',
       'Crash protection',
       'Fast-forward speed',
+      'Game language',
+      'Player name',
       'Core verification',
       'State format',
       'Controller buttons',

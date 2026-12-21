@@ -35,6 +35,13 @@ void ezcore_set_dirs(const char *system_dir, const char *save_dir);
 bool ezcore_set_target_sample_rate(unsigned rate);
 unsigned ezcore_target_sample_rate(void);
 
+/* The player's identity, answered to a core through GET_LANGUAGE and
+ * GET_USERNAME. [language] is libretro's RETRO_LANGUAGE_* id (0 is English);
+ * [name] is the player's name, at most 63 bytes, empty to give none. Set them
+ * before the core loads, because a core asks while loading content. */
+void ezcore_set_language(unsigned language);
+void ezcore_set_username(const char *name);
+
 /* Lifecycle */
 ezcore_session *ezcore_load(const char *core_path, char *err, size_t err_len);
 void ezcore_unload(ezcore_session *s);
@@ -89,6 +96,37 @@ double ezcore_current_fps(ezcore_session *s);
 unsigned ezcore_rotation(ezcore_session *s);
 /* Sample rate from AV timing. Valid after load_game. */
 double ezcore_sample_rate(ezcore_session *s);
+
+/* The speed the frontend is running a session at, as the core is told it
+ * through GET_THROTTLE_STATE. Values match libretro's RETRO_THROTTLE_*.
+ * EZCORE_THROTTLE_NONE is normal speed. */
+typedef enum {
+  EZCORE_THROTTLE_NONE = 0,          /* normal speed */
+  EZCORE_THROTTLE_FRAME_STEPPING = 1,/* paused or stepping single frames */
+  EZCORE_THROTTLE_FAST_FORWARD = 2,  /* fast-forward */
+  EZCORE_THROTTLE_SLOW_MOTION = 3,   /* slow motion */
+  EZCORE_THROTTLE_UNBLOCKED = 6      /* no throttling at all */
+} ezcore_throttle_mode;
+
+/* What a core learns from GET_THROTTLE_STATE: the mode above and the rate the
+ * frontend aims to call retro_run at, in frames per second (0 when unthrottled
+ * or unknown). */
+typedef struct {
+  unsigned mode;
+  float rate;
+} ezcore_throttle_state;
+
+/* Sets the speed the frontend runs this session at. The run loop's own
+ * fast-forward and slow-motion controls drive this; a caller that runs frames
+ * itself (ezplay, a preview) sets it here. rate is frames per second and is
+ * ignored for FAST_FORWARD and SLOW_MOTION, where the loop derives it from the
+ * core's own frame rate and the speed factor. */
+void ezcore_set_throttle(ezcore_session *s, ezcore_throttle_mode mode,
+                         float rate);
+/* What the core last learned from GET_FASTFORWARDING and GET_THROTTLE_STATE.
+ * Both return false with zeroed fields when nothing has asked yet. */
+bool ezcore_last_fastforwarding_answer(ezcore_session *s, bool *out);
+bool ezcore_last_throttle_answer(ezcore_session *s, ezcore_throttle_state *out);
 
 /* What the core last learned from the two questions the frontend owns. */
 typedef struct {
@@ -295,6 +333,11 @@ void ezcore_loop_set_audio(ezcore_loop *loop, float volume, bool muted);
  * milliseconds; *result receives whether the core accepted the control. */
 uint64_t ezcore_loop_control_pause(ezcore_loop *loop, bool paused);
 uint64_t ezcore_loop_control_fast_forward(ezcore_loop *loop, uint32_t factor);
+/* Slow motion: one frame every [divisor] frame periods, 1 = normal speed
+ * (8 at most). Setting one of fast-forward / slow motion to a speed above
+ * normal returns the other to normal, and the core is told the resulting
+ * rate through GET_THROTTLE_STATE. */
+uint64_t ezcore_loop_control_slow_motion(ezcore_loop *loop, uint32_t divisor);
 uint64_t ezcore_loop_control_save(ezcore_loop *loop, void *out, size_t size);
 uint64_t ezcore_loop_control_load(ezcore_loop *loop, const void *data, size_t size);
 uint64_t ezcore_loop_control_reset(ezcore_loop *loop);

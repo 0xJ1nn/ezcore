@@ -143,6 +143,31 @@ unchanged — the value is rejected, never clamped, because a caller passing `0`
 **Thread safety:** Not thread-safe. Call before `ezcore_load_game`, since libretro asks while loading content.
 
 ---
+#### `ezcore_set_language`
+
+```c
+void ezcore_set_language(unsigned language);
+```
+
+Sets the language a game's text should be in, as libretro's `RETRO_LANGUAGE_*` id (0 is English). The runtime answers
+`RETRO_ENVIRONMENT_GET_LANGUAGE` with it; a game with no text in that language falls back to its own default.
+
+**Thread safety:** Not thread-safe. Call before `ezcore_load_game`, since a core asks while loading content.
+
+---
+
+#### `ezcore_set_username`
+
+```c
+void ezcore_set_username(const char *name);
+```
+
+Sets the player's name, at most 63 bytes, answered to `RETRO_ENVIRONMENT_GET_USERNAME` for games that greet the player
+or ask for a name. An empty string is a valid answer: the core then uses its own default. `NULL` is treated as empty.
+
+**Thread safety:** Not thread-safe. Call before `ezcore_load_game`.
+
+---
 
 #### `ezcore_set_log_callback`
 
@@ -421,6 +446,47 @@ bool ezcore_last_av_answers(ezcore_session *s, ezcore_av_query_answers *out);
 Copies what the core learned from the two questions the frontend owns
 (`GET_OVERSCAN`, `GET_TARGET_REFRESH_RATE`). Returns false with `out` zeroed
 when no game is loaded or the core has asked neither yet.
+
+---
+#### `ezcore_set_throttle`
+
+```c
+void ezcore_set_throttle(ezcore_session *s, ezcore_throttle_mode mode, float rate);
+```
+
+Sets the speed the frontend runs this session at, which the runtime reports to a core that asks through
+`GET_FASTFORWARDING` and `GET_THROTTLE_STATE`. `mode` is one of `EZCORE_THROTTLE_NONE` (normal speed),
+`EZCORE_THROTTLE_FRAME_STEPPING` (paused), `EZCORE_THROTTLE_FAST_FORWARD`, `EZCORE_THROTTLE_SLOW_MOTION` or
+`EZCORE_THROTTLE_UNBLOCKED`, matching libretro's `RETRO_THROTTLE_*`. `rate` is frames per second; a negative or zero
+rate is reported as 0 (no fixed rate). The run loop sets this itself from its pause, fast-forward and slow-motion
+controls; a caller that runs frames without a loop sets it here.
+
+---
+
+#### `ezcore_last_fastforwarding_answer`
+
+```c
+bool ezcore_last_fastforwarding_answer(ezcore_session *s, bool *out);
+```
+
+Copies whether the core was last told it is being fast-forwarded (`GET_FASTFORWARDING`). Returns false with `out` set
+to false when the core has not asked yet.
+
+---
+
+#### `ezcore_last_throttle_answer`
+
+```c
+typedef struct {
+  unsigned mode;
+  float rate;
+} ezcore_throttle_state;
+
+bool ezcore_last_throttle_answer(ezcore_session *s, ezcore_throttle_state *out);
+```
+
+Copies the mode and rate the core last received from `GET_THROTTLE_STATE`. Returns false with `out` zeroed when the
+core has not asked yet.
 
 ---
 
@@ -913,6 +979,16 @@ uint64_t ezcore_loop_control_fast_forward(ezcore_loop *loop, uint32_t factor);
 
 Queues a fast-forward factor of 1-8. The loop runs that many frames per audio
 period and mutes device audio until normal speed resumes.
+
+#### `ezcore_loop_control_slow_motion`
+
+```c
+uint64_t ezcore_loop_control_slow_motion(ezcore_loop *loop, uint32_t divisor);
+```
+
+Queues slow motion: one frame every `divisor` frame periods, 1 (normal speed) to
+8. Setting fast-forward or slow motion above normal speed returns the other to
+normal, and the core is told the resulting rate through `GET_THROTTLE_STATE`.
 
 #### `ezcore_loop_control_save`
 
@@ -1417,6 +1493,8 @@ The Flutter layer checks all return values and surfaces errors to the user.
 | `ezcore_set_dirs` | Not thread-safe (call once at startup) |
 | `ezcore_set_target_sample_rate` | Not thread-safe (call before `ezcore_load_game`) |
 | `ezcore_target_sample_rate` | Not thread-safe |
+| `ezcore_set_language` | Not thread-safe (call before `ezcore_load_game`) |
+| `ezcore_set_username` | Not thread-safe (call before `ezcore_load_game`) |
 | `ezcore_set_log_callback` | Not thread-safe to install (the callback may run on any thread) |
 | `ezcore_load` | Not thread-safe |
 | `ezcore_unload` | Not thread-safe |
@@ -1430,6 +1508,9 @@ The Flutter layer checks all return values and surfaces errors to the user.
 | `ezcore_current_fps` | Not thread-safe (call from emulation thread) |
 | `ezcore_rotation` | Not thread-safe (call from emulation thread) |
 | `ezcore_last_av_answers` | Not thread-safe (call from emulation thread) |
+| `ezcore_set_throttle` | Not thread-safe (call from the thread that runs frames) |
+| `ezcore_last_fastforwarding_answer` | Not thread-safe (call from emulation thread) |
+| `ezcore_last_throttle_answer` | Not thread-safe (call from emulation thread) |
 | `ezcore_frame_pixels` | Not thread-safe (call from emulation thread) |
 | `ezcore_audio_drain` | Not thread-safe (serialise against `ezcore_run_frame`) |
 | `ezcore_reset` | Not thread-safe (emulation thread) |

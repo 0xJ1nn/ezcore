@@ -432,6 +432,29 @@ target_compile_definitions(synth_legacy_sram_erased_libretro PRIVATE
 target_include_directories(synth_legacy_sram_erased_libretro PRIVATE
   ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
+# Battery RAM that a core frees in retro_unload_game, like mGBA unmapping
+# its savedata: the host's copy must be taken before that call.
+add_library(synth_sram_cleared_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_sram_cleared_libretro PRIVATE
+  EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD
+)
+target_include_directories(synth_sram_cleared_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+# Save RAM whose size the core changes while the game runs, as mGBA does
+# when it detects the cart type: a save written at the smaller size must come
+# back in a later session that starts at the larger one.
+add_library(synth_sram_resized_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_sram_resized_libretro PRIVATE
+  EZCORE_SYNTH_SRAM_RESIZED
+)
+target_include_directories(synth_sram_resized_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
 # Battery RAM that only appears after the spec's scripted button press.
 add_library(synth_input_sram_libretro SHARED
   test/synth_core/synth_test_core.c
@@ -447,7 +470,21 @@ if(APPLE)
   set_target_properties(synth_legacy_sram_zero_libretro PROPERTIES SUFFIX ".dylib")
   set_target_properties(synth_legacy_sram_erased_libretro PROPERTIES SUFFIX ".dylib")
   set_target_properties(synth_input_sram_libretro PROPERTIES SUFFIX ".dylib")
+  set_target_properties(synth_sram_cleared_libretro PROPERTIES SUFFIX ".dylib")
+  set_target_properties(synth_sram_resized_libretro PROPERTIES SUFFIX ".dylib")
 endif()
+# The battery check against a region that changes size mid-session (mGBA's
+# GBA save: 1M until the cart is detected, then 32K). The save the game wrote
+# must survive the reload, so the runtime has to persist the region by what it
+# holds, not refuse it because the next session reports a different size.
+add_test(NAME ezplay_sram_resized
+  COMMAND ezplay
+    --core $<TARGET_FILE:synth_sram_resized_libretro>
+    --content ${CMAKE_CURRENT_SOURCE_DIR}/test/ezplay_content.synth
+    --system-dir ${CMAKE_CURRENT_BINARY_DIR}/ezplay-system
+    --save-dir ${CMAKE_CURRENT_BINARY_DIR}/ezplay-save
+    --spec ${CMAKE_CURRENT_SOURCE_DIR}/test/ezplay_spec_sram_cleared.json)
+
 # A core that writes its own files into whichever system and save directories
 # the frontend answers with. The test runs it from an empty working directory
 # and fails if anything appears there, which is what a frontend that declines
@@ -610,6 +647,22 @@ target_include_directories(synth_dynamic_av_libretro PRIVATE
 )
 if(APPLE)
   set_target_properties(synth_dynamic_av_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
+# --- Synthetic core that asks the frontend's speed questions every frame
+# (GET_FASTFORWARDING, GET_THROTTLE_STATE), the way a core with its own frame
+# limiter does, and exposes the answers through the memory API.
+add_library(synth_throttle_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_throttle_libretro PRIVATE
+  EZCORE_SYNTH_THROTTLE
+)
+target_include_directories(synth_throttle_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_throttle_libretro PROPERTIES SUFFIX ".dylib")
 endif()
 
 # --- Tests ---
@@ -812,6 +865,18 @@ add_dependencies(test_dynamic_av synth_dynamic_av_libretro)
 add_test(NAME dynamic_av COMMAND test_dynamic_av
          $<TARGET_FILE:synth_dynamic_av_libretro>)
 
+# The frontend answers the two speed questions a core with its own frame
+# limiter asks, and the answers follow the run loop's fast-forward and slow
+# motion controls. Without the answers the core throttles itself to its own
+# clock and cancels the frontend's speed, which is what the DOS core did.
+add_executable(test_throttle_state test/test_throttle_state.c)
+target_include_directories(test_throttle_state PRIVATE include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE})
+target_link_libraries(test_throttle_state PRIVATE ezcore_runtime m)
+add_dependencies(test_throttle_state synth_throttle_libretro)
+add_test(NAME throttle_state COMMAND test_throttle_state
+         $<TARGET_FILE:synth_throttle_libretro>)
+
 # GPU context seam test (the GPU render-context design). Exercises a real GLES3 context
 # and a real Vulkan device where the host has them, and SKIPS with a printed
 # reason where it does not -- a GPU test that fails without a GPU would only
@@ -958,6 +1023,8 @@ configure_file(test/ezplay_content.synth
                "${CMAKE_CURRENT_BINARY_DIR}/ezplay_content.synth" COPYONLY)
 configure_file(test/ezplay_spec_watara.json
                "${CMAKE_CURRENT_BINARY_DIR}/ezplay_spec_watara.json" COPYONLY)
+configure_file(test/ezplay_spec_sram_cleared.json
+               "${CMAKE_CURRENT_BINARY_DIR}/ezplay_spec_sram_cleared.json" COPYONLY)
 configure_file(test/ezplay_content.synth
                "${CMAKE_CURRENT_BINARY_DIR}/ezplay_content.sv" COPYONLY)
 add_test(NAME ezplay
@@ -987,6 +1054,17 @@ add_test(NAME ezplay_ports
     --system-dir ${CMAKE_CURRENT_BINARY_DIR}/ezplay-system
     --save-dir ${CMAKE_CURRENT_BINARY_DIR}/ezplay-save
     --spec ${CMAKE_CURRENT_SOURCE_DIR}/test/ezplay_spec_ports.json)
+
+# A core whose save RAM is freed in retro_unload_game (mGBA's GBA savedata):
+# the battery check must still see what the game wrote, because the runtime
+# copies the region before that call.
+add_test(NAME ezplay_sram_cleared
+  COMMAND ezplay
+    --core $<TARGET_FILE:synth_sram_cleared_libretro>
+    --content ${CMAKE_CURRENT_SOURCE_DIR}/test/ezplay_content.synth
+    --system-dir ${CMAKE_CURRENT_BINARY_DIR}/ezplay-system
+    --save-dir ${CMAKE_CURRENT_BINARY_DIR}/ezplay-save
+    --spec ${CMAKE_CURRENT_SOURCE_DIR}/test/ezplay_spec_sram_cleared.json)
 
 # Battery RAM read path: a core that exposes SRAM only through the legacy
 # libretro memory API must round-trip; zero-filled and erased-flash regions

@@ -163,6 +163,8 @@ class SupervisorSession {
     required String systemDir,
     required String saveDir,
     Map<String, String> coreOptions = const {},
+    int language = 0,
+    String username = '',
   }) async {
     if (_open) throw StateError('Session already open');
     _check('open');
@@ -174,6 +176,8 @@ class SupervisorSession {
         systemDir: systemDir,
         saveDir: saveDir,
         coreOptions: coreOptions,
+        language: language,
+        username: username,
       ),
     );
     _open = true;

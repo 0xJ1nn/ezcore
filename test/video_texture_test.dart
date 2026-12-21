@@ -165,6 +165,8 @@ class _PresentingBackend implements CoreSessionBackend {
     required String systemDir,
     required String saveDir,
     Map<String, String> coreOptions = const {},
+    int language = 0,
+    String username = '',
   }) async => {
     'name': 'synthetic',
     'width': 240,

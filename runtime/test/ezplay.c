@@ -1067,11 +1067,22 @@ done:
 
 /* One full pass with an optional pacing period. Used for the paced real-time
  * ratio and the two fast-forward legs. Wall time is measured from frame 60,
- * following the play-spec definition, so startup is excluded. */
+ * following the play-spec definition, so startup is excluded.
+ *
+ * A period shorter than the nominal frame is a fast-forward leg, and the core
+ * is told so (GET_FASTFORWARDING, GET_THROTTLE_STATE): a core with its own
+ * frame limiter, such as the DOS core, otherwise throttles itself to its own
+ * clock and the leg measures the same speed whatever the frontend asks for. */
 static int run_timed(const context_t *ctx, double period_ns, double *ratio) {
   int rc = 0;
   ezcore_session *s = open_session(ctx, &rc);
   if (!s) return rc;
+  const double nominal_ns = 1e9 / NOMINAL_FPS;
+  const bool fast = period_ns > 0 && period_ns < nominal_ns * 0.99;
+  if (fast) {
+    ezcore_set_throttle(s, EZCORE_THROTTLE_FAST_FORWARD,
+                        (float)(NOMINAL_FPS * nominal_ns / period_ns));
+  }
   unsigned prev_keys[MAX_KEYS] = {0};
   int64_t start = 0;
   for (int i = 0; i < ctx->spec->frames; i++) {
@@ -1337,7 +1348,13 @@ static int check_battery(const context_t *ctx, result_t *r) {
   memblob second = collect_memory(s, RETRO_MEMDESC_SAVE_RAM);
   ezcore_unload(s);
   r->battery_bytes = first.len;
-  bool same = second.len == first.len && !memcmp(first.data, second.data, first.len);
+  /* The saved bytes must come back where the core reads them. The reloading
+   * core may report a bigger region than it did at the save point -- mGBA
+   * answers its 1M flash default until the game first reads the save region
+   * and the cart type is detected -- so the region only has to be at least
+   * the size that was saved, and every saved byte must match. */
+  bool same = second.len >= first.len &&
+              !memcmp(first.data, second.data, first.len);
   r->battery_verdict = same ? "PASS" : "FAIL";
   if (!same) r->battery_reason = "save memory differs after unload and reload";
   free(first.data);
