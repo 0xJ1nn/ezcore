@@ -1426,6 +1426,33 @@ static void handle_command(char *line) {
     return;
   }
 
+  if (strcmp(cmd, "port") == 0) {
+    /* port <1..4> <device id>: the input device a controller port is, one of
+     * the ids the core publishes for it (RETRO_DEVICE_* or a subclass). */
+    uint64_t port_num = 0, device = 0;
+    if (n < 3 || !parse_u64(tokens[1], &port_num) || port_num < 1 ||
+        port_num > 4 || !parse_u64(tokens[2], &device)) {
+      reply_error("port takes a port 1 to 4 and a device id");
+      return;
+    }
+    bool applied = false;
+    uint64_t token =
+        ezcore_loop_control_port_device(g_loop, (unsigned)(port_num - 1),
+                                        (unsigned)device);
+    bool ok = token && ezcore_loop_control_wait(g_loop, token, 3000, &applied) &&
+              applied;
+    if (!ok) {
+      reply_error("the core did not take the device for port %llu",
+                  (unsigned long long)port_num);
+      return;
+    }
+    reply_begin();
+    printf(",\"port\":%llu,\"device\":%llu", (unsigned long long)port_num,
+           (unsigned long long)device);
+    reply_end();
+    return;
+  }
+
   if (strcmp(cmd, "option") == 0) {
     if (n < 3) {
       reply_error("option needs a key and a value");

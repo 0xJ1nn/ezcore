@@ -950,6 +950,20 @@ target_include_directories(synth_controller_info_libretro PRIVATE
 if(APPLE)
   set_target_properties(synth_controller_info_libretro PROPERTIES SUFFIX ".dylib")
 endif()
+# The same core without retro_set_controller_port_device: choosing a device
+# must be refused, not silently dropped.
+add_library(synth_no_port_device_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_no_port_device_libretro PRIVATE
+  EZCORE_SYNTH_NO_PORT_DEVICE
+)
+target_include_directories(synth_no_port_device_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_no_port_device_libretro PROPERTIES SUFFIX ".dylib")
+endif()
 add_executable(test_controller_ports test/test_controller_ports.c)
 target_link_libraries(test_controller_ports PRIVATE ezcore_runtime)
 target_include_directories(test_controller_ports PRIVATE include
@@ -1127,6 +1141,14 @@ if(PYTHON3_EXECUTABLE)
             test_ezplay.EzplayTest.test_unknown_check_key_is_refused
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/test)
   set_tests_properties(ezplay_gates PROPERTIES
+    ENVIRONMENT "EZPLAY_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}")
+  # A play spec selects each port's input device; the core must run as it.
+  add_test(NAME ezplay_port_devices
+    COMMAND ${PYTHON3_EXECUTABLE} -m unittest
+            test_ezplay.EzplayTest.test_controller_devices_reach_the_core
+            test_ezplay.EzplayTest.test_controller_device_the_core_does_not_export_is_reported
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/test)
+  set_tests_properties(ezplay_port_devices PROPERTIES
     ENVIRONMENT "EZPLAY_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}")
   # Bad content is a verdict, not a dead harness: an empty file and a core
   # that faults both return JSON on stdout, which the app can read.

@@ -55,6 +55,14 @@ struct synth_state {
 
 static struct synth_state g_state = {0, 0, 0, 0x53594E54};
 static bool g_cheat_reset_seen;
+#if defined(EZCORE_SYNTH_CONTROLLER_INFO)
+/* EZCORE_SYNTH_CONTROLLER_INFO publishes two ports with several devices each
+ * and records what the host selects through retro_set_controller_port_device,
+ * so a test proves a published device type can actually be chosen. */
+static unsigned g_port_device[4];
+static unsigned g_port_echo;
+static bool g_loaded_once;
+#endif
 #if defined(EZCORE_SYNTH_LAZY_SAVE)
 /* Some cores start their emulation thread on the first frame and only know
  * their serialization size once that thread is running. */
@@ -194,6 +202,12 @@ static void render_frame(uint32_t *buf) {
     b ^= (uint8_t)(g_run_seed >> 8);
 #endif
     uint32_t pixel = ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
+#if defined(EZCORE_SYNTH_CONTROLLER_INFO)
+    /* The device of each port marks the frame, so a play spec can see which
+     * device a port really runs as. */
+    pixel ^= g_port_device[0] | (g_port_device[1] << 8) |
+             (g_port_device[2] << 16) | (g_port_device[3] << 24);
+#endif
     for (int i = 0; i < FRAME_CAP; i++) {
         buf[i] = pixel;
     }
@@ -398,12 +412,6 @@ bool retro_set_pixel_format(unsigned fmt) {
 }
 
 #if defined(EZCORE_SYNTH_CONTROLLER_INFO)
-/* EZCORE_SYNTH_CONTROLLER_INFO publishes two ports with several devices each
- * and records what the host selects through retro_set_controller_port_device,
- * so a test proves a published device type can actually be chosen. */
-static unsigned g_port_device[4];
-static unsigned g_port_echo;
-static bool g_loaded_once;
 static struct retro_controller_description g_port0_types[] = {
     {"Joypad", RETRO_DEVICE_JOYPAD},
     {"Paddle", RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_ANALOG, 1)},
@@ -1032,6 +1040,7 @@ void retro_cheat_set(unsigned index, bool enabled, const char *code) {
 }
 #endif
 
+#if !defined(EZCORE_SYNTH_NO_PORT_DEVICE)
 void retro_set_controller_port_device(unsigned port, unsigned device) {
 #if defined(EZCORE_SYNTH_CONTROLLER_INFO)
     /* A fresh load starts its ports at the libretro default, the way a real
@@ -1046,3 +1055,4 @@ void retro_set_controller_port_device(unsigned port, unsigned device) {
     (void)port; (void)device;
 #endif
 }
+#endif

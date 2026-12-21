@@ -450,6 +450,9 @@ typedef struct {
   char option_key[64];
   char option_value[64];
   char option_value2[64];
+  /* Device ids the spec selects per port (RETRO_DEVICE_* or a subclass the
+   * core publishes), 0 for a port the spec leaves at the joypad default. */
+  unsigned port_device[4];
 } spec_t;
 
 typedef struct {
@@ -710,6 +713,32 @@ static bool parse_spec(const char *path, spec_t *sp, char *err, size_t errlen) {
   }
   sp->save_cycles = jas_bool(jget(ch, "save_cycles"), false);
 
+  /* Device per controller port: {"controller_devices": [id, id, id, id]}
+   * (index 0 is port 0), or an object keyed by port. 0 keeps the joypad. */
+  memset(sp->port_device, 0, sizeof(sp->port_device));
+  jval *cd = jget(root, "controller_devices");
+  if (cd) {
+    if (cd->type == J_ARR) {
+      for (size_t i = 0; i < cd->nitems && i < 4; i++)
+        sp->port_device[i] = (unsigned)jas_num(cd->items[i], 0);
+    } else if (cd->type == J_OBJ) {
+      for (size_t i = 0; i < cd->nprops; i++) {
+        char *end = NULL;
+        long port = strtol(cd->keys[i], &end, 10);
+        if (!end || *end || port < 0 || port > 3) {
+          snprintf(err, errlen, "invalid controller_devices port '%s'", cd->keys[i]);
+          jfree(root);
+          return false;
+        }
+        sp->port_device[port] = (unsigned)jas_num(cd->vals[i], 0);
+      }
+    } else {
+      snprintf(err, errlen, "controller_devices must be an array or an object");
+      jfree(root);
+      return false;
+    }
+  }
+
   jfree(root);
   return true;
 }
@@ -788,6 +817,18 @@ static ezcore_session *open_session(const context_t *ctx, int *rc) {
     ezcore_unload(s);
     *rc = 2;
     return NULL;
+  }
+  /* The device each port plays as, once the core has loaded and set its own
+   * defaults. */
+  for (unsigned port = 0; port < 4; port++) {
+    unsigned device = ctx->spec->port_device[port];
+    if (device && !ezcore_set_controller_port_device(s, port, device)) {
+      fprintf(stderr, "ezplay: the core did not take device %u for port %u\n",
+              device, port);
+      ezcore_unload(s);
+      *rc = 2;
+      return NULL;
+    }
   }
   return s;
 }

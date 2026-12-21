@@ -42,7 +42,7 @@ applied on the frame boundary. Buttons: up down left right a b x y l r l2 r2 l3 
 ```
 press <b> [frames=6]  hold <b> <frames>  release <b>  quit  stats  log [n]
 axis <left|right> <x> <y>  run <frames>  screenshot <name>  capture <name>  save|load <slot>
-reset  pause on|off  ff <factor>  option <k> <v>  cheat <i> <code>
+reset  pause on|off  ff <factor>  option <k> <v>  port <1-4> <device>  cheat <i> <code>
 ```
 
 `screenshot` writes the core's frame alone; `capture` writes the whole window as it
