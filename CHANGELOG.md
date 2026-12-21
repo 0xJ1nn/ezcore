@@ -29,6 +29,7 @@ All notable changes to ezCORE are documented here. The format follows
 - `ezcore_set_log_callback` lets a host receive the runtime's and the core's log lines as they are written. [ios, android, macos, linux, windows]
 
 ### Fixed
+- A play-harness session no longer reports a false save-state failure on a core whose snapshot grows after boot: the harness reads `retro_serialize_size()` again at the save point and grows its buffer, instead of serializing into the size measured on the first frame and being refused. DOSBox-pure does this once its DOS program is mounted (511983 bytes at boot, 512064 while running), so a perfectly saveable state was reported as `retro_serialize() failed`. [ios, android, macos, linux, windows]
 - A core boot test is registered only when its core library is built, so a checkout that has the test program but not the core no longer reports a test that can only fail. [linux, macos, windows]
 
 - Looking for installed cores no longer fails when the cores folder does not exist yet. [ios, android, macos, linux, windows]

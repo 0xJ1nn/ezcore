@@ -914,8 +914,21 @@ static int run_main_session(const context_t *ctx, result_t *r) {
     /* Serialize at F, run the settling window plus the compared frames,
      * load and replay under the same input. The render surface may need a
      * frame or two after loading to match; comparison starts at the first
-     * frame that matches and still covers sixty frames. */
-    if (sp->save_state && snap_size && snap && i == F) {
+     * frame that matches and still covers sixty frames. A core's snapshot
+     * size is not fixed for the session (DOSBox-pure's changes once content
+     * is mounted), so the size is read again here and the buffer refitted. */
+    if (sp->save_state && snap && i == F) {
+      size_t now_size = ezcore_serialize_size(s);
+      if (now_size && now_size != snap_size) {
+        void *fitted = realloc(snap, now_size);
+        if (!fitted) {
+          r->exit_code = 10;
+          snprintf(r->error, sizeof(r->error), "out of memory for save state");
+          goto done;
+        }
+        snap = fitted;
+        snap_size = now_size;
+      }
       if (!ezcore_serialize(s, snap, snap_size)) {
         /* The save-state check fails, but the remaining frames and audio are
          * still valid evidence for the other checks. Keep running instead of
