@@ -307,7 +307,9 @@ build_realmode() {
   # (OUTNAME .so, env CXX honored) is used instead of the macOS one.
   # STRIP comes from android_toolchain (llvm-strip; host strip can't ELF).
   extra=""
-  [ "$PLATFORM" = android ] && extra="LDLIBS= ISMAC="
+  # LDLIBS= drops -lpthread (bionic libc covers it); the static C++ runtime
+  # replaces libc++_shared.so, which nothing on Android provides.
+  [ "$PLATFORM" = android ] && extra="LDLIBS=-static-libstdc++ ISMAC="
   # shellcheck disable=SC2086
   core_make "$SRC_DIR/dosbox-pure" $extra
   out="dosbox_pure_libretro.$LIB_SUFFIX"
@@ -352,6 +354,14 @@ build_geometry1() {
     CC="$REAL_CC" CXX="$REAL_CXX" LDFLAGS="-static -Wl,--no-insert-timestamp" \
       BUILD_DATE="$build_date" \
       core_make "$SRC_DIR/swanstation" -f Makefile.libretro
+  elif [ "$PLATFORM" = android ]; then
+    # The makefile guesses CPU_ARCH from the build computer (`uname -m`,
+    # x86_64 here), so it compiled the x64 recompiler against the arm64
+    # compiler. State the target: aarch64 selects the vixl include paths
+    # and the arm64 recompiler sources. PTHREAD_FLAGS= drops -lpthread,
+    # which the NDK does not have (bionic libc covers it).
+    core_make "$SRC_DIR/swanstation" -f Makefile.libretro CPU_ARCH=aarch64 \
+      PTHREAD_FLAGS=
   else
     core_make "$SRC_DIR/swanstation" -f Makefile.libretro
   fi
@@ -480,7 +490,16 @@ build_nesbyte() {
   git -C "$SRC_DIR/Mesen" cat-file -e "$NESBYTE_SHA^{commit}" 2>/dev/null \
     || git -C "$SRC_DIR/Mesen" fetch --depth 1 origin "$NESBYTE_SHA"
   git -C "$SRC_DIR/Mesen" checkout -q --detach "$NESBYTE_SHA"
-  core_make "$SRC_DIR/Mesen/Libretro"
+  # Android ships no C++ runtime of its own: link it statically so the core
+  # does not depend on libc++_shared.so, which nothing provides there. In the
+  # linker flags, not on the make command line, which would replace the
+  # makefile's own $(SHARED).
+  local extra=()
+  if [ "$PLATFORM" = android ]; then
+    export LDFLAGS="${LDFLAGS:-} -static-libstdc++"
+    extra=(LDFLAGS="$LDFLAGS")
+  fi
+  core_make "$SRC_DIR/Mesen/Libretro" ${extra[@]+"${extra[@]}"}
   out="mesen_libretro.$LIB_SUFFIX"
   [ "$PLATFORM" = ios ] && out="mesen_libretro_ios.dylib"
   stage nesbyte "$SRC_DIR/Mesen/Libretro/$out"
@@ -497,7 +516,18 @@ build_dualscreen() {
     || git -C "$SRC_DIR/melonDS" fetch --depth 1 origin "$DUALSCREEN_SHA"
   git -C "$SRC_DIR/melonDS" checkout -q --detach "$DUALSCREEN_SHA"
   require_interpreter_ios dualscreen
-  core_make "$SRC_DIR/melonDS"
+  # The makefile picks its JIT backend from `uname -m` of the build
+  # computer, so an x86_64 host built the x64 JIT against the arm64
+  # compiler (and omitted the arm64 JIT sources). ARCH=arm64 selects the
+  # aarch64 recompiler; the ARM64XEmitter's cache-flush asm is arm64-only.
+  # LIBS= empties the unix branch's -lpthread -lrt (no such NDK libraries;
+  # bionic libc covers both) after its -lGL probe, which is skipped for a
+  # non-x86 ARCH, and adds a static C++ runtime: Android ships none.
+  local margs=()
+  if [ "$PLATFORM" = android ]; then
+    margs=(ARCH=arm64 LIBS="-static-libstdc++")
+  fi
+  core_make "$SRC_DIR/melonDS" ${margs[@]+"${margs[@]}"}
   out="melonds_libretro.$LIB_SUFFIX"
   [ "$PLATFORM" = ios ] && out="melonds_libretro_ios.dylib"
   stage dualscreen "$SRC_DIR/melonDS/$out"
@@ -539,6 +569,14 @@ build_cardcon() {
   extra="SYSTEM_ZLIB=1"
   if [ "$PLATFORM" = android ]; then
     export LIBRARY_PATH="$ROOT/scripts/android-stubs${LIBRARY_PATH:+:$LIBRARY_PATH}"
+    # The NDK sysroot has no zlib.pc, so pkg-config returns nothing and the
+    # link misses zlib; name it directly (libz.so ships with Android).
+    extra="$extra LIBS=-lz"
+    # Android ships no C++ runtime of its own: linking it statically keeps
+    # the core free of a libc++_shared.so dependency nothing provides. In the
+    # linker flags rather than on the make command line, which would replace
+    # this makefile's own $(SHARED) (an executable link, missing _start).
+    export LDFLAGS="${LDFLAGS:-} -static-libstdc++"
   fi
   # shellcheck disable=SC2086
   core_make "$SRC_DIR/beetle-pce" $extra
@@ -593,7 +631,21 @@ build_rcp64() {
   case "$PLATFORM" in
     macos|linux|ios) sys=(SYSTEM_LIBPNG=1 SYSTEM_ZLIB=1) ;;
   esac
-  core_make "$SRC_DIR/mupen64plus-nx" ${sys[@]+"${sys[@]}"} ${sw[@]+"${sw[@]}"}
+  # Android: the makefile's unix branch would detect this x86_64 build
+  # computer and pass -msse/-msse2 for the x86 dynarec. ARCH=aarch64 and
+  # WITH_DYNAREC=aarch64 select the arm64 recompiler instead (the target
+  # Makefile has no android branch for arm64: its `android` block pins the
+  # 32-bit ARMv7 gcc). FORCE_GLES3 gives the GLES3 GL loader the Android
+  # makefile uses. LDFLAGS replaces the makefile's own link line, so it
+  # restates the shared-link flags and links only NDK libraries: no
+  # -lpthread (bionic libc covers it), GLESv3 for the GL entry points, and
+  # a static C++ runtime because Android ships none of its own.
+  local andr=()
+  if [ "$PLATFORM" = android ]; then
+    andr=(ARCH=aarch64 WITH_DYNAREC=aarch64 FORCE_GLES3=1 STRINGS=llvm-strings
+      LDFLAGS="-shared -Wl,--version-script=$SRC_DIR/mupen64plus-nx/libretro/link.T -Wl,--no-undefined -Wl,--warn-common -llog -lEGL -lGLESv3 -static-libstdc++")
+  fi
+  core_make "$SRC_DIR/mupen64plus-nx" ${sys[@]+"${sys[@]}"} ${sw[@]+"${sw[@]}"} ${andr[@]+"${andr[@]}"}
   echo "$flags_want" > "$flags_mark"
   out="mupen64plus_next_libretro.$LIB_SUFFIX"
   [ "$PLATFORM" = ios ] && out="mupen64plus_next_libretro_ios.dylib"
