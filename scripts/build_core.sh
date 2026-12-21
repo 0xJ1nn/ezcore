@@ -233,7 +233,7 @@ build_advancebit() {
     cmake -S "$SRC_DIR/mgba-libretro" -B "$SRC_DIR/mgba-libretro/build-android" \
       -G Ninja -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
-      -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21 \
+      -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 \
       -DCMAKE_C_FLAGS="-Wno-error=implicit-function-declaration -Wno-error=int-conversion" \
       -DBUILD_LIBRETRO=ON -DBUILD_QT=OFF -DBUILD_SDL=OFF -DBUILD_SUITE=OFF \
       -DBUILD_TEST=OFF -DBUILD_PYTHON=OFF -DBUILD_EXAMPLE=OFF \
@@ -432,11 +432,12 @@ if needle in s:
     open(p, "w").write(s.replace(needle, '         "Interpreter"\n   },\n   {\n      "ppsspp_fast_memory",', 1))
 PY
   fi
-  # TARGET_ARCH=arm64 (macOS only): the Makefile misdetects arm64
-  # (contains "64") as x86_64 and injects -msse/-msse2. Override wins.
+  # TARGET_ARCH=arm64: the Makefile misdetects arm64 (contains "64") as
+  # x86_64 and injects -msse/-msse2. Override wins. Android is arm64 too.
   extra=""
   case "$PLATFORM" in
     macos|ios) extra="TARGET_ARCH=arm64" ;;
+    android) extra="TARGET_ARCH=arm64 platform=unix-gles" ;;
   esac
   # shellcheck disable=SC2086
   core_make "$SRC_DIR/ppsspp/libretro" $extra
@@ -629,7 +630,7 @@ build_dreamarc() {
     # The toolchain file is what defines ANDROID, which selects the GLES
     # sources and the static C++ runtime here.
     rm -rf "$SRC_DIR/flycast/build-$PLATFORM-$ARCH"
-    extra="-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21 -DUSE_GLES=ON -DUSE_VULKAN=OFF"
+    extra="-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DUSE_GLES=ON -DUSE_VULKAN=OFF"
   fi
   if [ "$PLATFORM" = ios ]; then
     # Without CMAKE_SYSTEM_NAME CMake uses the host macOS SDK and produces a
@@ -814,7 +815,7 @@ PY
     # the arm64 compiler rejects. The toolchain file sets
     # CMAKE_SYSTEM_PROCESSOR=aarch64, which selects the ARM64 path.
     rm -rf "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH"
-    extra="-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21 -DCMAKE_SYSTEM_PROCESSOR=aarch64"
+    extra="-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DCMAKE_SYSTEM_PROCESSOR=aarch64"
   fi
   # shellcheck disable=SC2086
   cmake -S "$SRC_DIR/dolphin-libretro" -B "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH" \
@@ -903,7 +904,7 @@ build_dualvu() {
     # and compile a desktop-only branch. Pointed at the NDK sysroot it is
     # not found, and the source falls back to its no-ICU stub.
     rm -rf "$SRC_DIR/play/build-libretro"
-    ioscmake="-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21 -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY"
+    ioscmake="-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY"
   fi
   # shellcheck disable=SC2086
   cmake -S "$SRC_DIR/play" -B "$SRC_DIR/play/build-libretro" \
