@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "ezcore_engine.h"
+#include "ezcore_path.h"
 #include "ezcore_runtime.h"
 
 typedef struct {
@@ -47,7 +48,7 @@ static int lr_open(ezh_engine *e, const char *core, const char *sys,
 static int lr_load_content(ezh_engine *e, const char *content, char *err,
                            size_t errlen) {
   libretro_engine *lr = (libretro_engine *)e;
-  FILE *f = fopen(content, "rb");
+  FILE *f = ezcore_fopen(content, "rb");
   uint8_t *data = NULL;
   long size = 0;
   if (f) {

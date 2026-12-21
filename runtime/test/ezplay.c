@@ -45,6 +45,7 @@
 
 #include "ezcore_runtime.h"
 #include "libretro.h"
+#include "ezcore_path.h"
 
 #define MAX_INPUTS 64
 #define MAX_CHECKPOINTS 512
@@ -592,7 +593,7 @@ static bool content_matches(const char *system, const char *content) {
 
 static bool parse_spec(const char *path, spec_t *sp, char *err, size_t errlen) {
   memset(sp, 0, sizeof(*sp));
-  FILE *f = fopen(path, "rb");
+  FILE *f = ezcore_fopen(path, "rb");
   if (!f) {
     snprintf(err, errlen, "cannot open spec '%s': %s", path, strerror(errno));
     return false;
@@ -1152,35 +1153,17 @@ typedef struct { unsigned char *data; size_t len; } memblob;
  * would only make the following comparison stricter. */
 static void remove_dir_contents(const char *dir) {
   if (!dir || !dir[0]) return;
-#ifdef _WIN32
-  char pattern[1200];
-  snprintf(pattern, sizeof(pattern), "%s\\*", dir);
-  WIN32_FIND_DATAA fd;
-  HANDLE h = FindFirstFileA(pattern, &fd);
-  if (h == INVALID_HANDLE_VALUE) return;
-  bool more = true;
-  while (more) {
-    if (strcmp(fd.cFileName, ".") && strcmp(fd.cFileName, "..")) {
-      char path[1200];
-      snprintf(path, sizeof(path), "%s\\%s", dir, fd.cFileName);
-      if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) RemoveDirectoryA(path);
-      else DeleteFileA(path);
-    }
-    more = FindNextFileA(h, &fd) != 0;
-  }
-  FindClose(h);
-#else
-  DIR *d = opendir(dir);
-  if (!d) return;
-  struct dirent *ent;
-  while ((ent = readdir(d)) != NULL) {
-    if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, "..")) continue;
+  ezcore_dir_iter *it = ezcore_dir_open(dir);
+  if (!it) return;
+  char name[300];
+  bool is_dir = false;
+  unsigned long long size = 0;
+  while (ezcore_dir_next(it, name, sizeof(name), &is_dir, &size)) {
     char path[1200];
-    snprintf(path, sizeof(path), "%s/%s", dir, ent->d_name);
-    remove(path);
+    ezcore_path_join(path, sizeof(path), dir, name);
+    ezcore_remove(path);
   }
-  closedir(d);
-#endif
+  ezcore_dir_close(it);
 }
 
 /* One 64-bit digest over every regular file in `dir`: each file's name,
@@ -1196,35 +1179,16 @@ static bool save_dir_digest(const char *dir, uint64_t *digest, size_t *bytes,
   *bytes = 0;
   *files = 0;
   if (!dir || !dir[0]) return false;
-#ifdef _WIN32
-  char pattern[1200];
-  snprintf(pattern, sizeof(pattern), "%s\\*", dir);
-  WIN32_FIND_DATAA fd;
-  HANDLE h = FindFirstFileA(pattern, &fd);
-  if (h == INVALID_HANDLE_VALUE) return false;
-  bool more = true;
-  while (more) {
-    const char *name = fd.cFileName;
-    bool is_dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-    uint64_t size = ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
-#else
-  DIR *d = opendir(dir);
-  if (!d) return false;
-  struct dirent *ent;
-  while ((ent = readdir(d)) != NULL) {
-    const char *name = ent->d_name;
-    if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
-    char full[1200];
-    struct stat st;
-    int m = snprintf(full, sizeof(full), "%s/%s", dir, name);
-    bool is_dir = m <= 0 || (size_t)m >= sizeof(full) || stat(full, &st) != 0 ||
-                  !S_ISREG(st.st_mode);
-    uint64_t size = is_dir ? 0 : (uint64_t)st.st_size;
-#endif
+  ezcore_dir_iter *it = ezcore_dir_open(dir);
+  if (!it) return false;
+  char name[300];
+  bool is_dir = false;
+  unsigned long long size = 0;
+  while (ezcore_dir_next(it, name, sizeof(name), &is_dir, &size)) {
     if (!is_dir) {
       char path[1200];
-      int m = snprintf(path, sizeof(path), "%s/%s", dir, name);
-      FILE *f = (m > 0 && (size_t)m < sizeof(path)) ? fopen(path, "rb") : NULL;
+      ezcore_path_join(path, sizeof(path), dir, name);
+      FILE *f = ezcore_fopen(path, "rb");
       if (f) {
         for (const char *c = name; *c; c++)
           *digest = (*digest ^ (unsigned char)*c) * 0x100000001b3ull;
@@ -1245,17 +1209,8 @@ static bool save_dir_digest(const char *dir, uint64_t *digest, size_t *bytes,
         }
       }
     }
-#ifdef _WIN32
-    more = FindNextFileA(h, &fd) != 0;
-#else
-    continue;
-#endif
   }
-#ifdef _WIN32
-  FindClose(h);
-#else
-  closedir(d);
-#endif
+  ezcore_dir_close(it);
   return *files > 0;
 }
 
@@ -1881,6 +1836,10 @@ static void usage(void) {
 int main(int argc, char **argv) {
   const char *core = NULL, *content = NULL, *sysdir = NULL, *savedir = NULL,
              *specpath = NULL, *cheat = NULL, *load_path = NULL;
+  /* On Windows wmain (at the end of this file) converts the wide command
+   * line to UTF-8 first, so every path below is UTF-8 like the rest of the
+   * runtime's inputs; the CRT's own argv would be in the ANSI code page and
+   * a folder named 日本語 could not be opened at all. */
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--core") && i + 1 < argc) core = argv[++i];
     else if (!strcmp(argv[i], "--content") && i + 1 < argc) content = argv[++i];
@@ -1931,7 +1890,7 @@ int main(int argc, char **argv) {
     return 12;
   }
 
-  FILE *f = fopen(content, "rb");
+  FILE *f = ezcore_fopen(content, "rb");
   if (!f) {
     fprintf(stderr, "ezplay: cannot open content '%s': %s\n", content, strerror(errno));
     return 1;
@@ -2022,3 +1981,27 @@ int main(int argc, char **argv) {
   return code;
 #endif
 }
+
+/* Windows entry point: the CRT's main() would receive the command line in
+ * the ANSI code page, so a content folder named 日本語 would arrive as "???"
+ * and could never be opened. wmain gets it as UTF-16; every argument is
+ * converted to UTF-8 here and the rest of the program is unchanged. The
+ * conversion lives below main() so the POSIX build keeps its plain main(). */
+#if defined(_WIN32)
+int wmain(int argc, wchar_t **wargv) {
+  char **argv = (char **)calloc((size_t)argc + 1, sizeof(char *));
+  if (!argv) return 10;
+  for (int i = 0; i < argc; i++) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1, NULL, 0, NULL, NULL);
+    argv[i] = n > 0 ? (char *)malloc((size_t)n) : NULL;
+    if (!argv[i] ||
+        WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1, argv[i], n, NULL, NULL) <= 0) {
+      return 10;
+    }
+  }
+  int rc = main(argc, argv);
+  for (int i = 0; i < argc; i++) free(argv[i]);
+  free(argv);
+  return rc;
+}
+#endif
