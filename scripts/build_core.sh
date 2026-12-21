@@ -770,13 +770,13 @@ PY
     if grep -q "defined(TARGET_OS_MAC)" "$pngpriv" 2>/dev/null && ! grep -q "TARGET_OS_IPHONE" "$pngpriv" 2>/dev/null; then
       sed -i.bak 's/defined(TARGET_OS_MAC)/(defined(TARGET_OS_MAC) \&\& !defined(TARGET_OS_IPHONE))/g' "$pngpriv" && rm -f "$pngpriv.bak"
     fi
-    # Android ships no C++ runtime of its own: link it statically. In the
-    # environment, not on the make command line, which would replace the
-    # makefile's own $(LDFLAGS) (it assigns before appending -shared).
+    # Android ships no C++ runtime of its own: link it statically. The
+    # makefile assigns LDFLAGS itself (discarding the environment), so the
+    # value goes on the command line and repeats the unix branch's own flags.
     if [ "$PLATFORM" = android ]; then
-      LDFLAGS="-static-libstdc++" \
-        core_make "$SRC_DIR/scummvm/backends/platform/libretro" \
-          DEBUG_ALLOW_DIRTY_SUBMODULES=1
+      core_make "$SRC_DIR/scummvm/backends/platform/libretro" \
+        DEBUG_ALLOW_DIRTY_SUBMODULES=1 \
+        "LDFLAGS=-shared -Wl,--version-script=$SRC_DIR/scummvm/backends/platform/libretro/link.T -fPIC -static-libstdc++"
     else
       core_make "$SRC_DIR/scummvm/backends/platform/libretro" \
         DEBUG_ALLOW_DIRTY_SUBMODULES=1
