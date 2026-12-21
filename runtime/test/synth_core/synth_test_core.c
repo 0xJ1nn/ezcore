@@ -162,6 +162,45 @@ static retro_audio_sample_batch_t audio_batch_cb;
 static retro_input_poll_t        input_poll_cb;
 static retro_input_state_t       input_state_cb;
 
+#if defined(EZCORE_SYNTH_QUIRKS)
+/* What the core asked for through SET_SERIALIZATION_QUIRKS, and what the
+ * frontend kept. The ask includes flags no disk-writing host can honour
+ * (single-session, endian- and platform-dependent), so a frontend that
+ * echoes them back unchanged is wrong and this fixture makes that visible:
+ * ezcore_serialization_flags must report only the kept ones. */
+static uint64_t g_quirks_kept;
+static bool g_quirks_answered;
+/* The context the frontend says the state is taken in. A frontend that
+ * declines leaves this at a value a correct answer never produces. */
+static int g_savestate_context = -1;
+#endif
+
+#if defined(EZCORE_SYNTH_FILE_SAVE)
+    /* A core that saves by file, like the SNES one: no SAVE_RAM region at all,
+     * just <save dir>/<content>.srm written in retro_unload_game. The file is
+     * 64 bytes of a pattern derived from two numbers -- the frames this
+     * session ran, and whether a save was present at load -- so the test can
+     * tell a restored session from a fresh one and a replayed session from a
+     * different one by the content alone. */
+static char g_file_save_path[1200];
+static unsigned g_file_save_written;
+static bool g_file_save_loaded;
+#define FILE_SAVE_LOADED_BIT (1u << 20)
+/* The save file's shape: "EZFS", the count, the count's complement, then a
+ * pattern of it. The complement makes a truncated or stale file detectable,
+ * which is what a real core's header does for its SRAM. */
+static void file_save_derive(unsigned char *buf, size_t len, unsigned seed) {
+    if (len < 12) return;
+    memcpy(buf, "EZFS", 4);
+    for (int i = 0; i < 4; i++) {
+        buf[4 + i] = (unsigned char)(seed >> (8 * i));
+        buf[8 + i] = (unsigned char)(~seed >> (8 * i));
+    }
+    for (size_t i = 12; i < len; i++)
+        buf[i] = (unsigned char)((seed * 31u + i * 7u) & 0xFF);
+}
+#endif
+
 void retro_init(void) {
     g_cheat_reset_seen = false;
     g_cheat_set_seen = false;
@@ -211,6 +250,25 @@ void retro_set_environment(retro_environment_t cb) {
         enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
         env_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt);
     }
+#if defined(EZCORE_SYNTH_QUIRKS)
+    /* Announce quirks the way a core with a threaded emulator does: it wants
+     * the frontend to know that a state is only good for this session, on
+     * this endianness and platform, and that its size can change -- plus two
+     * flags any host can keep. The frontend must clear the three it cannot
+     * honour and keep the rest, in the same buffer it was handed. */
+    if (env_cb) {
+        uint64_t want = RETRO_SERIALIZATION_QUIRK_INCOMPLETE |
+                        RETRO_SERIALIZATION_QUIRK_MUST_INITIALIZE |
+                        RETRO_SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE |
+                        RETRO_SERIALIZATION_QUIRK_SINGLE_SESSION |
+                        RETRO_SERIALIZATION_QUIRK_ENDIAN_DEPENDENT |
+                        RETRO_SERIALIZATION_QUIRK_PLATFORM_DEPENDENT;
+        if (env_cb(RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS, &want)) {
+            g_quirks_kept = want;
+            g_quirks_answered = true;
+        }
+    }
+#endif
 #if defined(EZCORE_SYNTH_OPTION_TINT) || defined(EZCORE_SYNTH_OPTION_CACHED) || \
     defined(EZCORE_SYNTH_NONDETERMINISTIC)
     /* One boolean option whose value tints every frame, so a frontend that
@@ -298,6 +356,41 @@ bool retro_load_game(const struct retro_game_info *game) {
     g_state.audio_sample_counter = 0;
     g_cheat_reset_seen = false;
     g_cheat_set_seen = false;
+#if defined(EZCORE_SYNTH_QUIRKS)
+    /* Ask what the frontend will do with the state before taking one. A host
+     * that declines leaves -1, which is not a valid context. */
+    if (env_cb) {
+        int context = -1;
+        if (env_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context))
+            g_savestate_context = context;
+    }
+#endif
+#if defined(EZCORE_SYNTH_FILE_SAVE)
+    /* No SAVE_RAM at all: the save is a file in the save directory, named
+     * after the content. Read it now, as a real core loads its SRAM with the
+     * cart, and write it back on unload. */
+    g_file_save_written = 0;
+    g_file_save_loaded = 0;
+    g_file_save_path[0] = '\0';
+    if (env_cb && game && game->path) {
+        const char *save_dir = NULL;
+        if (env_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &save_dir) && save_dir) {
+            const char *base = strrchr(game->path, '/');
+            base = base ? base + 1 : game->path;
+            snprintf(g_file_save_path, sizeof(g_file_save_path), "%s/%s.srm",
+                     save_dir, base);
+            FILE *sf = fopen(g_file_save_path, "rb");
+            if (sf) {
+                unsigned char buf[64];
+                size_t got = fread(buf, 1, sizeof(buf), sf);
+                fclose(sf);
+                /* Only our own shape counts: a short or foreign file is
+                 * ignored, as a real core ignores a wrong-sized srm. */
+                if (got == sizeof(buf)) g_file_save_loaded = 1;
+            }
+        }
+    }
+#endif
 #if defined(EZCORE_SYNTH_REQUIRE_DIR)
     g_dir_ready = false;
     if (game && game->path && game->path[0]) {
@@ -348,6 +441,18 @@ bool retro_load_game(const struct retro_game_info *game) {
 }
 
 void retro_unload_game(void) {
+#if defined(EZCORE_SYNTH_FILE_SAVE)
+    /* The file-based save, flushed at unload like a cart's SRAM. */
+    if (g_file_save_path[0] && g_file_save_written) {
+        unsigned char buf[64];
+        file_save_derive(buf, sizeof(buf), g_file_save_written);
+        FILE *f = fopen(g_file_save_path, "wb");
+        if (f) {
+            fwrite(buf, 1, sizeof(buf), f);
+            fclose(f);
+        }
+    }
+#endif
 #if defined(EZCORE_SYNTH_LEGACY_SRAM_INPUT)
     const char *save_dir = NULL;
     if (env_cb && env_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &save_dir) &&
@@ -366,6 +471,19 @@ void retro_unload_game(void) {
 unsigned retro_get_region(void) { return RETRO_REGION_NTSC; }
 
 void *retro_get_memory_data(unsigned id) {
+#if defined(EZCORE_SYNTH_QUIRKS)
+    /* The save-state answers, readable by the test through the memory API:
+     * the context the frontend reported, the quirks it kept, and whether it
+     * answered the quirks call at all. A frontend that answers correctly
+     * leaves NORMAL (0) here; a declined call leaves -1. */
+    static int32_t probe[3];
+    if (id == RETRO_MEMORY_SYSTEM_RAM) {
+        probe[0] = (int32_t)g_savestate_context;
+        probe[1] = (int32_t)g_quirks_kept;
+        probe[2] = g_quirks_answered ? 1 : 0;
+        return probe;
+    }
+#endif
 #if defined(EZCORE_SYNTH_LEGACY_SRAM)
     if (id == RETRO_MEMORY_SAVE_RAM) return g_legacy_sram;
 #else
@@ -374,6 +492,9 @@ void *retro_get_memory_data(unsigned id) {
     return NULL;
 }
 size_t retro_get_memory_size(unsigned id) {
+#if defined(EZCORE_SYNTH_QUIRKS)
+    if (id == RETRO_MEMORY_SYSTEM_RAM) return 3 * sizeof(int32_t);
+#endif
 #if defined(EZCORE_SYNTH_LEGACY_SRAM)
     if (id == RETRO_MEMORY_SAVE_RAM) return sizeof(g_legacy_sram);
 #else
@@ -435,6 +556,14 @@ void retro_run(void) {
 
 #if defined(EZCORE_SYNTH_LEGACY_SRAM_INPUT)
     if (g_state.button_state) g_legacy_sram[0] = 0x5A;
+#endif
+
+#if defined(EZCORE_SYNTH_FILE_SAVE)
+    /* Count the frames this session ran into the save, with one high bit when
+     * a save was present at load. A restored session therefore writes a
+     * different file from a fresh one that ran the same frames. */
+    g_file_save_written = g_state.frame_counter + 1 +
+                          (g_file_save_loaded ? FILE_SAVE_LOADED_BIT : 0u);
 #endif
 
 #if defined(EZCORE_SYNTH_WRITE_DIRS)
