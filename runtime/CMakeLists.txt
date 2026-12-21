@@ -1090,6 +1090,11 @@ if(APPLE)
 elseif(UNIX)
   target_link_options(ezplay PRIVATE "LINKER:-rpath,$ORIGIN")
 endif()
+if(MINGW)
+  # ezplay's Windows entry point is wmain (UTF-8 arguments from the wide
+  # command line); MinGW's default startup calls main instead.
+  target_link_options(ezplay PRIVATE -municode)
+endif()
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/ezplay-system"
                     "${CMAKE_CURRENT_BINARY_DIR}/ezplay-save")
 # The app's self-check reads its plan and synthetic fixture from the harness
@@ -1211,7 +1216,7 @@ add_executable(ezcore_core_host
   host/ezcore_engine_synthetic.c
 )
 target_link_libraries(ezcore_core_host PRIVATE ezcore_runtime)
-target_include_directories(ezcore_core_host PRIVATE include host)
+target_include_directories(ezcore_core_host PRIVATE include host src)
 # Finds libezcore_runtime beside itself, in the build tree and in a release
 # bundle alike (release.sh ships the two side by side).
 if(APPLE)
