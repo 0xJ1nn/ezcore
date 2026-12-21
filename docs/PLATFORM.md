@@ -78,19 +78,23 @@ it.
 **The keystone gap (verified 2026-09-26; count re-verified 2026-11-25 — 102 was
 the number of unique `RETRO_ENVIRONMENT_*` defines in the vendored
 `runtime/external/libretro-common/include/libretro.h` at the last recorded
-check):** `env_cb` implements **23 of the 104** `RETRO_ENVIRONMENT_*` commands;
+check):** `env_cb` implements **28 of the 104** `RETRO_ENVIRONMENT_*` commands;
 everything else hits `default: return false` (`runtime/src/runtime.c:197`).
 Still unimplemented and relevant here: `GET_RUMBLE_INTERFACE`,
-`SET_GEOMETRY`, `SET_SYSTEM_AV_INFO`, `SET_PERFORMANCE_LEVEL`,
-`GET_LANGUAGE`, `SET_VARIABLES` (legacy options) and disk control. Landed
-since the previous revision of this file, and no longer "unimplemented":
-`SET_CORE_OPTIONS_V2*` (both v2 and intl variants), `SET_INPUT_DESCRIPTORS`,
-`SET_CONTROLLER_INFO`, and `SET_MEMORY_MAPS` (PRs #45/#48/#50); the GPU
-negotiation set `SET_HW_RENDER`, `GET_PREFERRED_HW_RENDER`,
-`GET_HW_RENDER_INTERFACE`, `SET_PROC_ADDRESS_CALLBACK` (#88); and
-`GET_VARIABLE` / `GET_VARIABLE_UPDATE`, without which no option value ever
-reached a core (#89); and `SET_KEYBOARD_CALLBACK` / `GET_INPUT_BITMASKS` with the P3 input
-devices (analog, mouse, keyboard, pointer). This single fact is why `MATRIX.md`
+`SET_PERFORMANCE_LEVEL`, `GET_LANGUAGE`, `SET_VARIABLES` (legacy options) and
+disk control. Landed since the previous revision of this file, and no longer
+"unimplemented": `SET_CORE_OPTIONS_V2*` (both v2 and intl variants),
+`SET_INPUT_DESCRIPTORS`, `SET_CONTROLLER_INFO`, and `SET_MEMORY_MAPS`
+(PRs #45/#48/#50); the GPU negotiation set `SET_HW_RENDER`,
+`GET_PREFERRED_HW_RENDER`, `GET_HW_RENDER_INTERFACE`,
+`SET_PROC_ADDRESS_CALLBACK` (#88); `GET_VARIABLE` / `GET_VARIABLE_UPDATE`,
+without which no option value ever reached a core (#89);
+`SET_KEYBOARD_CALLBACK` / `GET_INPUT_BITMASKS` with the P3 input
+devices (analog, mouse, keyboard, pointer); and the AV-change set
+`SET_GEOMETRY`, `SET_SYSTEM_AV_INFO`, `SET_ROTATION`, `GET_OVERSCAN` and
+`GET_TARGET_REFRESH_RATE`, so a core that switches resolution, aspect, frame
+rate or orientation mid-session is followed instead of ignored. This single
+fact is why `MATRIX.md`
 records PS2, N64, GameCube, Wii, Dreamcast and PC-architecture cores as
 frame-unverified.
 
