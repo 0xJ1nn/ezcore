@@ -834,7 +834,23 @@ PY
     # the arm64 compiler rejects. The toolchain file sets
     # CMAKE_SYSTEM_PROCESSOR=aarch64, which selects the ARM64 path.
     rm -rf "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH"
-    extra="-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DCMAKE_SYSTEM_PROCESSOR=aarch64"
+    # Two upstream headers hold a unique_ptr whose type they only
+    # forward-declare (BlobReader in VolumeWad.h, PCAP in
+    # DSPCaptureLogger.h); libc++ rejects the destructor instantiation
+    # (incomplete type) where the macOS libstdc++ build accepted it. Shim
+    # headers earlier on the include path pull in the definition and then
+    # the real header with include_next -- generated files in the build
+    # tree, not upstream edits. -include cannot be used: it runs in CMake's
+    # compiler check, before the project include paths exist. -iquote, not
+    # -I: a quoted include searches -iquote dirs before any -I dir, whatever
+    # their order on the command line (CMake puts the project includes first).
+    local shim="$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH/shim"
+    mkdir -p "$shim/DiscIO" "$shim/Core/DSP"
+    printf '%s\n' '#pragma once' '#include "DiscIO/Blob.h"' \
+      '#include_next "DiscIO/VolumeWad.h"' > "$shim/DiscIO/VolumeWad.h"
+    printf '%s\n' '#pragma once' '#include "Common/PcapFile.h"' \
+      '#include_next "Core/DSP/DSPCaptureLogger.h"' > "$shim/Core/DSP/DSPCaptureLogger.h"
+    extra="-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DCMAKE_SYSTEM_PROCESSOR=aarch64 -DCMAKE_CXX_FLAGS=-iquote$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH/shim"
   fi
   # shellcheck disable=SC2086
   cmake -S "$SRC_DIR/dolphin-libretro" -B "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH" \
@@ -842,6 +858,8 @@ PY
   cmake --build "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH" -j"$JOBS"
   out="dolphin_libretro.$LIB_SUFFIX"
   [ "$PLATFORM" = ios ] && out="dolphin_libretro_ios.dylib"
+  # The Android build appends upstream's SUFFIX (_android.so).
+  [ "$PLATFORM" = android ] && out="dolphin_libretro_android.$LIB_SUFFIX"
   [ -f "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH/$out" ] || out="dolphin_libretro.$LIB_SUFFIX"
   stage powercube "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH/$out"
   stage_system_data powercube "$SRC_DIR/dolphin-libretro/Data/Sys" dolphin-emu/Sys
