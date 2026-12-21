@@ -435,6 +435,57 @@ build_geometry1() {
   stage geometry1 "$SRC_DIR/swanstation/swanstation_libretro.$LIB_SUFFIX"
 }
 
+# FFmpeg static libraries for a MinGW Windows x64 link, built from the FFmpeg
+# source the ppsspp tree already carries (a submodule) with the feature lists
+# its own linux_x86-64.sh asks for. The tree's prebuilt Windows import
+# libraries are MSVC archives, which lld cannot link against the MinGW
+# runtime. Out-of-tree, into a prefix outside any core checkout: core_reset
+# cleans the checkout, the reuse survives. Returns 2 when the source tree has
+# no FFmpeg (submodules not fetched).
+build_ppsspp_ffmpeg_mingw() { # ffmpeg-src-dir prefix
+  local src="$1" prefix="$2"
+  [ -f "$src/configure" ] || return 2
+  # Already built: the prefix holds one core's worth of static libraries, and
+  # a rebuild would only re-run configure over them.
+  [ -f "$prefix/lib/libavcodec.a" ] && return 0
+  local jobs="${JOBS:-4}"
+  mkdir -p "$prefix/build"
+  (
+    cd "$prefix/build"
+    "$src/configure" --prefix="$prefix" --arch=x86_64 --target-os=mingw32 \
+      --cross-prefix=x86_64-w64-mingw32- --enable-cross-compile \
+      --cc="$REAL_CC" --cxx="$REAL_CXX" \
+      --disable-shared --enable-static \
+      --disable-avdevice --disable-filters --disable-programs \
+      --disable-network --disable-avfilter --disable-postproc \
+      --disable-encoders --disable-doc --disable-ffplay --disable-ffprobe \
+      --disable-ffserver --disable-ffmpeg --disable-everything \
+      --enable-decoder=h264 --enable-decoder=mpeg4 --enable-decoder=h263 \
+      --enable-decoder=h263p --enable-decoder=mpeg2video \
+      --enable-decoder=mjpeg --enable-decoder=mjpegb \
+      --enable-decoder=aac --enable-decoder=aac_latm \
+      --enable-decoder=atrac3 --enable-decoder=atrac3p \
+      --enable-decoder=mp3 --enable-decoder=pcm_s16le \
+      --enable-decoder=pcm_s8 \
+      --enable-demuxer=h264 --enable-demuxer=h263 --enable-demuxer=m4v \
+      --enable-demuxer=mpegps --enable-demuxer=mpegvideo \
+      --enable-demuxer=avi --enable-demuxer=mp3 --enable-demuxer=aac \
+      --enable-demuxer=pmp --enable-demuxer=oma \
+      --enable-demuxer=pcm_s16le --enable-demuxer=pcm_s8 \
+      --enable-demuxer=wav \
+      --enable-encoder=ffv1 --enable-encoder=huffyuv \
+      --enable-encoder=mpeg4 --enable-encoder=pcm_s16le \
+      --enable-muxer=avi \
+      --enable-parser=h264 --enable-parser=mpeg4video \
+      --enable-parser=mpegvideo --enable-parser=aac \
+      --enable-parser=aac_latm --enable-parser=mpegaudio \
+      --enable-protocol=file --enable-pic --disable-yasm \
+      --extra-cflags="-D__STDC_CONSTANT_MACROS -O2"
+    make -j"$jobs"
+    make install
+  )
+}
+
 build_portcomp() {
   clone https://github.com/hrydgard/ppsspp.git "$SRC_DIR/ppsspp"
   core_reset "$SRC_DIR/ppsspp"
@@ -584,13 +635,24 @@ PY
     for cap in "${caps[@]}"; do
       printf '#include <%s.h>\n' "$(echo "$cap" | tr 'A-Z' 'a-z')" > "$shim/$cap.h"
     done
-    # The prebuilt FFmpeg import libraries are MSVC archives, which lld cannot
-    # link against the MinGW runtime, so the libretro Windows branch's
-    # unconditional FFMPEGLDFLAGS is emptied; only the optional AVI recording
-    # is left out.
+    # The prebuilt FFmpeg import libraries the libretro Windows branch names
+    # are MSVC archives, which lld cannot link against the MinGW runtime, so
+    # FFmpeg is built for MinGW from the tree's own FFmpeg source instead (once
+    # per prefix; the configure/make is a no-op when nothing changed) and the
+    # branch's FFMPEGINCFLAGS/FFMPEGLDFLAGS point at it. A tree without that
+    # submodule keeps the old empty flags: the link then fails on the FFmpeg
+    # symbols instead of silently building a core without media decoding.
+    local ffprefix="$HOME/.cache/ezcore-work/ffmpeg-win/ppsspp"
+    local ffsrc="$SRC_DIR/ppsspp/ffmpeg"
+    local ffargs=() ffld="" ffinc=""
+    if [ -f "$ffsrc/configure" ] && build_ppsspp_ffmpeg_mingw "$ffsrc" "$ffprefix"; then
+      ffinc="-I$ffprefix/include"
+      ffld="-L$ffprefix/lib -lavformat -lavcodec -lavutil -lswresample -lswscale"
+    fi
     extra=("CC=$REAL_CC -I$shim -Wno-incompatible-function-pointer-types"
            "CXX=$REAL_CXX -I$shim"
-           "LD=bash $ROOT/scripts/win-wrappers/cc --cxx" "FFMPEGLDFLAGS=")
+           "LD=bash $ROOT/scripts/win-wrappers/cc --cxx"
+           "FFMPEGINCFLAGS=$ffinc" "FFMPEGLDFLAGS=$ffld")
   fi
   core_make "$SRC_DIR/ppsspp/libretro" ${extra[@]+"${extra[@]}"}
   out="ppsspp_libretro.$LIB_SUFFIX"
