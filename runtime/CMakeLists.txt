@@ -936,6 +936,28 @@ add_dependencies(test_input_devices synth_input_libretro)
 add_test(NAME input_devices
   COMMAND test_input_devices $<TARGET_FILE:synth_input_libretro>)
 
+# A core publishing several device types per port records which device the
+# host selects; the runtime must forward the app's choice to it.
+add_library(synth_controller_info_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_controller_info_libretro PRIVATE
+  EZCORE_SYNTH_CONTROLLER_INFO
+)
+target_include_directories(synth_controller_info_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_controller_info_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+add_executable(test_controller_ports test/test_controller_ports.c)
+target_link_libraries(test_controller_ports PRIVATE ezcore_runtime)
+target_include_directories(test_controller_ports PRIVATE include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE})
+add_dependencies(test_controller_ports synth_controller_info_libretro)
+add_test(NAME controller_ports
+  COMMAND test_controller_ports $<TARGET_FILE:synth_controller_info_libretro>)
+
 # Regression: an option value the host sets must reach the core through
 # GET_VARIABLE, with GET_VARIABLE_UPDATE raised exactly once per change.
 add_executable(test_core_variables test/test_core_variables.c)

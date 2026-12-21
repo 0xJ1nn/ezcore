@@ -476,6 +476,24 @@ bool ezcore_get_controller_port_type(ezcore_session *s, unsigned port,
                                      unsigned type_index, unsigned *id,
                                      const char **description);
 
+/* Selects the device a port is treated as, exactly as libretro's
+ * retro_set_controller_device does: [device] is a type id the core listed for
+ * [port] through SET_CONTROLLER_INFO (RETRO_DEVICE_JOYPAD, a RETRO_DEVICE_*
+ * class or a RETRO_DEVICE_SUBCLASS of one). The runtime forwards it to the
+ * core's retro_set_controller_port_device when the core exports it, so a
+ * light gun, paddle, mouse or analog pad the core publishes can actually be
+ * chosen. Ports 0..3 are kept; the call returns false for another port, for a
+ * NULL session and for a core without the entry point. Call it after
+ * ezcore_load_game: a core sets its defaults while loading and would
+ * overwrite an earlier choice. */
+bool ezcore_set_controller_port_device(ezcore_session *s, unsigned port,
+                                       unsigned device);
+
+/* The device last selected for [port], or RETRO_DEVICE_NONE (0) when none was
+ * selected yet, or for an out-of-range port or a NULL session. After a game
+ * loads, a port with no selection runs as RETRO_DEVICE_JOYPAD. */
+unsigned ezcore_get_controller_port_device(ezcore_session *s, unsigned port);
+
 /* Number of memory-map descriptors registered via
  * RETRO_ENVIRONMENT_SET_MEMORY_MAPS.  Returns 0 when none or
  * the session is invalid. */

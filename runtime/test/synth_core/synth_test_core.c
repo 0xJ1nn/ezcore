@@ -397,6 +397,29 @@ bool retro_set_pixel_format(unsigned fmt) {
     return true;
 }
 
+#if defined(EZCORE_SYNTH_CONTROLLER_INFO)
+/* EZCORE_SYNTH_CONTROLLER_INFO publishes two ports with several devices each
+ * and records what the host selects through retro_set_controller_port_device,
+ * so a test proves a published device type can actually be chosen. */
+static unsigned g_port_device[4];
+static unsigned g_port_echo;
+static bool g_loaded_once;
+static struct retro_controller_description g_port0_types[] = {
+    {"Joypad", RETRO_DEVICE_JOYPAD},
+    {"Paddle", RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_ANALOG, 1)},
+    {"Light Gun", RETRO_DEVICE_LIGHTGUN},
+};
+static struct retro_controller_description g_port1_types[] = {
+    {"Joypad", RETRO_DEVICE_JOYPAD},
+    {"Mouse", RETRO_DEVICE_MOUSE},
+};
+static struct retro_controller_info g_port_infos[] = {
+    {g_port0_types, 3},
+    {g_port1_types, 2},
+    {NULL, 0},
+};
+#endif
+
 void retro_set_environment(retro_environment_t cb) {
     env_cb = cb;
     /* Request XRGB8888 format from the host */
@@ -404,6 +427,10 @@ void retro_set_environment(retro_environment_t cb) {
         enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
         env_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt);
     }
+#if defined(EZCORE_SYNTH_CONTROLLER_INFO)
+    if (env_cb)
+        env_cb(RETRO_ENVIRONMENT_SET_CONTROLLER_INFO, (void *)g_port_infos);
+#endif
 #if defined(EZCORE_SYNTH_QUIRKS)
     /* Announce quirks the way a core with a threaded emulator does: it wants
      * the frontend to know that a state is only good for this session, on
@@ -467,6 +494,13 @@ void retro_set_input_poll(retro_input_poll_t cb) { input_poll_cb = cb; }
 void retro_set_input_state(retro_input_state_t cb) { input_state_cb = cb; }
 
 bool retro_load_game(const struct retro_game_info *game) {
+#if defined(EZCORE_SYNTH_CONTROLLER_INFO)
+    /* A loaded console starts with its default devices; the host must send
+     * the app's choice again after the load for it to take effect. */
+    memset(g_port_device, 0, sizeof(g_port_device));
+    g_port_echo = 0;
+    g_loaded_once = true;
+#endif
 #if defined(EZCORE_SYNTH_THROTTLE)
     /* The identity questions a game asks while loading, once each. */
     ask_identity();
@@ -887,6 +921,14 @@ void retro_run(void) {
     uint8_t btn_lo = (uint8_t)(g_state.button_state & 0x00FF);
     int16_t sample = (int16_t)(0x1000 ^ btn_lo);
 #endif
+#if defined(EZCORE_SYNTH_CONTROLLER_INFO)
+    /* The device retro_set_controller_port_device last gave each port, one
+     * port per sample, so a host test reads the whole port set from audio.
+     * g_port_echo counts frames since load, independent of the game-visible
+     * frame counter, so the first frame after load echoes port 0. */
+    sample = (int16_t)(0x2000 + (g_port_device[g_port_echo % 4] & 0xFF));
+    g_port_echo++;
+#endif
 
 #if defined(EZCORE_SYNTH_AUDIO_HEAD_ONLY)
     /* Frames 0..45 only: the play spec's last event releases at frame 46.
@@ -991,5 +1033,16 @@ void retro_cheat_set(unsigned index, bool enabled, const char *code) {
 #endif
 
 void retro_set_controller_port_device(unsigned port, unsigned device) {
+#if defined(EZCORE_SYNTH_CONTROLLER_INFO)
+    /* A fresh load starts its ports at the libretro default, the way a real
+     * core resets its console in retro_load_game, so a device set before the
+     * load is only still in effect if the host sends it again afterwards. */
+    if (g_loaded_once) {
+        if (port < 4) g_port_device[port] = device;
+        return;
+    }
     (void)port; (void)device;
+#else
+    (void)port; (void)device;
+#endif
 }
