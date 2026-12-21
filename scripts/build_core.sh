@@ -905,6 +905,51 @@ build_dreamarc() {
     extra="-DIOS=ON -DUSE_GLES=ON -DUSE_VULKAN=OFF -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=$IOSSDK -DCMAKE_OSX_DEPLOYMENT_TARGET=$IOS_MINOS -DCMAKE_OSX_ARCHITECTURES=arm64"
     rm -rf "$SRC_DIR/flycast/build-$PLATFORM-$ARCH"
   fi
+  if [ "$PLATFORM" = windows ]; then
+    # CMAKE_SYSTEM_NAME makes the target Windows even on a Linux host (where
+    # CMake would otherwise configure a Linux build with the host compiler
+    # and its libzip type-size probes). The compiler is named explicitly
+    # because this recipe's CC is the shared-link wrapper (`bash <script>`),
+    # which CMake cannot use as an executable.
+    local cc="$REAL_CC" cxx="$REAL_CXX"
+    # CMake needs a Windows path it can stat; only a Windows shell has
+    # cygpath at all (a Linux cross build passes the POSIX paths through).
+    if command -v cygpath >/dev/null 2>&1; then
+      cc="$(cygpath -w "$REAL_CC")"
+      cxx="$(cygpath -w "$REAL_CXX")"
+    fi
+    extra="-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCMAKE_C_COMPILER=$cc -DCMAKE_CXX_COMPILER=$cxx"
+    if command -v x86_64-w64-mingw32-windres >/dev/null 2>&1; then
+      extra="$extra -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres"
+    fi
+    # A fresh configure: a build directory configured for another target
+    # keeps its cached compiler and never re-probes.
+    rm -rf "$SRC_DIR/flycast/build-$PLATFORM-$ARCH"
+    if [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ]; then
+      # The find root is the MinGW sysroot next to the cross compiler, so
+      # the probes cannot pick this Linux host's headers and libraries, and
+      # pkg-config answers for the target too.
+      local mingw_root
+      mingw_root="$(cd "$(dirname "$(command -v x86_64-w64-mingw32-gcc)")/.." && pwd)/x86_64-w64-mingw32"
+      extra="$extra -DCMAKE_FIND_ROOT_PATH=$mingw_root -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY"
+      # OpenMP is dropped: llvm-mingw ships libomp only as a DLL import
+      # library, and the core links -static, so -lomp cannot resolve. The
+      # win32 link then also loses the -lpthread that flycast adds inside its
+      # OpenMP branch, while asio still calls pthread_* (MinGW's winpthreads
+      # header is in the sysroot): name it in the trailing standard libraries
+      # so it comes after the objects, and -static picks libwinpthread.a.
+      extra="$extra -DUSE_OPENMP=OFF -DCMAKE_CXX_STANDARD_LIBRARIES=-lpthread"
+      # The core's own link line is a plain CMake shared link, so it does not
+      # pass through the win-wrappers/cc that makes every other Windows core
+      # -static: without this the DLL imports libc++.dll, libunwind.dll and
+      # libwinpthread-1.dll, which nothing ships for Windows. CMake seeds the
+      # shared-linker flags from the LDFLAGS environment, and flycast appends
+      # -Wl,--no-undefined to that value rather than replacing it.
+      export LDFLAGS="${LDFLAGS:-} -static"
+      export PKG_CONFIG_LIBDIR="$(mktemp -d)"
+      trap 'rm -rf "$PKG_CONFIG_LIBDIR"' EXIT
+    fi
+  fi
   # shellcheck disable=SC2086
   cmake -S "$SRC_DIR/flycast" -B "$SRC_DIR/flycast/build-$PLATFORM-$ARCH" \
     -G Ninja -DCMAKE_BUILD_TYPE=Release -DLIBRETRO=ON $extra
