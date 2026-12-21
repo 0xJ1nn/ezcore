@@ -43,6 +43,11 @@ String? bridgeLib() =>
 /// Path to the built synthetic test core, if present.
 String? synthLib() => _join(runtimeBuildDir(), 'libsynth_libretro.$hostLibExt');
 
+/// Path to the synthetic core that publishes controller device types per port
+/// and records the device the host selects, if present.
+String? synthControllerInfoLib() =>
+    _join(runtimeBuildDir(), 'libsynth_controller_info_libretro.$hostLibExt');
+
 /// Path to the built synthetic core that registers core options (P1b), if
 /// present. Registration happens on every load, so option tests do not
 /// depend on any real core's option set.

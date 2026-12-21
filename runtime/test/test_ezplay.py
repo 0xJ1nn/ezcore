@@ -137,7 +137,7 @@ class EzplayTest(unittest.TestCase):
         self.assertEqual(result["checks"]["min_colours"], "PASS")
         self.assertEqual(result["verdict"], "FAIL")
 
-    def _gate_result(self, core_name, checks, spec_frames=120):
+    def _gate_result(self, core_name, checks, spec_frames=120, extra=None):
         """Run ezplay with one gate enabled and return its JSON result."""
         core = build_dir() / f"lib{core_name}_libretro{lib_suffix()}"
         self.assertTrue(core.is_file(), f"build the {core_name} core: {core}")
@@ -154,6 +154,8 @@ class EzplayTest(unittest.TestCase):
                       {"at": 40, "press": ["start"], "hold": 6}],
             "checks": base,
         }
+        if extra:
+            spec.update(extra)
         with tempfile.TemporaryDirectory() as d:
             spec_path = Path(d) / "spec.json"
             spec_path.write_text(json.dumps(spec), encoding="utf-8")
@@ -223,6 +225,42 @@ class EzplayTest(unittest.TestCase):
         self.assertEqual(result["save_cycles"]["verdict"], "FAIL")
         self.assertGreater(result["save_cycles"]["mismatches"], 0)
         self.assertEqual(result["checks"]["save_cycles"], "FAIL")
+
+    def test_controller_devices_reach_the_core(self):
+        """A spec's device per port must be what the core runs that port as."""
+        paddle = (1 + 1) << 8 | 5  # RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_ANALOG, 1)
+        joypad_result = self._gate_result(
+            "synth_controller_info", {},
+            extra={"controller_devices": [1, 1, 1, 1]})[1]
+        other_result = self._gate_result(
+            "synth_controller_info", {},
+            extra={"controller_devices": {"0": paddle, "1": 2}})[1]
+        self.assertEqual(joypad_result["verdict"], "PASS")
+        self.assertEqual(other_result["verdict"], "PASS")
+        # The frame is what the core rendered, and it differs once the ports
+        # run as different devices (the fixture marks every frame with them).
+        self.assertNotEqual(joypad_result["frame_checkpoints"][0]["sha256"],
+                            other_result["frame_checkpoints"][0]["sha256"])
+
+    def test_controller_device_the_core_does_not_export_is_reported(self):
+        """A spec asking a device of a core without the setter must not pass."""
+        core = build_dir() / f"libsynth_no_port_device_libretro{lib_suffix()}"
+        self.assertTrue(core.is_file(), f"build the core: {core}")
+        spec = {"system": "synth", "frames": 30,
+                "controller_devices": [2, 0, 0, 0],
+                "checks": {"min_colours": 1}}
+        with tempfile.TemporaryDirectory() as d:
+            spec_path = Path(d) / "spec.json"
+            spec_path.write_text(json.dumps(spec), encoding="utf-8")
+            content = Path(d) / "fixture.synth"
+            content.write_text("Synthetic harness fixture. Not game content.\n",
+                               encoding="utf-8")
+            proc = subprocess.run(
+                [str(ezplay_bin()), "--core", str(core), "--content", str(content),
+                 "--system-dir", d, "--save-dir", d, "--spec", str(spec_path)],
+                capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 11)
+        self.assertIn("did not take device", proc.stderr)
 
     def test_unknown_check_key_is_refused(self):
         """A typo used to turn a gate into a silent PASS; it must be an error."""

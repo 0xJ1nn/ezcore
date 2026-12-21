@@ -7,6 +7,7 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A core's declared controller types can now be selected, not only listed: the runtime forwards each port's chosen device (light gun, paddle, mouse, analog pad, multitap or subclass) to the core after a game loads and whenever it changes, and a core that starts a port as 'none' finally gets the pad the game needs. The same choice is available from the play harness (a spec's `controller_devices`) and the ezview control channel (`port <1-4> <device>`). [ios, android, macos, linux, windows]
 - Three more cores build for Android arm64: the N64, PlayStation and DS cores (RCP64, Geometry1, DualScreen) now compile for arm64 with their fast recompilers instead of the build computer's x86 settings, so Android gains the three systems it was missing. Every Android core now carries its C++ runtime inside the library, so none of them asks for a `libc++_shared.so` that Android does not provide. [android]
 - The PS2 core builds for Android arm64 with its arm64 recompiler: the build no longer assumes an x86 host, and Android cores compile for API 24, the app's own minimum, so a function the app can use is no longer hidden at link time. [android]
 - The GameCube/Wii and PSP cores build for Android arm64 with their arm64 recompilers, and the PSP, GameCube/Wii, Dreamcast, PS2, DS and ScummVM recipes name their Android outputs so a finished build can be packaged. [android]

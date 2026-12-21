@@ -11,6 +11,7 @@ import 'test_paths.dart' as paths;
 void main() {
   final bridgeLib = paths.bridgeLib();
   final synthLib = paths.synthLib();
+  final synthControllerInfoLib = paths.synthControllerInfoLib();
 
   group('EzCoreRuntime native player capabilities', () {
     test(
@@ -163,6 +164,29 @@ void main() {
           final bd3 = ByteData.view(buf3);
           expect(bd3.getInt16(0, Endian.little), 0x1000,
               reason: 'audio sample should return to 0x1000 after clearButtons');
+        } finally {
+          rt.unload(session);
+        }
+      },
+    );
+
+    test(
+      'setControllerPortDevice reaches the core',
+      skip: (bridgeLib != null && synthControllerInfoLib != null)
+          ? null
+          : 'not built',
+      () {
+        final rt = EzCoreRuntime.load(runtimePath: bridgeLib!);
+        final session = rt.loadSession(synthControllerInfoLib!);
+        try {
+          expect(rt.init(session), isTrue);
+          expect(rt.controllerPortCount(session), 2);
+          expect(rt.loadGame(session, '/dev/null', Uint8List(0)), isTrue);
+          // The paddle subclass the fixture publishes on port 0.
+          const paddle = (1 + 1) << 8 | 5;
+          expect(rt.setControllerPortDevice(session, 0, paddle), isTrue);
+          // An out-of-range port is refused by the runtime.
+          expect(rt.setControllerPortDevice(session, 4, paddle), isFalse);
         } finally {
           rt.unload(session);
         }

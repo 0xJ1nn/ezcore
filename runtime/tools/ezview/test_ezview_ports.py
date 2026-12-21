@@ -107,6 +107,19 @@ class EzviewPortsTest(unittest.TestCase):
         self.assertEqual(replies[0]["port"], 2)
         self.assertTrue(replies[1]["ok"])
 
+    def test_port_selects_a_device(self):
+        """`port <n> <device>` sets a port's device from the ids the core
+        publishes, and a port the runtime does not keep is refused."""
+        core = build_dir() / f"libsynth_controller_info_libretro{lib_suffix()}"
+        if not core.is_file():
+            self.skipTest(f"build the controller-info core first: {core}")
+        self.core = core
+        replies = self.drive("port 1 261", "port 5 1")
+        self.assertTrue(replies[0]["ok"], replies[0])
+        self.assertEqual((replies[0]["port"], replies[0]["device"]), (1, 261))
+        self.assertFalse(replies[1]["ok"])
+        self.assertIn("port", replies[1]["error"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

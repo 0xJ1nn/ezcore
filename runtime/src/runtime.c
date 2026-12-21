@@ -135,6 +135,14 @@ struct ezcore_session {
   bool (*retro_load_game)(const struct retro_game_info *);
   void (*retro_run)(void);
   void (*retro_reset)(void);
+  /* Optional: the core chooses a port's input device through it. NULL when
+   * the core does not export it, in which case a device choice is kept for
+   * the record but cannot be forwarded. */
+  void (*retro_set_controller_port_device)(unsigned, unsigned);
+  /* What each port was last set to, so a choice made before load_game can be
+   * re-sent after it (cores reset their ports while loading) and so the app
+   * can read back what it selected. */
+  unsigned controller_device[4];
   /* Optional in practice (NULL-checked): where cores flush battery saves and
    * caches as a game closes. */
   void (*retro_unload_game)(void);
@@ -970,6 +978,19 @@ static void clear_input(ezcore_session *s) {
   memset(s->keys, 0, sizeof(s->keys));
   s->pointer_x = s->pointer_y = 0;
   s->pointer_pressed = false;
+}
+
+/* Sends each port's device to the core: the one the app selected, or
+ * RETRO_DEVICE_JOYPAD (libretro's assumed default) for a port it never chose
+ * one for -- RETRO_DEVICE_NONE would tell a core the port has no input at
+ * all. A core without the entry point keeps its own defaults. */
+static void apply_controller_devices(ezcore_session *s) {
+  if (!s->retro_set_controller_port_device) return;
+  for (unsigned port = 0; port < 4; port++) {
+    unsigned device = s->controller_device[port];
+    s->retro_set_controller_port_device(
+        port, device ? device : RETRO_DEVICE_JOYPAD);
+  }
 }
 
 /* Replace the session's option set with [count] zeroed entries. The old set
@@ -2330,6 +2351,10 @@ ezcore_session *ezcore_load(const char *core_path, char *err, size_t err_len) {
   LOAD_SYM(s, retro_load_game, "retro_load_game");
   LOAD_SYM(s, retro_run, "retro_run");
   LOAD_SYM(s, retro_reset, "retro_reset");
+  /* Optional: a core may not export it, and then the device stays whatever
+   * the core defaults to. */
+  s->retro_set_controller_port_device =
+      ez_dyn_sym(s->handle, "retro_set_controller_port_device");
   s->retro_unload_game = ez_dyn_sym(s->handle, "retro_unload_game");
   s->retro_get_memory_data = ez_dyn_sym(s->handle, "retro_get_memory_data");
   s->retro_get_memory_size = ez_dyn_sym(s->handle, "retro_get_memory_size");
@@ -2534,6 +2559,12 @@ bool ezcore_load_game(ezcore_session *s, const char *rom_path, const void *data,
   struct retro_game_info info = {rom_path, data, size, NULL};
   bool ok = s->retro_load_game(&info);
   if (ok) clear_input(s);
+  /* The core may have reset its ports while loading (a fresh console starts
+   * with its defaults), so every port gets its device again now: the one the
+   * app chose, or a plain joypad, which libretro assumes by default. Before
+   * the input clear, because a core may reconfigure its input descriptors
+   * here. */
+  if (ok) apply_controller_devices(s);
   /* The memory-interface save is restored after the load: the core allocates
    * its save RAM in retro_load_game, so the region does not exist before. */
   if (ok) {
@@ -2968,6 +2999,20 @@ bool ezcore_get_controller_port_type(ezcore_session *s, unsigned port,
   if (id) *id = d->id;
   if (description) *description = d->desc;
   return true;
+}
+
+bool ezcore_set_controller_port_device(ezcore_session *s, unsigned port,
+                                       unsigned device) {
+  if (!s || port >= 4 || !s->game_loaded || !s->retro_set_controller_port_device)
+    return false;
+  s->controller_device[port] = device;
+  s->retro_set_controller_port_device(port, device);
+  return true;
+}
+
+unsigned ezcore_get_controller_port_device(ezcore_session *s, unsigned port) {
+  if (!s || port >= 4) return 0;
+  return s->controller_device[port];
 }
 
 unsigned ezcore_get_memory_descriptor_count(ezcore_session *s) {

@@ -156,6 +156,12 @@ class EmulationService {
 
   void setButton(int port, int button, bool pressed) =>
       runtime.setButton(_active, port, button, pressed);
+
+  /// Selects the device one controller port runs as, from the ids the core
+  /// publishes. Returns false when nothing could take it (no runtime support,
+  /// a core without the setter, or a port out of range).
+  bool setControllerPortDevice(int port, int device) =>
+      runtime.setControllerPortDevice(_active, port, device);
   void setAnalog(int port, int stick, int axis, int value) =>
       runtime.setAnalog(_active, port, stick, axis, value);
   void mouseMove(int dx, int dy) => runtime.mouseMove(_active, dx, dy);

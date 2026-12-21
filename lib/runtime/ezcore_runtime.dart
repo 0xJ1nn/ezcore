@@ -422,6 +422,17 @@ class EzCoreRuntime {
           bool Function(Pointer<Void>, int, int, Pointer<Uint32>,
               Pointer<Pointer<Uint8>>)
         >();
+    // Optional: a runtime built before port devices existed still plays, it
+    // just cannot select a non-joypad device.
+    try {
+      _setControllerPortDevice = _lib
+          .lookup<
+            NativeFunction<Bool Function(Pointer<Void>, Uint32, Uint32)>
+          >('ezcore_set_controller_port_device')
+          .asFunction<bool Function(Pointer<Void>, int, int)>();
+    } on Object {
+      _setControllerPortDevice = null;
+    }
     _memoryDescriptorCount = _lib
         .lookup<NativeFunction<Uint32 Function(Pointer<Void>)>>(
           'ezcore_get_memory_descriptor_count',
@@ -541,6 +552,7 @@ class EzCoreRuntime {
   late final int Function(Pointer<Void>, int) _controllerPortTypeCount;
   late final bool Function(Pointer<Void>, int, int, Pointer<Uint32>,
       Pointer<Pointer<Uint8>>) _controllerPortType;
+  bool Function(Pointer<Void>, int, int)? _setControllerPortDevice;
   late final int Function(Pointer<Void>) _memoryDescriptorCount;
   late final bool Function(
     Pointer<Void>,
@@ -925,6 +937,20 @@ class EzCoreRuntime {
       _free(id);
       _free(description);
     }
+  }
+
+  /// Selects the device [port] runs as: one of the ids the core publishes
+  /// through [controllerPortType] (RETRO_DEVICE_* or a subclass). Call it
+  /// after the game loads, because a core sets its defaults while loading.
+  /// Returns false when the runtime predates port devices, when the core does
+  /// not export the setter, or when the port is out of range.
+  bool setControllerPortDevice(
+    Pointer<Void> session,
+    int port,
+    int device,
+  ) {
+    final set = _setControllerPortDevice;
+    return set != null && set(session, port, device);
   }
 
   /// Number of memory-map descriptors registered via
