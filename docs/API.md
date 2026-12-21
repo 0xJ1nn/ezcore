@@ -83,7 +83,9 @@ complete frame wins; a reader pins one slot until it releases it.
 
 `ezcore_loop_config` selects the pacing rate and the frame-time histogram.
 `ezcore_loop_statistics` carries frame counts, dropped frames, control counts,
-device underruns, frame-time percentiles and the histogram.
+device underruns, frame-time percentiles and the histogram, plus the core's
+current `rotation` and the `fps` the loop is pacing at now -- the only source
+of both when the picture is the runtime's own texture.
 
 ---
 
@@ -113,7 +115,7 @@ Sets host-owned content directories. Must be called before `ezcore_load` when co
 
 **Parameters:**
 - `system_dir` — path to system directory (BIOS, firmware, etc.)
-- `save_dir` — path to save directory (save states, SRAM, etc.). The runtime also uses it for battery saves: see `ezcore_load_game`.
+- `save_dir` — path to save directory (save states, SRAM, etc.). Each game gets its own folder inside it, and the runtime uses it for battery saves too: see `ezcore_load_game` and `ezcore_game_save_dir`.
 
 **Thread safety:** Not thread-safe. Call once at startup before any sessions are created.
 
@@ -274,6 +276,11 @@ a battery save survives the session without the host asking. A file of the
 wrong length is ignored rather than spliced into the core's memory; sessions
 started without a save directory persist nothing.
 
+A core that saves by file rather than through save RAM (the SNES core writes
+its own `.srm` into the save directory) is covered too: every file it leaves in
+its per-game folder is packed into that same battery file on unload, and
+unpacked back before the core is loaded next time. See `ezcore_game_save_dir`.
+
 **Note:** Several cores (e.g., mGBA) dereference the game info here and segfault if called before `retro_init`. The runtime handles this by calling `retro_init` first if not already done.
 
 ---
@@ -364,6 +371,57 @@ Queries the system AV info for the currently loaded game. Returns base width, ba
 
 **Important:** Must only be called after `ezcore_load_game` succeeds. Several cores crash on pre-load AV queries.
 
+**Following the core:** the values start from what the core reported through `retro_get_system_av_info` at load and are replaced whenever the core announces a change through `RETRO_ENVIRONMENT_SET_GEOMETRY` or `RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO` (a resolution switch, a PAL frame rate, overscan). `ezcore_reset` reads the core's report again.
+
+---
+
+#### `ezcore_aspect_ratio`
+
+```c
+void ezcore_aspect_ratio(ezcore_session *s, double *ratio);
+```
+
+The display aspect ratio the core last announced, or width divided by height when it announced none. `0.0` when no game is loaded.
+
+---
+
+#### `ezcore_current_fps`
+
+```c
+double ezcore_current_fps(ezcore_session *s);
+```
+
+The frame rate the core is running at right now, following mid-session changes; `0.0` when no game is loaded. The run loop paces on it.
+
+---
+
+#### `ezcore_rotation`
+
+```c
+unsigned ezcore_rotation(ezcore_session *s);
+```
+
+Rotation requested through `RETRO_ENVIRONMENT_SET_ROTATION`, in quarter turns counter-clockwise: 0 upright, 1 left, 2 upside down, 3 right. A frontend applies it to the displayed picture; the frame buffer keeps its own size. Cleared by `ezcore_reset`.
+
+---
+
+#### `ezcore_last_av_answers`
+
+```c
+typedef struct {
+  bool overscan_asked;
+  bool overscan;
+  bool refresh_asked;
+  float target_refresh_rate;
+} ezcore_av_query_answers;
+
+bool ezcore_last_av_answers(ezcore_session *s, ezcore_av_query_answers *out);
+```
+
+Copies what the core learned from the two questions the frontend owns
+(`GET_OVERSCAN`, `GET_TARGET_REFRESH_RATE`). Returns false with `out` zeroed
+when no game is loaded or the core has asked neither yet.
+
 ---
 
 #### `ezcore_sample_rate`
@@ -373,13 +431,14 @@ double ezcore_sample_rate(ezcore_session *s);
 ```
 
 Returns the audio sample rate from the core's AV timing. `0.0` when no game
-is loaded.
+is loaded. Follows `SET_SYSTEM_AV_INFO`, so a core that changes its rate
+mid-session is reported at the new one.
 
 **Parameters:**
 - `s` — session pointer
 
-**Thread safety:** Not thread-safe — queries the core
-(`retro_get_system_av_info`) directly, so it must run on the emulation thread.
+**Thread safety:** Not thread-safe — the value is kept current on the
+emulation thread, so read it from there.
 
 ---
 
@@ -909,6 +968,35 @@ uint64_t ezcore_loop_control_option(ezcore_loop *loop, const char *key,
 Queues a core option change. Both strings are copied when queued. The control
 succeeds only when the loaded core registered that option.
 
+#### `ezcore_loop_control_option_display`
+
+```c
+uint64_t ezcore_loop_control_option_display(ezcore_loop *loop);
+```
+
+Queues a run of the core's option-visibility callback on the loop thread,
+between two frames, and its result reports what the callback returned. A
+core registers that callback because its options hide and show by context;
+entering the core anywhere but the frame thread would race a frame.
+
+#### `ezcore_session_loop`
+
+```c
+ezcore_loop *ezcore_session_loop(ezcore_session *s);
+```
+
+The loop driving `s`, or NULL when the session runs without one. A host
+call that enters the core must not do so concurrently with a loop's frames.
+
+#### `ezcore_loop_thread_is_current`
+
+```c
+bool ezcore_loop_thread_is_current(ezcore_loop *loop);
+```
+
+Whether the caller is already on the loop's run thread, where entering the
+core directly is safe (it is between frames there).
+
 #### `ezcore_loop_control_wait`
 
 ```c
@@ -1029,6 +1117,60 @@ Restores a previously saved state. Calls `retro_unserialize`.
 
 ---
 
+#### `ezcore_serialization_flags`
+
+```c
+uint64_t ezcore_serialization_flags(ezcore_session *s);
+```
+
+Serialization quirks the core declared through
+`RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS` and this host kept, as libretro's
+`RETRO_SERIALIZATION_QUIRK_*` bits.
+
+The quirks call is two-way: the core sends the flags it wants and the frontend
+keeps the ones it can honour, clearing the rest in the same buffer. This host
+writes states to disk for a later session, possibly on another machine, so it
+keeps `INCOMPLETE`, `MUST_INITIALIZE`, `CORE_VARIABLE_SIZE` and
+`FRONT_VARIABLE_SIZE`, and clears `SINGLE_SESSION`, `ENDIAN_DEPENDENT` and
+`PLATFORM_DEPENDENT`. A state carrying one of the cleared three cannot be
+exported: it would load as corruption in another session, byte order or
+platform. The app refuses to save such a state rather than store it.
+
+The same session answers `RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT` with
+`RETRO_SAVESTATE_CONTEXT_NORMAL`, the context of a state written to disk, so a
+core leaves pointers and host-specific layout out of its state.
+
+**Parameters:**
+- `s` — session pointer
+
+**Returns:** the kept flags, or 0 when no game is loaded or the core declared
+nothing.
+
+---
+
+#### `ezcore_game_save_dir`
+
+```c
+const char *ezcore_game_save_dir(ezcore_session *s);
+```
+
+The per-game folder the core was given through
+`RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY`, inside the location passed to
+`ezcore_set_dirs`. Cores that save by file (the SNES core writes `<game>.srm`)
+put their files there, so a frontend backs up this folder instead of guessing a
+file name. The folder's files are packed into the same battery file the
+memory-interface save uses when the session unloads, and unpacked before the
+next load.
+
+**Parameters:**
+- `s` — session pointer
+
+**Returns:** the path, owned by the session and valid until `ezcore_unload`,
+or `NULL` when no game is loaded or no save location was configured (the core
+was then answered with the working directory).
+
+---
+
 ## Core Options & Capability Surface
 
 The runtime deep-copies every string the core supplies via the libretro
@@ -1095,6 +1237,45 @@ may be freed or reused immediately after the call returns.
 
 **Returns:** `true` when `key` matched a registered option, `false`
 otherwise (including when `s` or `key` is NULL).
+
+#### `ezcore_get_core_option_visible`
+
+```c
+bool ezcore_get_core_option_visible(ezcore_session *s, unsigned index);
+```
+
+Whether the core currently wants option `index` shown. Cores hide and
+show options by context through `SET_CORE_OPTIONS_DISPLAY` or the
+callback they register with `SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK`;
+a hidden option keeps its stored value and is only hidden.
+
+**Parameters:**
+- `s` — session pointer
+- `index` — zero-based option index
+
+**Returns:** `true` when the option is visible, and also for an
+out-of-range index or a NULL session (a missing option is not a hidden
+one; `ezcore_get_core_option` reports the miss).
+
+#### `ezcore_update_core_option_display`
+
+```c
+bool ezcore_update_core_option_display(ezcore_session *s);
+```
+
+Runs the core's visibility callback, if it registered one, so it can
+re-hide or re-show options after a value changed. Call it after
+`ezcore_set_core_option` (the runtime also runs it there) and once
+after loading a game, then re-read `ezcore_get_core_option_visible`.
+When the session runs on the runtime-owned loop from another thread,
+the call is queued to the loop, so the callback always runs on the
+thread that runs frames.
+
+**Parameters:**
+- `s` — session pointer
+
+**Returns:** `true` when the core reports that some option's
+visibility changed, `false` otherwise.
 
 ### Input Descriptors
 
@@ -1245,6 +1426,10 @@ The Flutter layer checks all return values and surfaces errors to the user.
 | `ezcore_core_name` | Thread-safe (read-only) |
 | `ezcore_core_version` | Thread-safe (read-only) |
 | `ezcore_system_geometry` | Not thread-safe (call from emulation thread) |
+| `ezcore_aspect_ratio` | Not thread-safe (call from emulation thread) |
+| `ezcore_current_fps` | Not thread-safe (call from emulation thread) |
+| `ezcore_rotation` | Not thread-safe (call from emulation thread) |
+| `ezcore_last_av_answers` | Not thread-safe (call from emulation thread) |
 | `ezcore_frame_pixels` | Not thread-safe (call from emulation thread) |
 | `ezcore_audio_drain` | Not thread-safe (serialise against `ezcore_run_frame`) |
 | `ezcore_reset` | Not thread-safe (emulation thread) |

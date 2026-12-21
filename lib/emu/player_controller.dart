@@ -103,6 +103,12 @@ class PlayerController extends ChangeNotifier {
   String? error;
   String? audioError;
   bool paused = false, running = false;
+
+  /// Quarter turns counter-clockwise the core asked for (SET_ROTATION), as the
+  /// last frame packet reported them. The stage lays the picture out with
+  /// width and height swapped for an odd count, so a vertical arcade game is
+  /// upright.
+  int rotation = 0;
   bool _fastForward = false;
 
   /// Fast-forward runs the native loop at [ffFrames] frames per tick, or asks
@@ -208,7 +214,14 @@ class PlayerController extends ChangeNotifier {
           candidate.start();
           _loop = candidate;
           _usingNativeLoop = true;
-          _loopStatsSub = candidate.statsStream.listen((_) => _notify());
+          _loopStatsSub = candidate.statsStream.listen((stats) {
+            // The loop's picture is the runtime's texture: the core's
+            // rotation and current rate only reach the player through the
+            // loop's statistics, never through a frame packet.
+            rotation = stats.rotation;
+            if (stats.fps > 0) _fps = stats.fps;
+            _notify();
+          });
           if (_fastForward) candidate.fastForward(ffFrames);
           _applyLoopAudio();
         } on Object {
@@ -320,6 +333,14 @@ class PlayerController extends ChangeNotifier {
         final last = _lastFrameAt;
         if (last != null) frameStats.sample(now.difference(last));
         _lastFrameAt = now;
+
+        // The core may have changed its frame rate, rotation or picture size
+        // mid-frame (a resolution switch, a vertical arcade game). Follow it
+        // here so the next tick is paced at the new rate and the picture is
+        // fitted to the new shape instead of cropped or sideways.
+        final rate = (packet['fps'] as num?)?.toDouble() ?? 0;
+        if (rate.isFinite && rate > 0 && rate != _fps) _fps = rate;
+        rotation = (packet['rotation'] as int?) ?? rotation;
 
         if (videoTexture.textureId != null) {
           await videoTexture.frameReady();
@@ -502,6 +523,23 @@ class PlayerController extends ChangeNotifier {
   Future<List<MemoryRegion>?> captureMemory() async {
     if (!running || _closed) return null;
     return worker.memoryRegions();
+  }
+
+  /// The option set the running core declared, for the options screen. Each
+  /// entry is the runtime's own read-back: key, default, current value and
+  /// whether the core wants it shown. Empty when no session runs.
+  Future<List<Map<String, String>>> coreOptions() async {
+    if (!running || _closed) return const [];
+    return worker.coreOptions();
+  }
+
+  /// Saves one option into the live core and lets it re-compute which
+  /// options it hides. Returns the core's list read back afterwards, or null
+  /// when no session runs.
+  Future<List<Map<String, String>>?> setCoreOption(String key, String value) async {
+    if (!running || _closed) return null;
+    await worker.setCoreOption(key, value);
+    return worker.coreOptions();
   }
 
   /// Soft-resets the running core. The loop applies it between frames, so the

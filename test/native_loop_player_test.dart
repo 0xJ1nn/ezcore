@@ -62,9 +62,14 @@ class _FakeBackend implements CoreSessionBackend {
   @override
   Future<Map<String, dynamic>?> frame({int count = 1}) async {
     frames++;
+    // A core that changes its rate and orientation after the second frame, the
+    // way a PAL switch or a vertical arcade game does.
+    final changing = frames > 2;
     return {
       'width': 2,
       'height': 2,
+      'fps': changing ? 50.0 : 60.0,
+      'rotation': changing ? 1 : 0,
       'rgba': Uint8List.fromList(List<int>.filled(16, 255)),
       'pcm': Uint8List.fromList(const [0, 0, 0, 0]),
     };
@@ -151,6 +156,8 @@ class _FakeBinding implements NativeLoopBinding {
         frameP95Ms: 9.0,
         stateSize: 4,
         audioOpen: true,
+        rotation: 1,
+        fps: 50.0,
       );
   @override
   bool pause(int loop, bool paused) {
@@ -323,6 +330,10 @@ void main() {
       );
       expect(stats.framesRun, greaterThan(0));
       expect(player.loopStats, isNotNull);
+      // The loop's statistics are the only source of the core's rotation and
+      // rate when the picture is the runtime's texture.
+      expect(player.rotation, 1);
+      expect(stats.fps, 50.0);
     } finally {
       await player.close();
       player.dispose();
@@ -454,6 +465,34 @@ void main() {
       expect(probed, isFalse);
       expect(player.usingNativeLoop, isFalse);
       expect(backend.frames, greaterThan(0));
+    } finally {
+      await player.close();
+      player.dispose();
+    }
+  });
+
+  test('the picture follows a core that changes its rate and rotation',
+      () async {
+    final backend = _FakeBackend();
+    final player = _player(
+      backend: backend,
+      settings: const {kNativeFrameLoopSetting: 'timer'},
+      probe: ({required runtimeRef, required sessionAddress, required fps}) =>
+          null,
+    );
+    try {
+      await _open(player);
+      await _pump(20);
+      expect(player.rotation, 0, reason: 'upright before the core asks');
+      await _pump(200);
+      expect(player.rotation, 1, reason: 'the core turned the picture');
+      final image = player.frame;
+      expect(image, isNotNull);
+      // A 2x2 frame turned a quarter turn is still 2x2; a 90-degree turn of a
+      // wider frame would swap the dimensions. The point checked here is that
+      // the turned picture reached the stage at all, at the core's size.
+      expect(image!.width, 2);
+      expect(image.height, 2);
     } finally {
       await player.close();
       player.dispose();

@@ -161,6 +161,10 @@ static void lr_option_get(const ezh_engine *e, unsigned i, const char **key,
   ezcore_get_core_option(((const libretro_engine *)e)->session, i, key, def,
                          value);
 }
+static int lr_option_visible(const ezh_engine *e, unsigned i) {
+  return ezcore_get_core_option_visible(((const libretro_engine *)e)->session, i)
+             ? 1 : 0;
+}
 static int lr_option_set(ezh_engine *e, const char *key, const char *value) {
   return ezcore_set_core_option(((libretro_engine *)e)->session, key, value)
              ? 1 : 0;
@@ -173,5 +177,6 @@ const ezh_engine_vtable ezh_engine_libretro = {
   lr_audio_drain, lr_pause, lr_reset, lr_clear_buttons, lr_set_button,
   lr_set_analog, lr_mouse_move, lr_mouse_button, lr_key, lr_pointer,
   lr_serialize_size, lr_serialize, lr_unserialize, lr_cheat_reset,
-  lr_cheat_set, lr_option_count, lr_option_get, lr_option_set,
+  lr_cheat_set, lr_option_count, lr_option_get, lr_option_visible,
+  lr_option_set,
 };

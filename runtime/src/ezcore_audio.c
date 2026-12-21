@@ -303,6 +303,19 @@ void ezcore_audio_set_muted(ezcore_audio *audio, bool muted) {
                                  ma_atomic_memory_order_release);
 }
 
+/* Re-times the resampler for a core that changed its sample rate mid-session
+ * (SET_SYSTEM_AV_INFO). The ratio is the only rate-dependent state on the
+ * audio path: the ring holds frames, not seconds, and the device clock never
+ * changes. A rate the device cannot take is ignored, as at open. */
+void ezcore_audio_set_input_rate(ezcore_audio *audio, uint32_t input_sample_rate) {
+  if (!audio || input_sample_rate == 0 || !audio->device_ready) return;
+  double ratio = (double)input_sample_rate / (double)audio->device.sampleRate;
+  if (ratio < 0.05 || ratio > 8.0) return;
+  audio->base_ratio = ratio;
+  ma_atomic_exchange_explicit_32(&audio->ratio_micro, (ma_uint32)(ratio * 1000000.0),
+                                 ma_atomic_memory_order_release);
+}
+
 bool ezcore_audio_stats(ezcore_audio *audio, ezcore_audio_statistics *out) {
   if (!audio || !out) return false;
   out->frames_written = load64(&audio->frames_written);

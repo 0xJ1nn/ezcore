@@ -370,7 +370,12 @@ class ProcessSessionBackend implements CoreSessionBackend {
     final r = await _call(_Writer()..u8(_opOptions));
     return [
       for (var i = r.u32(); i > 0; i--)
-        {'key': r.str(), 'default': r.str(), 'value': r.str()},
+        {
+          'key': r.str(),
+          'default': r.str(),
+          'value': r.str(),
+          'visible': r.u8() == 1 ? '1' : '0',
+        },
     ];
   }
 

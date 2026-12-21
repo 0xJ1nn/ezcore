@@ -287,6 +287,10 @@ Future<void> _workerMain(SendPort ready) async {
                 result = {
                   'width': active.frameWidth,
                   'height': active.frameHeight,
+                  // The core may have changed these mid-frame; the player
+                  // re-paces and turns the picture from them.
+                  'fps': active.frameRate,
+                  'rotation': active.rotation,
                   'rgba': rgba,
                   'pcm': pcm.takeBytes(),
                   'presented': presented,
@@ -366,7 +370,8 @@ Future<void> _workerMain(SendPort ready) async {
             active.reset();
           case 'options':
             // Read-back of the option set the core registered: a list of
-            // records (key, defaultValue, value) the UI can render as-is.
+            // records (key, defaultValue, value, visible) the UI can render
+            // as-is. `visible` is '1' unless the core hid the option.
             result = active
                 .coreOptions()
                 .map(
@@ -374,6 +379,7 @@ Future<void> _workerMain(SendPort ready) async {
                     'key': o.key,
                     'default': o.defaultValue,
                     'value': o.value,
+                    'visible': o.visible ? '1' : '0',
                   },
                 )
                 .toList();

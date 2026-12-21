@@ -744,7 +744,24 @@ static void present_frame(void) {
   }
   dst.x = ((float)dw - dst.w) * 0.5f;
   dst.y = ((float)dh - dst.h) * 0.5f;
-  SDL_RenderTexture(g_renderer, g_texture, NULL, &dst);
+  /* A core that asked for rotation (a vertical arcade game) is drawn turned,
+   * counter-clockwise in the libretro sense. SDL_RenderTexture has no rotation
+   * of its own, so the destination is turned around its centre and its width
+   * and height swapped for a quarter turn. */
+  unsigned rotation = g_session ? ezcore_rotation(g_session) : 0u;
+  if (rotation) {
+    SDL_FPoint centre = {dst.x + dst.w * 0.5f, dst.y + dst.h * 0.5f};
+    if (rotation % 2 == 1) {
+      float w = dst.w;
+      dst.w = dst.h;
+      dst.h = w;
+    }
+    SDL_RenderTextureRotated(g_renderer, g_texture, NULL, &dst,
+                             -(double)(rotation * 90), &centre,
+                             SDL_FLIP_NONE);
+  } else {
+    SDL_RenderTexture(g_renderer, g_texture, NULL, &dst);
+  }
 
   if (g_overlay_dirty) {
     g_overlay_dirty = false;

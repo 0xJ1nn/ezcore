@@ -218,6 +218,11 @@ static void syn_option_get(const ezh_engine *e, unsigned i, const char **key,
     *key = *def = *value = "";
   }
 }
+static int syn_option_visible(const ezh_engine *e, unsigned i) {
+  (void)e;
+  /* The synthetic engine has one option, "pattern", always shown. */
+  return i == 0;
+}
 static int syn_option_set(ezh_engine *e, const char *key, const char *value) {
   (void)e; (void)value;
   return key && strcmp(key, "pattern") == 0;
@@ -230,5 +235,6 @@ const ezh_engine_vtable ezh_engine_synthetic = {
   syn_audio_drain, syn_pause, syn_reset, syn_clear_buttons, syn_set_button,
   syn_set_analog, syn_mouse_move, syn_mouse_button, syn_key, syn_pointer,
   syn_serialize_size, syn_serialize, syn_unserialize, syn_cheat_reset,
-  syn_cheat_set, syn_option_count, syn_option_get, syn_option_set,
+  syn_cheat_set, syn_option_count, syn_option_get, syn_option_visible,
+  syn_option_set,
 };

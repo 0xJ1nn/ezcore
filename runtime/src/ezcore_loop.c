@@ -139,7 +139,13 @@ static void ez_nap_ms(unsigned ms) {
  * one-game-at-a-time player it is uncontended. */
 static atomic_flag g_run_lock = ATOMIC_FLAG_INIT;
 static atomic_flag g_registry_lock = ATOMIC_FLAG_INIT;
-static ezcore_session *g_registry[EZCORE_MAX_LOOPS];
+static ezcore_loop *g_registry[EZCORE_MAX_LOOPS];
+
+#if defined(_WIN32)
+static uintptr_t current_thread_id(void) { return (uintptr_t)GetCurrentThreadId(); }
+#else
+static uintptr_t current_thread_id(void) { return (uintptr_t)pthread_self(); }
+#endif
 
 static void lock_spin(atomic_flag *flag) {
   while (atomic_flag_test_and_set_explicit(flag, memory_order_acquire)) {
@@ -150,26 +156,18 @@ static void unlock_spin(atomic_flag *flag) {
   atomic_flag_clear_explicit(flag, memory_order_release);
 }
 
-static bool registry_add(ezcore_session *s) {
+static bool registry_add(ezcore_loop *loop) {
   bool ok = false;
   lock_spin(&g_registry_lock);
   for (unsigned i = 0; i < EZCORE_MAX_LOOPS; i++) {
     if (!g_registry[i]) {
-      g_registry[i] = s;
+      g_registry[i] = loop;
       ok = true;
       break;
     }
   }
   unlock_spin(&g_registry_lock);
   return ok;
-}
-
-static void registry_remove(ezcore_session *s) {
-  lock_spin(&g_registry_lock);
-  for (unsigned i = 0; i < EZCORE_MAX_LOOPS; i++) {
-    if (g_registry[i] == s) g_registry[i] = NULL;
-  }
-  unlock_spin(&g_registry_lock);
 }
 
 /* ---- Queued controls ---- */
@@ -183,7 +181,8 @@ typedef enum {
   CTRL_RESET,
   CTRL_CHEAT_RESET,
   CTRL_CHEAT_SET,
-  CTRL_OPTION
+  CTRL_OPTION,
+  CTRL_OPTION_DISPLAY
 } ctrl_type;
 
 typedef struct {
@@ -223,6 +222,9 @@ typedef struct {
 struct ezcore_loop {
   ezcore_session *session;
   ez_thread_handle thread;
+  /* The run thread's id, published by run_loop before its first frame, so a
+   * host call can tell whether it is already on that thread. */
+  _Atomic(uintptr_t) thread_id;
   bool thread_live;
 
   _Atomic int stop;
@@ -251,6 +253,10 @@ struct ezcore_loop {
   _Atomic int pinned; /* -1 when no frame is pinned */
 
   double fps;
+  /* The rate the run thread is pacing at now; it follows the core's
+   * mid-session SET_SYSTEM_AV_INFO. Written by the run thread, read by
+   * publish_stats on the same thread or before it starts. */
+  double paced_fps;
   uint32_t buckets;
   double hist_max_ms;
   uint32_t *histogram;
@@ -268,6 +274,34 @@ struct ezcore_loop {
   _Atomic unsigned stats_seq;
   ezcore_loop_statistics stats[2];
 };
+
+static void registry_remove(ezcore_session *s) {
+  lock_spin(&g_registry_lock);
+  for (unsigned i = 0; i < EZCORE_MAX_LOOPS; i++) {
+    if (g_registry[i] && g_registry[i]->session == s) g_registry[i] = NULL;
+  }
+  unlock_spin(&g_registry_lock);
+}
+
+/* The loop driving [s], or NULL. Every session has at most one loop. */
+static ezcore_loop *loop_for_session(const ezcore_session *s) {
+  ezcore_loop *loop = NULL;
+  lock_spin(&g_registry_lock);
+  for (unsigned i = 0; i < EZCORE_MAX_LOOPS; i++)
+    if (g_registry[i] && g_registry[i]->session == s) loop = g_registry[i];
+  unlock_spin(&g_registry_lock);
+  return loop;
+}
+
+/* The loop driving [s], for a host call that must serialise with it. */
+ezcore_loop *ezcore_session_loop(ezcore_session *s) { return loop_for_session(s); }
+
+/* True when the caller is the loop's own run thread: there it may enter the
+ * core directly, because it is between frames. */
+bool ezcore_loop_thread_is_current(ezcore_loop *loop) {
+  return loop &&
+         atomic_load(&loop->thread_id) == current_thread_id();
+}
 
 /* ---- Helpers ---- */
 
@@ -436,6 +470,11 @@ static void process_controls(ezcore_loop *loop) {
         lock_spin(&g_run_lock);
         ok = ezcore_set_core_option(loop->session, slot->text, slot->text2);
         unlock_spin(&g_run_lock);
+        break;
+      case CTRL_OPTION_DISPLAY:
+        /* On this thread, between two frames: the core's visibility
+         * callback enters the core, which only the frame thread may do. */
+        ok = ezcore_update_core_option_display(loop->session);
         break;
       case CTRL_NONE:
         break;
@@ -618,6 +657,10 @@ static void publish_stats(ezcore_loop *loop) {
    * a save-state buffer without racing retro_run. */
   st.state_size = ezcore_serialize_size(loop->session);
   st.audio_open = ezcore_audio_active() ? 1u : 0u;
+  /* What the picture is now, so a player showing the loop's texture can turn
+   * it and show the speed it is actually running at. */
+  st.rotation = ezcore_rotation(loop->session);
+  st.fps = loop->paced_fps;
   loop->stats[buffer] = st;
 
   atomic_store_explicit(&loop->stats_seq, seq + 2, memory_order_release);
@@ -628,7 +671,10 @@ static void run_loop(void *arg) {
   ezcore_audio *paced_audio = NULL;
   uint64_t audio_cursor = 0;
   uint64_t mono_deadline = 0;
-  const double period = 1.0 / loop->fps;
+  double period = 1.0 / loop->fps;
+  /* Publish this thread before the first frame: a host call from another
+   * thread reads it to decide whether it must wait for this thread. */
+  atomic_store(&loop->thread_id, current_thread_id());
 
   while (!atomic_load_explicit(&loop->stop, memory_order_acquire)) {
     /* Controls run even while paused: save/load/reset must work with the game
@@ -681,6 +727,27 @@ static void run_loop(void *arg) {
     if (atomic_load_explicit(&loop->stop, memory_order_acquire)) break;
     if (atomic_load_explicit(&loop->paused, memory_order_acquire)) continue;
 
+    /* Follow the core's current frame rate. A core that switches it mid-run
+     * (a resolution change, a PAL game) would otherwise be paced at the rate
+     * it had at load: too fast or too slow, and its audio drifts against the
+     * device either way. Read on this thread, the only one that runs the core
+     * or applies controls to it. */
+    double core_fps = ezcore_current_fps(loop->session);
+    if (core_fps > 0.0 && core_fps != loop->paced_fps) {
+      loop->paced_fps = core_fps;
+      period = 1.0 / loop->paced_fps;
+      mono_deadline = 0;   /* the old deadline belongs to the old rate */
+      /* The core's frames now hold a different amount of time, so the
+       * resampler's ratio is stale: re-time it from the rate it reports now.
+       * Without this the sound drifts (or pitches) after a PAL switch even
+       * though the picture is paced correctly. */
+      if (paced_audio) {
+        double rate = ezcore_sample_rate(loop->session);
+        if (rate > 0.0)
+          ezcore_audio_set_input_rate(paced_audio, (uint32_t)(rate + 0.5));
+      }
+    }
+
     uint32_t count = atomic_load_explicit(&loop->fast_forward, memory_order_relaxed);
     if (count < 1) count = 1;
     double started = ez_now_seconds();
@@ -709,7 +776,7 @@ ezcore_loop *ezcore_loop_start(ezcore_session *s, const ezcore_loop_config *conf
     if (err && err_len) snprintf(err, err_len, "no session to run");
     return NULL;
   }
-  if (!registry_add(s)) {
+  if (loop_for_session(s)) {
     if (err && err_len)
       snprintf(err, err_len, "session already has a run loop");
     return NULL;
@@ -717,11 +784,16 @@ ezcore_loop *ezcore_loop_start(ezcore_session *s, const ezcore_loop_config *conf
 
   ezcore_loop *loop = (ezcore_loop *)calloc(1, sizeof(*loop));
   if (!loop) {
-    registry_remove(s);
     if (err && err_len) snprintf(err, err_len, "run loop allocation failed");
     return NULL;
   }
   loop->session = s;
+  if (!registry_add(loop)) {
+    free(loop);
+    if (err && err_len)
+      snprintf(err, err_len, "session already has a run loop");
+    return NULL;
+  }
   atomic_init(&loop->pinned, -1);
   atomic_init(&loop->volume_milli, 1000);
   atomic_init(&loop->user_muted, 0);
@@ -736,6 +808,7 @@ ezcore_loop *ezcore_loop_start(ezcore_session *s, const ezcore_loop_config *conf
   }
   if (fps < 1) fps = 60u;
   loop->fps = (double)fps;
+  loop->paced_fps = loop->fps;
 
   loop->buckets = config && config->histogram_buckets ? config->histogram_buckets
                                                        : EZCORE_HIST_DEFAULT;
@@ -746,8 +819,8 @@ ezcore_loop *ezcore_loop_start(ezcore_session *s, const ezcore_loop_config *conf
                           : EZCORE_HIST_MAX_MS;
   loop->histogram = (uint32_t *)calloc(loop->buckets, sizeof(uint32_t));
   if (!loop->histogram) {
-    free(loop);
     registry_remove(s);
+    free(loop);
     if (err && err_len) snprintf(err, err_len, "histogram allocation failed");
     return NULL;
   }
@@ -789,8 +862,8 @@ ezcore_loop *ezcore_loop_start(ezcore_session *s, const ezcore_loop_config *conf
   if (!ez_thread_start(&loop->thread, run_loop, loop)) {
     if (loop->owned_audio) ezcore_audio_close(loop->owned_audio);
     free(loop->histogram);
-    free(loop);
     registry_remove(s);
+    free(loop);
     if (err && err_len) snprintf(err, err_len, "run thread creation failed");
     return NULL;
   }
@@ -952,6 +1025,10 @@ uint64_t ezcore_loop_control_option(ezcore_loop *loop, const char *key,
   ctx.text = (char *)key;
   ctx.text2 = (char *)value;
   return queue_control(loop, CTRL_OPTION, fill_option, &ctx);
+}
+
+uint64_t ezcore_loop_control_option_display(ezcore_loop *loop) {
+  return queue_control(loop, CTRL_OPTION_DISPLAY, NULL, NULL);
 }
 
 bool ezcore_loop_control_wait(ezcore_loop *loop, uint64_t token,

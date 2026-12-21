@@ -12,6 +12,10 @@ extern "C" {
 /* The one process-wide audio device, or NULL when none is open. */
 ezcore_audio *ezcore_audio_active(void);
 
+/* Re-times the resampler for a core that changed its sample rate mid-session.
+ * Ignored for a NULL device or a rate the device cannot take. */
+void ezcore_audio_set_input_rate(ezcore_audio *audio, uint32_t input_sample_rate);
+
 /* Enqueue stereo s16 frames from the core's libretro audio callback into the
  * lock-free ring. Returns the number of frames accepted; the remainder is
  * counted as overruns. Safe to call from the thread running the core. */

@@ -36,6 +36,8 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <dirent.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -1092,6 +1094,119 @@ static int run_timed(const context_t *ctx, double period_ns, double *ratio) {
 
 typedef struct { unsigned char *data; size_t len; } memblob;
 
+/* Deletes every entry in `dir`, leaving the folder itself. Used by a check
+ * that must prove a save comes back from the runtime's backup rather than
+ * from the folder the last session left behind. Best effort: a leftover file
+ * would only make the following comparison stricter. */
+static void remove_dir_contents(const char *dir) {
+  if (!dir || !dir[0]) return;
+#ifdef _WIN32
+  char pattern[1200];
+  snprintf(pattern, sizeof(pattern), "%s\\*", dir);
+  WIN32_FIND_DATAA fd;
+  HANDLE h = FindFirstFileA(pattern, &fd);
+  if (h == INVALID_HANDLE_VALUE) return;
+  bool more = true;
+  while (more) {
+    if (strcmp(fd.cFileName, ".") && strcmp(fd.cFileName, "..")) {
+      char path[1200];
+      snprintf(path, sizeof(path), "%s\\%s", dir, fd.cFileName);
+      if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) RemoveDirectoryA(path);
+      else DeleteFileA(path);
+    }
+    more = FindNextFileA(h, &fd) != 0;
+  }
+  FindClose(h);
+#else
+  DIR *d = opendir(dir);
+  if (!d) return;
+  struct dirent *ent;
+  while ((ent = readdir(d)) != NULL) {
+    if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, "..")) continue;
+    char path[1200];
+    snprintf(path, sizeof(path), "%s/%s", dir, ent->d_name);
+    remove(path);
+  }
+  closedir(d);
+#endif
+}
+
+/* One 64-bit digest over every regular file in `dir`: each file's name,
+ * length and bytes are folded in. Two calls on the same folder match only
+ * when the whole save is unchanged; a lost file, a truncated file or a
+ * different save all change it. Returns false when the folder cannot be read
+ * or is empty -- no files is no evidence of a save. `bytes` and `files`
+ * describe what was folded, for the result. Not a security hash: it compares
+ * one local folder with itself across a restart, never untrusted input. */
+static bool save_dir_digest(const char *dir, uint64_t *digest, size_t *bytes,
+                            unsigned *files) {
+  *digest = 0xcbf29ce484222325ull;
+  *bytes = 0;
+  *files = 0;
+  if (!dir || !dir[0]) return false;
+#ifdef _WIN32
+  char pattern[1200];
+  snprintf(pattern, sizeof(pattern), "%s\\*", dir);
+  WIN32_FIND_DATAA fd;
+  HANDLE h = FindFirstFileA(pattern, &fd);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  bool more = true;
+  while (more) {
+    const char *name = fd.cFileName;
+    bool is_dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    uint64_t size = ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
+#else
+  DIR *d = opendir(dir);
+  if (!d) return false;
+  struct dirent *ent;
+  while ((ent = readdir(d)) != NULL) {
+    const char *name = ent->d_name;
+    if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+    char full[1200];
+    struct stat st;
+    int m = snprintf(full, sizeof(full), "%s/%s", dir, name);
+    bool is_dir = m <= 0 || (size_t)m >= sizeof(full) || stat(full, &st) != 0 ||
+                  !S_ISREG(st.st_mode);
+    uint64_t size = is_dir ? 0 : (uint64_t)st.st_size;
+#endif
+    if (!is_dir) {
+      char path[1200];
+      int m = snprintf(path, sizeof(path), "%s/%s", dir, name);
+      FILE *f = (m > 0 && (size_t)m < sizeof(path)) ? fopen(path, "rb") : NULL;
+      if (f) {
+        for (const char *c = name; *c; c++)
+          *digest = (*digest ^ (unsigned char)*c) * 0x100000001b3ull;
+        *digest = (*digest ^ size) * 0x100000001b3ull;
+        unsigned char buf[4096];
+        size_t got;
+        uint64_t seen = 0;
+        while ((got = fread(buf, 1, sizeof(buf), f)) > 0) {
+          for (size_t i = 0; i < got; i++)
+            *digest = (*digest ^ buf[i]) * 0x100000001b3ull;
+          seen += got;
+        }
+        fclose(f);
+        /* A file that changed size while it was read is not a save to trust. */
+        if (seen == size) {
+          *bytes += (size_t)size;
+          (*files)++;
+        }
+      }
+    }
+#ifdef _WIN32
+    more = FindNextFileA(h, &fd) != 0;
+#else
+    continue;
+#endif
+  }
+#ifdef _WIN32
+  FindClose(h);
+#else
+  closedir(d);
+#endif
+  return *files > 0;
+}
+
 static memblob collect_memory(ezcore_session *s, uint64_t want_flag) {
   memblob b = {0};
   unsigned n = ezcore_get_memory_descriptor_count(s);
@@ -1162,12 +1277,58 @@ static int check_battery(const context_t *ctx, result_t *r) {
     ezcore_audio_drain(s, sink, AUDIO_BUF_FRAMES);
   }
   memblob first = collect_memory(s, RETRO_MEMDESC_SAVE_RAM);
+  /* The per-game save folder, copied out before the unload frees the session:
+   * a core that saves by file keeps its files there, not in memory. */
+  char save_dir[1200] = {0};
+  const char *dir = ezcore_game_save_dir(s);
+  if (dir) snprintf(save_dir, sizeof(save_dir), "%s", dir);
   ezcore_unload(s);
 
   if (!first.len) {
+    /* Some cores have no battery memory at all and save by file instead (the
+     * SNES core writes <game>.srm). The runtime gives each game its own save
+     * folder and backs it up, so the proof is the same one the memory path
+     * makes: write, unload, reload, compare -- over the whole folder, because
+     * a save is whatever the core left there, not one guessed file name.
+     *
+     * The session above already wrote its save, and the unload packed it.
+     * Read the folder now, open the same dump again, and require every file
+     * back, unchanged, before the second session reads it. */
     free(first.data);
-    r->battery_verdict = "FAIL";
-    r->battery_reason = "core exposes no written battery-backed save memory";
+    if (!save_dir[0]) {
+      r->battery_verdict = "FAIL";
+      r->battery_reason = "no save folder for a core that saves by file";
+      return 0;
+    }
+    uint64_t before = 0;
+    size_t before_bytes = 0;
+    unsigned before_files = 0;
+    if (!save_dir_digest(save_dir, &before, &before_bytes, &before_files)) {
+      r->battery_verdict = "FAIL";
+      r->battery_reason = "the core wrote no save file";
+      return 0;
+    }
+    /* A restart must not see the folder the last session left behind: wipe it
+     * first, exactly as losing the app's data would. The runtime's backup is
+     * what has to bring it back. */
+    remove_dir_contents(save_dir);
+    s = open_session(ctx, &rc);
+    if (!s) {
+      r->battery_verdict = "FAIL";
+      r->battery_reason = "reload failed";
+      return rc;
+    }
+    ezcore_run_frame(s);
+    uint64_t after = 0;
+    size_t after_bytes = 0;
+    unsigned after_files = 0;
+    bool have_after = save_dir_digest(save_dir, &after, &after_bytes, &after_files);
+    ezcore_unload(s);
+    r->battery_bytes = before_bytes;
+    bool same = have_after && before == after && before_bytes == after_bytes &&
+                before_files == after_files;
+    r->battery_verdict = same ? "PASS" : "FAIL";
+    if (!same) r->battery_reason = "file-based save differs after unload and reload";
     return 0;
   }
   s = open_session(ctx, &rc);

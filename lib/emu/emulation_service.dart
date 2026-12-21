@@ -52,6 +52,14 @@ class EmulationService {
   double get sampleRate => runtime.sampleRate(_active);
   int get frameWidth => geometry.w;
   int get frameHeight => geometry.h;
+
+  /// The frame rate the core is running at now; it follows a core that
+  /// switches rate mid-session, where [geometry]'s `fps` is whatever the
+  /// runtime recorded.
+  double get frameRate => geometry.fps;
+
+  /// Quarter turns counter-clockwise the core asked the display for.
+  int get rotation => runtime.rotation(_active);
   int get audioPending => runtime.audioPending(_active);
 
   /// Keys from the last [start]'s `coreOptions` that the core did not
@@ -213,12 +221,19 @@ class EmulationService {
   void reset() => runtime.reset(_active);
 
   /// Reads back the option set the loaded core registered. Returns
-  /// `(key, defaultValue, value)` per index, or null when the index is out
-  /// of range. Values live until the core re-registers or the session ends.
-  List<({String key, String defaultValue, String value})> coreOptions() {
+  /// `(key, defaultValue, value, visible)` per index, or null when the index
+  /// is out of range. Values live until the core re-registers or the session
+  /// ends; [visible] is false for an option the core hides by context.
+  List<({String key, String defaultValue, String value, bool visible})>
+  coreOptions() {
     final count = runtime.coreOptionCount(_active);
     return [for (var i = 0; i < count; i++) ?runtime.coreOption(_active, i)];
   }
+
+  /// Runs the core's visibility callback after a value changed, so options it
+  /// hides by context are re-evaluated. Returns true on a visibility change.
+  bool updateCoreOptionDisplay() =>
+      runtime.updateCoreOptionDisplay(_active);
 
   /// Sets one core option on the live session. Returns false when the
   /// key matches no registered option (the caller reports it; nothing
@@ -231,7 +246,16 @@ class EmulationService {
   /// Whether the loaded core can serialize at all. False for a core whose
   /// `retro_serialize_size` is 0: offering it a snapshot can only fail, so
   /// the player hides the affordance instead.
-  bool get canSaveState => runtime.serializeSize(_active) > 0;
+  ///
+  /// Also false for a core whose state cannot leave this session -- one that
+  /// declared SINGLE_SESSION, ENDIAN_DEPENDENT or PLATFORM_DEPENDENT through
+  /// SET_SERIALIZATION_QUIRKS. Those bytes would be written to disk and
+  /// loaded by a later session, possibly on another machine, where they are
+  /// corruption rather than a save. The runtime clears those flags when it
+  /// cannot honour them, so the check is on what it kept.
+  bool get canSaveState =>
+      runtime.serializeSize(_active) > 0 &&
+      SaveStateQuirk.exportable(runtime.serializationFlags(_active));
 
   bool loadState(Uint8List bytes) => runtime.loadState(_active, bytes);
 

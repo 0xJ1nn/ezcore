@@ -506,6 +506,28 @@ class EzplayTest(unittest.TestCase):
         self.assertEqual(battery["bytes"], 0)
         self.assertEqual(result["checks"]["battery_save_roundtrip"], "FAIL")
 
+    def test_file_based_save_survives_a_restart(self):
+        """A core that saves by file, with no battery memory, must pass.
+
+        The SNES core is one: it writes <game>.srm into the save directory and
+        returns no SAVE_RAM. The harness proves the save by writing it,
+        unloading, wiping the folder and reloading, then comparing what the
+        runtime's backup put back.
+        """
+        self.assertTrue(ezplay_bin().is_file(), f"build ezplay first: {ezplay_bin()}")
+        core = build_dir() / f"libsynth_file_save_libretro{lib_suffix()}"
+        self.assertTrue(core.is_file(), f"build the file-save core first: {core}")
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            proc = self._run_legacy(core, self._battery_spec(tmp), tmp)
+        self.assertEqual(proc.returncode, 0,
+                         f"ezplay: {proc.stdout[-1500:]}\n{proc.stderr[-1500:]}")
+        result = json.loads(proc.stdout)
+        battery = result["battery_save"]
+        self.assertEqual(battery["verdict"], "PASS", battery.get("reason"))
+        self.assertGreater(battery["bytes"], 0)
+        self.assertEqual(result["checks"]["battery_save_roundtrip"], "PASS")
+
     def test_battery_session_runs_scripted_input(self):
         """Battery evidence must include the spec's scripted button presses.
 

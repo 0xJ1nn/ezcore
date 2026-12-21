@@ -91,7 +91,10 @@ int main(int argc, char **argv) {
   fputs("Synthetic harness fixture. Not game content.\n", cf);
   fclose(cf);
   snprintf(sysfile, sizeof(sysfile), "%s/synth-system.cfg", sysdir);
-  snprintf(savefile, sizeof(savefile), "%s/synth-save.dat", savedir);
+  /* One folder per game inside the save location: a core's files are named
+   * by the core, so two games must never share a folder. The content is
+   * synth-content.bin, so its folder is synth-content. */
+  snprintf(savefile, sizeof(savefile), "%s/synth-content/synth-save.dat", savedir);
   remove(sysfile);
   remove(savefile);
 

@@ -222,8 +222,19 @@ build_pocketbit() {
   # -Wl,/NODEFAULTLIB:, -fuse-ld=lld).
   local wargs=()
   if [ "$PLATFORM" = windows ]; then
-    wargs=(CC="$REAL_CC" CXX="$REAL_CXX" NATIVE_CC="$REAL_CC"
+    # NATIVE_CC: the boot-ROM compressor is a HOST program (its output is piped
+    # into a source file here), so it is built with the host compiler. The
+    # cross compiler would name it pb12.exe and produce a PE binary this shell
+    # cannot run; upstream looks it up as build/pb12 and would find nothing.
+    local native_cc="$REAL_CC"
+    [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ] && native_cc=cc
+    wargs=(CC="$REAL_CC" CXX="$REAL_CXX" NATIVE_CC="$native_cc"
            LDFLAGS="-static -Wl,--no-insert-timestamp")
+    if [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ]; then
+      # The link runs as `$(LD) ...` with LD = $(CC), so the wrapper's PE-safe
+      # link flags only reach it through LD on the command line.
+      wargs+=(LD="bash $ROOT/scripts/win-wrappers/cc")
+    fi
   fi
   MAKEBIN="$MAKEBIN" JOBS=1 \
     core_make "$SRC_DIR/SameBoy" libretro ${wargs[@]+"${wargs[@]}"}
@@ -271,11 +282,42 @@ build_advancebit() {
   # existing configure.
   local winargs=()
   if [ "$PLATFORM" = windows ]; then
-    # CMake needs a Windows path it can stat; the shell's is a MSYS one.
+    # CMake needs a Windows path it can stat; the shell's is a MSYS one, and
+    # only a Windows shell has cygpath at all (a Linux cross build passes the
+    # POSIX paths through).
+    local cc="$REAL_CC" cxx="$REAL_CXX"
+    if command -v cygpath >/dev/null 2>&1; then
+      cc="$(cygpath -w "$REAL_CC")"
+      cxx="$(cygpath -w "$REAL_CXX")"
+    fi
     winargs=(-DSKIP_LIBRARY=ON -DBUILD_LTO=OFF
-             "-DCMAKE_C_COMPILER=$(cygpath -w "$REAL_CC")"
-             "-DCMAKE_CXX_COMPILER=$(cygpath -w "$REAL_CXX")"
+             "-DCMAKE_C_COMPILER=$cc"
+             "-DCMAKE_CXX_COMPILER=$cxx"
+             # A PE target has no RPATH to rewrite at install time, and Ninja
+             # refuses to generate the relink step for one; build with the
+             # install RPATH instead.
+             -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
              "-DCMAKE_SHARED_LINKER_FLAGS=-static -Wl,--no-insert-timestamp")
+    if [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ]; then
+      # A Linux host also has its own zlib, libzip, sqlite and OpenGL headers,
+      # and every probe finds them, so the cross compile mixed Linux headers
+      # into a PE build. The find root is the MinGW sysroot next to the cross
+      # compiler, and an empty pkg-config search path makes pkg-config answer
+      # for the target too (the vendored fallbacks are then used). The
+      # vendored zlib predates this CMake's policy floor.
+      local mingw_root
+      mingw_root="$(cd "$(dirname "$(command -v x86_64-w64-mingw32-gcc)")/.." && pwd)"
+      mingw_root="$mingw_root/x86_64-w64-mingw32"
+      winargs+=(-DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DUSE_LIBZIP=OFF
+                -DCMAKE_SYSTEM_NAME=Windows
+                "-DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres"
+                "-DCMAKE_FIND_ROOT_PATH=$mingw_root"
+                -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY
+                -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY
+                -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY)
+      export PKG_CONFIG_LIBDIR="$(mktemp -d)"
+      trap 'rm -rf "$PKG_CONFIG_LIBDIR"' EXIT
+    fi
   fi
   # iOS: the libretro target is the only one this recipe stages, and it must
   # be a device dylib (CMAKE_SYSTEM_NAME=iOS is what makes CMake use the
@@ -317,18 +359,32 @@ build_realmode() {
   stage realmode "$SRC_DIR/dosbox-pure/$out"
 }
 
-# GPL-3.0 libretro core built from the pinned upstream commit. No delivery
-# pins are published: platform claims need their own verified builds.
+# SNES: bsnes (bsnes-emu/bsnes), the maintained accuracy-focused emulator with
+# an in-tree libretro target. Its platform detection has no Android branch, so
+# an Android build is made as platform=unix with the NDK clang, plus one patch
+# giving that platform a link rule; the desktop build keeps platform=linux.
+BSNES_SHA=11fa5e7608b6cc887d900541feef38a5947a8c6f
 build_bsnes() {
-  local pin=79d7f9de218b6ffa65a80bbdc5828532bc239232
-  clone https://github.com/libretro/bsnes-mercury.git "$SRC_DIR/bsnes-mercury"
-  core_reset "$SRC_DIR/bsnes-mercury"
-  git -C "$SRC_DIR/bsnes-mercury" fetch -q --depth 1 origin "$pin"
-  git -C "$SRC_DIR/bsnes-mercury" checkout -q "$pin"
-  core_make "$SRC_DIR/bsnes-mercury" PROFILE=performance
-  out="bsnes_mercury_performance_libretro.$LIB_SUFFIX"
-  [ "$PLATFORM" = ios ] && out="bsnes_mercury_performance_libretro_ios.dylib"
-  stage bsnes "$SRC_DIR/bsnes-mercury/$out" "bsnes_libretro.$LIB_SUFFIX"
+  clone https://github.com/bsnes-emu/bsnes.git "$SRC_DIR/bsnes"
+  core_reset "$SRC_DIR/bsnes"
+  git -C "$SRC_DIR/bsnes" cat-file -e "$BSNES_SHA^{commit}" 2>/dev/null \
+    || git -C "$SRC_DIR/bsnes" fetch --depth 1 origin "$BSNES_SHA"
+  git -C "$SRC_DIR/bsnes" checkout -q --detach "$BSNES_SHA"
+  local patch="$ROOT/patches/bsnes/0001-libretro-unix-link.patch"
+  if git -C "$SRC_DIR/bsnes" apply --reverse --check "$patch" >/dev/null 2>&1; then
+    echo "-- patch already applied: $(basename "$patch")"
+  else
+    git -C "$SRC_DIR/bsnes" apply "$patch"
+  fi
+  local plat="$MAKE_PLATFORM"
+  [ "$PLATFORM" = android ] && plat="platform=unix"
+  MAKE_PLATFORM_OVERRIDE="$plat" \
+    core_make "$SRC_DIR/bsnes/bsnes" target=libretro local=false
+  # The libretro target names its output bsnes_libretro.<ext> on every
+  # platform; iOS appends _ios to the dylib name.
+  out="bsnes_libretro.$LIB_SUFFIX"
+  [ "$PLATFORM" = ios ] && out="bsnes_libretro_ios.dylib"
+  stage bsnes "$SRC_DIR/bsnes/bsnes/out/$out"
 }
 
 # ------------- TIER 2: scripted, awaiting first verified run -------------
@@ -342,18 +398,29 @@ build_geometry1() {
   # This makefile passes BUILD_DATE (a value with a space) through its own
   # quote-heavy recipe. With the Windows wrapper as CC (`bash <script>`) the
   # define reached the compiler malformed; the bare compiler is used here.
+  # On a Linux cross build the linker is the wrapper's business: the makefile
+  # adds an ELF version script to the shared link, which lld rejects, so the
+  # link goes through the wrapper (`-Wl` flags are dropped there) while the
+  # compile stays bare.
   # LDFLAGS goes in the environment, not on the make command line: a
   # command-line value would replace the makefile's own `-shared` and link an
   # executable, while an environment value is only the starting point.
   # BUILD_DATE defaults to `date`, so two builds of the same commit embedded
   # different bytes; use the commit date instead so a pin describes the source.
   if [ "$PLATFORM" = windows ]; then
-    local build_date
+    local build_date margs=()
     build_date="$(TZ=UTC git -C "$SRC_DIR/swanstation" log -1 \
       --date=format-local:'%Y-%m-%d %H:%M:%S' --format=%cd)"
-    CC="$REAL_CC" CXX="$REAL_CXX" LDFLAGS="-static -Wl,--no-insert-timestamp" \
+    if [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ]; then
+      # LD is a makefile assignment (`LD = $(CXX)`), so only a command-line
+      # value reaches the link.
+      margs=(LD="bash $ROOT/scripts/win-wrappers/cc --cxx")
+    fi
+    CC="$REAL_CC" CXX="$REAL_CXX" \
+      LDFLAGS="-static -Wl,--no-insert-timestamp" \
       BUILD_DATE="$build_date" \
-      core_make "$SRC_DIR/swanstation" -f Makefile.libretro
+      core_make "$SRC_DIR/swanstation" -f Makefile.libretro \
+        ${margs[@]+"${margs[@]}"}
   elif [ "$PLATFORM" = android ]; then
     # The makefile guesses CPU_ARCH from the build computer (`uname -m`,
     # x86_64 here), so it compiled the x64 recompiler against the arm64
@@ -470,12 +537,41 @@ PY
   fi
   # TARGET_ARCH=arm64 (macOS only): the Makefile misdetects arm64
   # (contains "64") as x86_64 and injects -msse/-msse2. Override wins.
-  extra=""
+  local extra=()
   case "$PLATFORM" in
-    macos|ios) extra="TARGET_ARCH=arm64" ;;
+    macos|ios) extra=(TARGET_ARCH=arm64) ;;
   esac
-  # shellcheck disable=SC2086
-  core_make "$SRC_DIR/ppsspp/libretro" $extra
+  if [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ]; then
+    # The Windows branch assigns CC = gcc and CXX = g++ unconditionally, so
+    # the cross compiler only reaches it as a command-line value. The link
+    # also adds an ELF version script, which lld rejects, so LD goes through
+    # the wrapper while the compile keeps the bare compiler.
+    #
+    # Windows.h, Winsock2.h, D3Dcommon.h and friends are spelled with capitals
+    # in the sources, and resolve only on the case-insensitive Windows
+    # filesystem; the MinGW sysroot's headers are lowercase. The shim directory
+    # holds one-liner headers of each capitalised spelling that include the
+    # real one, and lives outside the repository.
+    local shim="$HOME/.cache/ezcore-work/win-case-shim"
+    mkdir -p "$shim"
+    local caps=(
+      AclAPI D3Dcommon D3Dcompiler DirectXMath Errors InitGuid Inspectable
+      SDKDDKVer ShlObj Uxtheme Vssym32 Wbemidl Windows Windowsx WindowsX
+      WinError Winsock2 WinSock2 WinUser WS2tcpip XAudio2 XInput
+    )
+    local cap
+    for cap in "${caps[@]}"; do
+      printf '#include <%s.h>\n' "$(echo "$cap" | tr 'A-Z' 'a-z')" > "$shim/$cap.h"
+    done
+    # The prebuilt FFmpeg import libraries are MSVC archives, which lld cannot
+    # link against the MinGW runtime, so the libretro Windows branch's
+    # unconditional FFMPEGLDFLAGS is emptied; only the optional AVI recording
+    # is left out.
+    extra=("CC=$REAL_CC -I$shim -Wno-incompatible-function-pointer-types"
+           "CXX=$REAL_CXX -I$shim"
+           "LD=bash $ROOT/scripts/win-wrappers/cc --cxx" "FFMPEGLDFLAGS=")
+  fi
+  core_make "$SRC_DIR/ppsspp/libretro" ${extra[@]+"${extra[@]}"}
   out="ppsspp_libretro.$LIB_SUFFIX"
   [ "$PLATFORM" = ios ] && out="ppsspp_libretro_ios.dylib"
   stage portcomp "$SRC_DIR/ppsspp/libretro/$out"
@@ -516,15 +612,27 @@ build_dualscreen() {
     || git -C "$SRC_DIR/melonDS" fetch --depth 1 origin "$DUALSCREEN_SHA"
   git -C "$SRC_DIR/melonDS" checkout -q --detach "$DUALSCREEN_SHA"
   require_interpreter_ios dualscreen
-  # The makefile picks its JIT backend from `uname -m` of the build
-  # computer, so an x86_64 host built the x64 JIT against the arm64
-  # compiler (and omitted the arm64 JIT sources). ARCH=arm64 selects the
-  # aarch64 recompiler; the ARM64XEmitter's cache-flush asm is arm64-only.
-  # LIBS= empties the unix branch's -lpthread -lrt (no such NDK libraries;
-  # bionic libc covers both) after its -lGL probe, which is skipped for a
-  # non-x86 ARCH, and adds a static C++ runtime: Android ships none.
   local margs=()
-  if [ "$PLATFORM" = android ]; then
+  if [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ]; then
+    # melonDS defines FILE as its VFS RFILE type before including C++ headers.
+    # libc++'s <list> then reaches MinGW's wchar.h, which declares
+    # __acrt_iob_func with whatever FILE means at that point, and the C++
+    # stdio.h has already declared it with the real one: a conflicting
+    # declaration, not a missing symbol. Including wchar.h first fixes the
+    # order, and only the cross build needs it (it is the only one using
+    # libc++ and the mingw headers together). It rides on the compiler value,
+    # not CXXFLAGS, which a command-line value would replace wholesale.
+    margs=("CXX=bash $ROOT/scripts/win-wrappers/cc --cxx -include wchar.h"
+           "MELONDS_VERSION=$(sed -n 's/^MELONDS_VERSION *= *"\(.*\)"/\1/p' \
+             "$SRC_DIR/melonDS/Makefile.common")")
+  elif [ "$PLATFORM" = android ]; then
+    # The makefile picks its JIT backend from `uname -m` of the build
+    # computer, so an x86_64 host built the x64 JIT against the arm64
+    # compiler (and omitted the arm64 JIT sources). ARCH=arm64 selects the
+    # aarch64 recompiler; the ARM64XEmitter's cache-flush asm is arm64-only.
+    # LIBS= empties the unix branch's -lpthread -lrt (no such NDK libraries;
+    # bionic libc covers both) after its -lGL probe, which is skipped for a
+    # non-x86 ARCH, and adds a static C++ runtime: Android ships none.
     margs=(ARCH=arm64 LIBS="-static-libstdc++")
   fi
   core_make "$SRC_DIR/melonDS" ${margs[@]+"${margs[@]}"}
@@ -567,6 +675,12 @@ build_cardcon() {
   # NOT safe here — this makefile accumulates $(fpic) $(SHARED) into
   # LDFLAGS, and wiping it produced an executable link (missing _start).
   extra="SYSTEM_ZLIB=1"
+  if [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ]; then
+    # A cross build links against the llvm-mingw sysroot, which has no zlib
+    # library or header, so the vendored copy is used as it is on Apple
+    # targets. pkg-config describes this Linux host, not the PE target.
+    extra=""
+  fi
   if [ "$PLATFORM" = android ]; then
     export LIBRARY_PATH="$ROOT/scripts/android-stubs${LIBRARY_PATH:+:$LIBRARY_PATH}"
     # The NDK sysroot has no zlib.pc, so pkg-config returns nothing and the
