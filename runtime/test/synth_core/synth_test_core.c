@@ -26,7 +26,11 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <pthread.h>
+#endif
 #include <time.h>
 
 #include "libretro.h"
@@ -244,6 +248,20 @@ static void file_save_derive(unsigned char *buf, size_t len, unsigned seed) {
 }
 #endif
 
+/* EZCORE_SYNTH_DISPLAY_CALLBACK: the visibility callback answers whether it
+ * runs on the thread that runs frames. */
+static uintptr_t frame_thread;
+static uintptr_t current_thread(void) {
+#ifdef _WIN32
+    return (uintptr_t)GetCurrentThreadId();
+#else
+    return (uintptr_t)pthread_self();
+#endif
+}
+static bool synth_update_display(void) {
+    return frame_thread != 0 && frame_thread == current_thread();
+}
+
 void retro_init(void) {
     g_cheat_reset_seen = false;
     g_cheat_set_seen = false;
@@ -331,6 +349,16 @@ void retro_set_environment(retro_environment_t cb) {
         env_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &v2);
     }
 #endif
+    /* EZCORE_SYNTH_DISPLAY_CALLBACK: register a visibility callback that
+     * answers whether it runs on the frame thread. The loop test calls
+     * ezcore_update_core_option_display from another thread and reads the
+     * answer back. */
+    if (env_cb && getenv("EZCORE_SYNTH_DISPLAY_CALLBACK")) {
+        static struct retro_core_options_update_display_callback update;
+        update.callback = synth_update_display;
+        env_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK,
+               &update);
+    }
 }
 
 void retro_set_video_refresh(retro_video_refresh_t cb) { video_cb = cb; }
@@ -583,6 +611,7 @@ static uint32_t poll_all_ports(void) {
 #endif
 
 void retro_run(void) {
+    frame_thread = current_thread();
 #if defined(EZCORE_SYNTH_LAZY_SAVE)
     g_serialization_ready = true;
 #endif

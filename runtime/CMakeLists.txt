@@ -866,6 +866,17 @@ add_test(NAME core_variables
   COMMAND test_core_variables
   $<TARGET_FILE:synth_variables_libretro>)
 
+# Every option-registration API (legacy variables, v1, v1 INTL) reaches the
+# same host surface, plus SET_VARIABLE and the visibility callback.
+add_executable(test_core_option_apis test/test_core_option_apis.c)
+target_link_libraries(test_core_option_apis PRIVATE ezcore_runtime)
+target_include_directories(test_core_option_apis PRIVATE include)
+add_dependencies(test_core_option_apis synth_variables_libretro)
+
+add_test(NAME core_option_apis
+  COMMAND test_core_option_apis
+  $<TARGET_FILE:synth_variables_libretro>)
+
 # Regression: a button held at reset time must not stay latched afterwards.
 add_test(NAME input_reset_clears_buttons
   COMMAND test_input_reset

@@ -525,6 +525,23 @@ class PlayerController extends ChangeNotifier {
     return worker.memoryRegions();
   }
 
+  /// The option set the running core declared, for the options screen. Each
+  /// entry is the runtime's own read-back: key, default, current value and
+  /// whether the core wants it shown. Empty when no session runs.
+  Future<List<Map<String, String>>> coreOptions() async {
+    if (!running || _closed) return const [];
+    return worker.coreOptions();
+  }
+
+  /// Saves one option into the live core and lets it re-compute which
+  /// options it hides. Returns the core's list read back afterwards, or null
+  /// when no session runs.
+  Future<List<Map<String, String>>?> setCoreOption(String key, String value) async {
+    if (!running || _closed) return null;
+    await worker.setCoreOption(key, value);
+    return worker.coreOptions();
+  }
+
   /// Soft-resets the running core. The loop applies it between frames, so the
   /// session never runs a reset concurrently with a frame.
   Future<void> reset() async {

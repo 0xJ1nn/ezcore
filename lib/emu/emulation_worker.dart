@@ -370,7 +370,8 @@ Future<void> _workerMain(SendPort ready) async {
             active.reset();
           case 'options':
             // Read-back of the option set the core registered: a list of
-            // records (key, defaultValue, value) the UI can render as-is.
+            // records (key, defaultValue, value, visible) the UI can render
+            // as-is. `visible` is '1' unless the core hid the option.
             result = active
                 .coreOptions()
                 .map(
@@ -378,6 +379,7 @@ Future<void> _workerMain(SendPort ready) async {
                     'key': o.key,
                     'default': o.defaultValue,
                     'value': o.value,
+                    'visible': o.visible ? '1' : '0',
                   },
                 )
                 .toList();

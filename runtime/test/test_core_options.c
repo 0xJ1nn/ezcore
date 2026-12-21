@@ -241,6 +241,92 @@ int main(int argc, char **argv) {
   ezcore_unload(s);
   test_unsetenv("EZCORE_SYNTH_OPTIONS_V2_INTL");
 
+  /* === SET_CORE_OPTIONS_DISPLAY + UPDATE_DISPLAY_CALLBACK ===
+   * A core hides one option by context and registers the callback that
+   * re-computes visibility. The host must store the hidden flag, expose it,
+   * and be able to run the callback on demand. */
+  test_setenv("EZCORE_SYNTH_OPTION_DISPLAY", "1");
+  s = ezcore_load(core_path, err, sizeof(err));
+  CHECK(s != NULL, "options core loads (display)");
+  CHECK(ezcore_get_core_option_count(s) == 2, "display: both options stored");
+  CHECK(ezcore_get_core_option_visible(s, 0), "display: option 0 visible");
+  CHECK(!ezcore_get_core_option_visible(s, 1),
+        "display: the hidden option reports hidden");
+  CHECK(ezcore_get_core_option(s, 1, &key, &def, &val) &&
+            key && strcmp(key, "test_frameskip") == 0,
+        "display: a hidden option is still readable, only hidden");
+  CHECK(!ezcore_update_core_option_display(s),
+        "display: the callback runs and reports no change");
+  CHECK(!ezcore_get_core_option_visible(s, 1),
+        "display: a callback that changes nothing leaves the option hidden");
+  ezcore_unload(s);
+  test_unsetenv("EZCORE_SYNTH_OPTION_DISPLAY");
+
+  /* A core with no callback: update_display is false, not a crash. */
+  s = ezcore_load(core_path, err, sizeof(err));
+  CHECK(s != NULL, "options core loads (no callback)");
+  CHECK(!ezcore_update_core_option_display(s),
+        "no callback: update_display reports false");
+  CHECK(ezcore_get_core_option_visible(s, 0), "no callback: options visible");
+  ezcore_unload(s);
+
+  /* === A NULL default_value means the first value is the default ===
+   * libretro.h says so for retro_core_option_definition (v1) and for the v2
+   * struct too. A core that leaves it NULL used to get a NULL default and a
+   * NULL current value, so GET_VARIABLE answered "no such option" for it. */
+  test_setenv("EZCORE_SYNTH_OPTIONS_V2_INTL", "0");
+  test_setenv("EZCORE_SYNTH_OPTION_BLANK_DEFAULT", "1");
+  s = ezcore_load(core_path, err, sizeof(err));
+  CHECK(s != NULL, "options core loads (blank default)");
+  CHECK(ezcore_get_core_option(s, 1, &key, &def, &val) && key &&
+            strcmp(key, "test_frameskip") == 0,
+        "blank default: the option is stored");
+  CHECK(def != NULL && strcmp(def, "disabled") == 0,
+        "blank default: the default is the first value");
+  CHECK(val != NULL && strcmp(val, "disabled") == 0,
+        "blank default: the current value starts at the default");
+  ezcore_unload(s);
+  test_unsetenv("EZCORE_SYNTH_OPTION_BLANK_DEFAULT");
+
+  /* === A re-registration keeps the player's current values ===
+   * A core that registers again while a game loads (common) must not reset
+   * an option the player already changed, as long as the new definition
+   * still allows that value. A key that disappeared goes away. */
+  s = ezcore_load(core_path, err, sizeof(err));
+  CHECK(s != NULL, "options core loads (re-register)");
+  CHECK(ezcore_set_core_option(s, "test_region", "pal"),
+        "re-register: the player picks pal");
+  test_setenv("EZCORE_SYNTH_REREGISTER", "1");
+  CHECK(ezcore_load_game(s, "/dev/null", NULL, 0), "re-register: game loads");
+  CHECK(ezcore_get_core_option_count(s) == 2,
+        "re-register: the new definition set is the stored one");
+  CHECK(ezcore_get_core_option(s, 0, &key, &def, &val) && val &&
+            strcmp(val, "pal") == 0,
+        "re-register: the player's value survives");
+  CHECK(ezcore_get_core_option(s, 1, &key, &def, &val) && def &&
+            strcmp(def, "disabled") == 0,
+        "re-register: a NULL default becomes the first value");
+  CHECK(ezcore_get_core_option(s, 1, &key, &def, &val) && val &&
+            strcmp(val, "disabled") == 0,
+        "re-register: an untouched option takes the new default");
+  CHECK(!ezcore_get_core_option_visible(s, 1),
+        "re-register: the visibility the core set while loading is kept");
+  ezcore_unload(s);
+  test_unsetenv("EZCORE_SYNTH_REREGISTER");
+
+  /* A value the new definition no longer allows falls back to its default. */
+  s = ezcore_load(core_path, err, sizeof(err));
+  CHECK(s != NULL, "options core loads (dropped value)");
+  CHECK(ezcore_set_core_option(s, "test_region", "pal"),
+        "dropped value: the player picks pal");
+  test_setenv("EZCORE_SYNTH_REREGISTER_NARROW", "1");
+  CHECK(ezcore_load_game(s, "/dev/null", NULL, 0), "dropped value: game loads");
+  CHECK(ezcore_get_core_option(s, 0, &key, &def, &val) && val &&
+            strcmp(val, "auto") == 0,
+        "dropped value: a value the new list drops falls back to the default");
+  ezcore_unload(s);
+  test_unsetenv("EZCORE_SYNTH_REREGISTER_NARROW");
+
   /* === Unsupported frontend features are named in the log, once each ===
    * A core that asks for rotation or rumble must learn the host declined, and
    * whoever reads the log must see which feature the core wanted. */

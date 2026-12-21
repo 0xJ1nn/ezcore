@@ -303,6 +303,18 @@ uint64_t ezcore_loop_control_cheat_set(ezcore_loop *loop, unsigned index,
                                         bool enabled, const char *code);
 uint64_t ezcore_loop_control_option(ezcore_loop *loop, const char *key,
                                      const char *value);
+
+/* Runs the core's option-visibility callback on the loop thread, between two
+ * frames, and reports what it returned. A core registered that callback
+ * because its options hide and show by context; running it anywhere but the
+ * thread that runs frames would enter the core concurrently with a frame. */
+uint64_t ezcore_loop_control_option_display(ezcore_loop *loop);
+
+/* The loop driving [s], or NULL when the session runs without one. A host
+ * call that enters the core must not do so concurrently with a loop's
+ * frames; these two say whether the caller is already on the loop's thread. */
+ezcore_loop *ezcore_session_loop(ezcore_session *s);
+bool ezcore_loop_thread_is_current(ezcore_loop *loop);
 bool ezcore_loop_control_wait(ezcore_loop *loop, uint64_t token,
                               uint32_t timeout_ms, bool *result);
 bool ezcore_loop_stats(ezcore_loop *loop, ezcore_loop_statistics *out);
@@ -364,6 +376,22 @@ unsigned ezcore_get_core_option_count(ezcore_session *s);
 bool ezcore_get_core_option(ezcore_session *s, unsigned index,
                             const char **key, const char **default_value,
                             const char **value);
+
+/* Whether the core currently wants option [index] shown. Cores hide and
+ * show options by context (a renderer choice that only matters for one
+ * backend), through SET_CORE_OPTIONS_DISPLAY or the callback they register
+ * with SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK. An out-of-range index or a
+ * NULL session is answered true: an option that does not exist is not a
+ * hidden one, and the caller already learns it is missing from
+ * ezcore_get_core_option. */
+bool ezcore_get_core_option_visible(ezcore_session *s, unsigned index);
+
+/* Runs the core's visibility callback, if it registered one, so it can
+ * re-hide or re-show options after a value changed. Call it after
+ * ezcore_set_core_option (and once after loading a game) and then re-read
+ * ezcore_get_core_option_visible. Returns true when the core reports that
+ * some option's visibility changed. */
+bool ezcore_update_core_option_display(ezcore_session *s);
 
 /* Set the current value of a core option by key.  The value is deep-copied
  * into runtime memory; the caller's string may be freed or reused afterwards.

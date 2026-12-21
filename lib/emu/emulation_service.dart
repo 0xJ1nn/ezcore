@@ -221,12 +221,19 @@ class EmulationService {
   void reset() => runtime.reset(_active);
 
   /// Reads back the option set the loaded core registered. Returns
-  /// `(key, defaultValue, value)` per index, or null when the index is out
-  /// of range. Values live until the core re-registers or the session ends.
-  List<({String key, String defaultValue, String value})> coreOptions() {
+  /// `(key, defaultValue, value, visible)` per index, or null when the index
+  /// is out of range. Values live until the core re-registers or the session
+  /// ends; [visible] is false for an option the core hides by context.
+  List<({String key, String defaultValue, String value, bool visible})>
+  coreOptions() {
     final count = runtime.coreOptionCount(_active);
     return [for (var i = 0; i < count; i++) ?runtime.coreOption(_active, i)];
   }
+
+  /// Runs the core's visibility callback after a value changed, so options it
+  /// hides by context are re-evaluated. Returns true on a visibility change.
+  bool updateCoreOptionDisplay() =>
+      runtime.updateCoreOptionDisplay(_active);
 
   /// Sets one core option on the live session. Returns false when the
   /// key matches no registered option (the caller reports it; nothing

@@ -81,6 +81,9 @@ typedef struct ezh_engine_vtable {
   unsigned (*option_count)(const ezh_engine *);
   void (*option_get)(const ezh_engine *, unsigned i, const char **key,
                      const char **def, const char **value);
+  /* Whether the core wants option i shown; an engine with no visibility
+   * notion answers 1. */
+  int (*option_visible)(const ezh_engine *, unsigned i);
   int (*option_set)(ezh_engine *, const char *key, const char *value);
 } ezh_engine_vtable;
 

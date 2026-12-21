@@ -42,7 +42,7 @@
  *              -> u32 n_failed, n_failed x u32 index
  *   RESET      (none)                  -> (nothing)
  *   OPTIONS    (none)                  -> u32 n, n x (str key, str default,
- *                                         str value)
+ *                                         str value, u8 visible)
  *   SET_OPTION str key, str value      -> u8 matched
  *   CLOSE      (none)                  -> (nothing); the host then exits 0
  *   ANALOG     u32 port, u32 stick, u32 axis, i32 value -> (nothing)

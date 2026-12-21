@@ -152,6 +152,42 @@ static struct retro_memory_map g_memory_map = {
 static retro_environment_t g_env_cb;
 static unsigned g_host_core_options_version = 0;
 
+/* Counts the host's calls to the visibility callback. */
+static int g_display_queries = 0;
+static bool update_display(void) {
+   g_display_queries++;
+   return false;
+}
+
+/* Re-registers the option set with a blank default for test_frameskip, as a
+ * core does while loading a game, and hides one option while it is at it.
+ * Called from retro_load_game when EZCORE_SYNTH_REREGISTER is set; with
+ * EZCORE_SYNTH_REREGISTER_NARROW, test_region loses its "pal" value. */
+static void reregister_options(bool narrow) {
+   static struct retro_core_option_v2_definition defs[] = {
+      {
+         .key           = "test_region",
+         .desc          = "Console Region",
+         .values        = { { "auto", "Auto" }, { "ntsc-u", "NTSC-U" },
+                            { "pal", "PAL" }, { NULL, NULL } },
+         .default_value = "auto",
+      },
+      {
+         .key           = "test_frameskip",
+         .desc          = "Frameskip",
+         .values        = { { "disabled", NULL }, { "enabled", NULL },
+                            { NULL, NULL } },
+         .default_value = NULL,  /* the first value is the default */
+      },
+      { .key = NULL },
+   };
+   if (narrow) defs[0].values[2].value = NULL;  /* drops "pal" */
+   struct retro_core_options_v2 opts = { NULL, defs };
+   g_env_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &opts);
+   struct retro_core_option_display hide = { "test_frameskip", false };
+   g_env_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &hide);
+}
+
 /* ---- Required libretro entry points ---- */
 
 unsigned retro_api_version(void) { return RETRO_API_VERSION; }
@@ -179,6 +215,12 @@ void retro_deinit(void) { }
 
 bool retro_load_game(const struct retro_game_info *game) {
    (void)game;
+   /* Simulate the core re-registering its options while a game loads (as
+    * many cores do), before it frees / reuses its option data below. */
+   if (getenv("EZCORE_SYNTH_REREGISTER"))
+      reregister_options(false);
+   else if (getenv("EZCORE_SYNTH_REREGISTER_NARROW"))
+      reregister_options(true);
    /* Simulate the core freeing / reusing its option data after the host
     * has had a chance to copy it.  The runtime MUST have deep-copied
     * everything during env_cb, so its stored copies must remain valid. */
@@ -254,6 +296,35 @@ void retro_set_environment(retro_environment_t cb) {
                (void *)&g_core_options_intl);
    }
    /* If version == 0 (unhandled), no options are sent */
+
+   /* One option is hidden up front, and the core registers its own
+    * visibility callback, so the host has something to ask.
+    * EZCORE_SYNTH_OPTION_DISPLAY selects it. */
+   if (getenv("EZCORE_SYNTH_OPTION_DISPLAY")) {
+      struct retro_core_option_display hidden = { "test_frameskip", false };
+      g_env_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &hidden);
+      struct retro_core_options_update_display_callback cb = {
+         update_display,
+      };
+      g_env_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK, &cb);
+   }
+
+   /* A definition with no default_value: libretro.h says the first value is
+    * then the default. */
+   if (getenv("EZCORE_SYNTH_OPTION_BLANK_DEFAULT")) {
+      static struct retro_core_options_v2 blank;
+      static struct retro_core_option_v2_definition defs[] = {
+         { .key = "test_region", .desc = "Console Region",
+           .values = { { "auto", NULL }, { "pal", NULL }, { NULL, NULL } },
+           .default_value = "auto" },
+         { .key = "test_frameskip", .desc = "Frameskip",
+           .values = { { "disabled", NULL }, { "enabled", NULL }, { NULL, NULL } },
+           .default_value = NULL },
+         { .key = NULL },
+      };
+      blank.definitions = defs;
+      g_env_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &blank);
+   }
 
    /* Input descriptors */
    g_env_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS,

@@ -57,6 +57,7 @@ struct ezcore_core_option {
   char **values;        /* NULL-terminated array of deep-copied values */
   char **labels;        /* parallel array of labels (may hold NULL)    */
   unsigned num_values;  /* non-NULL entries in values/labels            */
+  bool visible;         /* hidden by SET_CORE_OPTIONS_DISPLAY?          */
 };
 
 /* A deep-copied retro_input_descriptor. */
@@ -99,6 +100,27 @@ static char *ezcore_strdup(const char *s) {
   char *copy = (char *)malloc(len + 1);
   if (copy) memcpy(copy, s, len + 1);
   return copy;
+}
+
+/* Frees one option array, including every string it owns. */
+static void free_option_array(struct ezcore_core_option *options,
+                              unsigned count) {
+  for (unsigned i = 0; i < count; i++) {
+    struct ezcore_core_option *co = &options[i];
+    free(co->key);
+    free(co->desc);
+    free(co->value);
+    free(co->default_value);
+    if (co->values) {
+      for (unsigned j = 0; j < co->num_values; j++) free(co->values[j]);
+      free(co->values);
+    }
+    if (co->labels) {
+      for (unsigned j = 0; j < co->num_values; j++) free(co->labels[j]);
+      free(co->labels);
+    }
+  }
+  free(options);
 }
 
 struct ezcore_session {
@@ -189,6 +211,11 @@ struct ezcore_session {
   /* Raised when the host changes an option value; consumed (cleared) by the
    * core's next RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE. */
   bool core_options_dirty;
+  /* The core's own visibility callback (SET_CORE_OPTIONS_UPDATE_DISPLAY_
+   * CALLBACK). The core re-hides or re-shows options by calling back into
+   * env_cb with SET_CORE_OPTIONS_DISPLAY; the host calls it after a value
+   * changes and after the game loads, as libretro.h describes. */
+  retro_core_options_update_display_callback_t options_update_display;
   struct ezcore_input_desc *input_descs;
   unsigned num_input_descs;
   struct ezcore_controller_port *controller_ports;
@@ -856,22 +883,7 @@ static void ezcore_restore_save_dir(const char *dir, const char *archive) {
 
 static void ezcore_free_core_options(ezcore_session *s) {
   if (!s->core_options) return;
-  for (unsigned i = 0; i < s->num_core_options; i++) {
-    struct ezcore_core_option *co = &s->core_options[i];
-    free(co->key);
-    free(co->desc);
-    free(co->value);
-    free(co->default_value);
-    if (co->values) {
-      for (unsigned j = 0; j < co->num_values; j++) free(co->values[j]);
-      free(co->values);
-    }
-    if (co->labels) {
-      for (unsigned j = 0; j < co->num_values; j++) free(co->labels[j]);
-      free(co->labels);
-    }
-  }
-  free(s->core_options);
+  free_option_array(s->core_options, s->num_core_options);
   s->core_options = NULL;
   s->num_core_options = 0;
 }
@@ -923,47 +935,222 @@ static void clear_input(ezcore_session *s) {
   s->pointer_pressed = false;
 }
 
-/* Deep-copy a v2 option set into the active session. Shared by
- * SET_CORE_OPTIONS_V2 and SET_CORE_OPTIONS_V2_INTL. */
-static bool store_core_options_v2(const struct retro_core_options_v2 *opts) {
-  /* Deep-copy a v2 option set into the session.  The core retains
-   * ownership of all strings; we duplicate them so they survive
-   * beyond the env_cb call. */
+/* Replace the session's option set with [count] zeroed entries. The old set
+ * is handed back through [previous] so the caller can carry the player's
+ * current values into the new definitions and free it afterwards. Every
+ * registration path (legacy variables, v1, v1 INTL, v2, v2 INTL) goes
+ * through it, because a core may re-register while a game is loading. */
+static bool begin_option_set(unsigned count,
+                             struct ezcore_core_option **previous,
+                             unsigned *previous_count) {
   if (!g_active) return false;
-  ezcore_free_core_options(g_active);
-  if (!opts || !opts->definitions) return true;
-  /* definitions is terminated by a zeroed-out struct (key == NULL) */
-  unsigned count = 0;
-  while (count < 1024 && opts->definitions[count].key) count++;
+  *previous = g_active->core_options;
+  *previous_count = g_active->num_core_options;
+  g_active->core_options = NULL;
+  g_active->num_core_options = 0;
   if (count == 0) return true;
   g_active->core_options =
       (struct ezcore_core_option *)calloc(count, sizeof(*g_active->core_options));
   if (!g_active->core_options) return false;
   g_active->num_core_options = count;
+  return true;
+}
+
+/* Keeps the player's current value for [co] when the previous set had the
+ * same key and the new definition still allows that value. Otherwise the
+ * option keeps its new default. */
+static void carry_over_value(const struct ezcore_core_option *previous,
+                             unsigned previous_count,
+                             struct ezcore_core_option *co) {
+  for (unsigned i = 0; i < previous_count; i++) {
+    const struct ezcore_core_option *old = &previous[i];
+    if (!old->key || !co->key || strcmp(old->key, co->key) != 0) continue;
+    if (!old->value) return;
+    /* A definition that lists no values restricts nothing, so the old
+     * choice is kept; one that lists values must still offer it. */
+    bool allowed = co->num_values == 0;
+    for (unsigned j = 0; j < co->num_values; j++)
+      if (co->values[j] && strcmp(co->values[j], old->value) == 0)
+        allowed = true;
+    if (allowed) {
+      free(co->value);
+      co->value = ezcore_strdup(old->value);
+    }
+    return;
+  }
+}
+
+/* Deep-copy one option's value list. Shared by the v1 and v2 structs:
+ * both carry the same retro_core_option_value array, terminated by a
+ * NULL value. */
+static void copy_option_values(struct ezcore_core_option *co,
+                               const struct retro_core_option_value *values) {
+  unsigned nv = 0;
+  while (nv < RETRO_NUM_CORE_OPTION_VALUES_MAX && values[nv].value) nv++;
+  co->num_values = nv;
+  if (nv == 0) return;
+  co->values = (char **)calloc(nv + 1, sizeof(char *));
+  co->labels = (char **)calloc(nv + 1, sizeof(char *));
+  if (!co->values || !co->labels) return;
+  for (unsigned j = 0; j < nv; j++) {
+    co->values[j] = ezcore_strdup(values[j].value);
+    co->labels[j] = ezcore_strdup(values[j].label);
+  }
+}
+
+/* A definition that leaves default_value NULL means its first value is the
+ * default (libretro.h, retro_core_option_definition::default_value). */
+static const char *option_default(const char *declared,
+                                  char *const *values) {
+  if (declared) return declared;
+  return values && values[0] ? values[0] : NULL;
+}
+
+/* Deep-copy a v2 option set into the active session. Shared by
+ * SET_CORE_OPTIONS_V2 and SET_CORE_OPTIONS_V2_INTL. */
+static bool store_core_options_v2(const struct retro_core_options_v2 *opts) {
+  /* The core retains ownership of all strings; we duplicate them so they
+   * survive beyond the env_cb call. */
+  if (!g_active) return false;
+  struct ezcore_core_option *previous = NULL;
+  unsigned previous_count = 0;
+  /* definitions is terminated by a zeroed-out struct (key == NULL) */
+  unsigned count = 0;
+  if (opts && opts->definitions)
+    while (count < 1024 && opts->definitions[count].key) count++;
+  if (!begin_option_set(count, &previous, &previous_count)) {
+    free_option_array(previous, previous_count);
+    return false;
+  }
   for (unsigned i = 0; i < count; i++) {
     const struct retro_core_option_v2_definition *d = &opts->definitions[i];
     struct ezcore_core_option *co = &g_active->core_options[i];
     co->key = ezcore_strdup(d->key);
     co->desc = ezcore_strdup(d->desc);
-    co->default_value = ezcore_strdup(d->default_value);
-    co->value = ezcore_strdup(d->default_value); /* init current = default */
-    /* values[] is terminated by { NULL, NULL } */
-    unsigned nv = 0;
-    while (nv < RETRO_NUM_CORE_OPTION_VALUES_MAX &&
-           d->values[nv].value) nv++;
-    co->num_values = nv;
-    if (nv > 0) {
-      co->values = (char **)calloc(nv + 1, sizeof(char *));
-      co->labels = (char **)calloc(nv + 1, sizeof(char *));
-      if (co->values && co->labels) {
-        for (unsigned j = 0; j < nv; j++) {
-          co->values[j] = ezcore_strdup(d->values[j].value);
-          co->labels[j] = ezcore_strdup(d->values[j].label);
-        }
-      }
-    }
+    copy_option_values(co, d->values);
+    co->default_value =
+        ezcore_strdup(option_default(d->default_value, co->values));
+    co->value = ezcore_strdup(co->default_value); /* init current = default */
+    co->visible = true; /* libretro.h: everything is visible by default */
+    carry_over_value(previous, previous_count, co);
   }
+  free_option_array(previous, previous_count);
   return true;
+}
+
+/* Deep-copy a v1 option set (SET_CORE_OPTIONS, and the US half of
+ * SET_CORE_OPTIONS_INTL) into the session. */
+static bool store_core_options_v1(const struct retro_core_option_definition *defs) {
+  if (!g_active) return false;
+  struct ezcore_core_option *previous = NULL;
+  unsigned previous_count = 0;
+  unsigned count = 0;
+  if (defs)
+    while (count < 1024 && defs[count].key) count++;
+  if (!begin_option_set(count, &previous, &previous_count)) {
+    free_option_array(previous, previous_count);
+    return false;
+  }
+  for (unsigned i = 0; i < count; i++) {
+    const struct retro_core_option_definition *d = &defs[i];
+    struct ezcore_core_option *co = &g_active->core_options[i];
+    co->key = ezcore_strdup(d->key);
+    co->desc = ezcore_strdup(d->desc);
+    copy_option_values(co, d->values);
+    co->default_value =
+        ezcore_strdup(option_default(d->default_value, co->values));
+    co->value = ezcore_strdup(co->default_value);
+    co->visible = true;
+    carry_over_value(previous, previous_count, co);
+  }
+  free_option_array(previous, previous_count);
+  return true;
+}
+
+/* Deep-copy the legacy variable list (SET_VARIABLES). Each entry is
+ * "Title; first|second|third": the text before ';' is the description,
+ * the first value is the default. The array ends at a NULL key. */
+static bool store_legacy_variables(const struct retro_variable *vars) {
+  if (!g_active) return false;
+  struct ezcore_core_option *previous = NULL;
+  unsigned previous_count = 0;
+  unsigned count = 0;
+  if (vars)
+    while (count < 1024 && vars[count].key) count++;
+  if (!begin_option_set(count, &previous, &previous_count)) {
+    free_option_array(previous, previous_count);
+    return false;
+  }
+  for (unsigned i = 0; i < count; i++) {
+    struct ezcore_core_option *co = &g_active->core_options[i];
+    co->key = ezcore_strdup(vars[i].key);
+    co->visible = true;
+    const char *spec = vars[i].value ? vars[i].value : "";
+    const char *semi = strchr(spec, ';');
+    if (semi) {
+      size_t dlen = (size_t)(semi - spec);
+      co->desc = (char *)malloc(dlen + 1);
+      if (co->desc) {
+        memcpy(co->desc, spec, dlen);
+        co->desc[dlen] = '\0';
+      }
+      spec = semi + 1;
+      while (*spec == ' ') spec++;
+    }
+    /* Count '|'-separated values so the arrays are exact. */
+    unsigned nv = spec[0] ? 1 : 0;
+    for (const char *p = spec; *p; p++)
+      if (*p == '|') nv++;
+    co->values = (char **)calloc(nv + 1, sizeof(char *));
+    co->labels = (char **)calloc(nv + 1, sizeof(char *));
+    if (!co->values) {
+      free_option_array(previous, previous_count);
+      return false;
+    }
+    const char *at = spec;
+    for (unsigned j = 0; j < nv; j++) {
+      const char *bar = strchr(at, '|');
+      size_t len = bar ? (size_t)(bar - at) : strlen(at);
+      co->values[j] = (char *)malloc(len + 1);
+      if (co->values[j]) {
+        memcpy(co->values[j], at, len);
+        co->values[j][len] = '\0';
+      }
+      at = bar ? bar + 1 : at + len;
+    }
+    co->num_values = nv;
+    co->default_value = nv ? ezcore_strdup(co->values[0]) : NULL;
+    co->value = ezcore_strdup(co->default_value);
+    carry_over_value(previous, previous_count, co);
+  }
+  free_option_array(previous, previous_count);
+  return true;
+}
+
+/* Ask the core to re-compute which options it hides. The callback calls
+ * back into env_cb, i.e. it runs core code, so it may only run on the thread
+ * that runs frames. When the runtime-owned loop drives this session the app
+ * reaches this function from another thread, and taking the run lock would
+ * serialise it but still run the core on the wrong thread -- so it is queued
+ * to the loop instead, like every other core call from outside it. On the
+ * loop's own thread (a value set through the control queue) it runs here,
+ * between two frames. With no loop there is only one thread and it runs. */
+static bool run_option_display_callback(ezcore_session *s) {
+  if (!s || !s->options_update_display) return false;
+  ezcore_loop *loop = ezcore_session_loop(s);
+  /* No loop, or already on its thread: enter the core here, between frames. */
+  if (!loop || ezcore_loop_thread_is_current(loop)) {
+    ezcore_session *prev = g_active;
+    g_active = s;
+    bool changed = s->options_update_display();
+    g_active = prev;
+    return changed;
+  }
+  bool result = false;
+  uint64_t token = ezcore_loop_control_option_display(loop);
+  if (!token) return false;
+  ezcore_loop_control_wait(loop, token, 2000, &result);
+  return result;
 }
 
 /* Every environment call by name, so a declined one can be reported. */
@@ -1460,45 +1647,69 @@ static bool env_cb(unsigned cmd, void *data) {
       return store_core_options_v2(intl ? intl->us : NULL);
     }
     case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL: {
-      /* v1 INTL variant.  We store the US (English) definitions using
-       * the same internal representation as V2.  The translated `local`
-       * set is intentionally not stored: the host option surface exposes
-       * the canonical US strings so that option *keys* and *values*
-       * (which must be language-independent) are queryable. */
+      /* v1 INTL variant: the US (English) definitions are stored; the
+       * translated `local` set is not, because option keys and values are
+       * language-independent and the host surface exposes the canonical
+       * strings. */
       const struct retro_core_options_intl *opts_intl = data;
+      return store_core_options_v1(opts_intl ? opts_intl->us : NULL);
+    }
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS:
+      /* v1: a plain retro_core_option_definition array. */
+      return store_core_options_v1(
+          (const struct retro_core_option_definition *)data);
+    case RETRO_ENVIRONMENT_SET_VARIABLES:
+      /* The oldest options API, still used by the LCD-handheld and Atari
+       * 2600 cores. Stored exactly like the newer sets so the host option
+       * surface and GET_VARIABLE work for them too. */
+      return store_legacy_variables((const struct retro_variable *)data);
+    case RETRO_ENVIRONMENT_SET_VARIABLE: {
+      /* The core forces one option's value (its own hotkey, a migrated
+       * setting). A NULL struct only asks whether the call is available. */
+      const struct retro_variable *var = data;
       if (!g_active) return false;
-      ezcore_free_core_options(g_active);
-      if (!opts_intl || !opts_intl->us) return true;
-      /* us array is terminated by an entry with key == NULL */
-      unsigned count = 0;
-      while (count < 1024 && opts_intl->us[count].key) count++;
-      if (count == 0) return true;
-      g_active->core_options =
-          (struct ezcore_core_option *)calloc(count, sizeof(*g_active->core_options));
-      if (!g_active->core_options) return false;
-      g_active->num_core_options = count;
-      for (unsigned i = 0; i < count; i++) {
-        const struct retro_core_option_definition *d = &opts_intl->us[i];
+      if (!var) return true;
+      if (!var->key || !var->value) return false;
+      for (unsigned i = 0; i < g_active->num_core_options; i++) {
         struct ezcore_core_option *co = &g_active->core_options[i];
-        co->key = ezcore_strdup(d->key);
-        co->desc = ezcore_strdup(d->desc);
-        co->default_value = ezcore_strdup(d->default_value);
-        co->value = ezcore_strdup(d->default_value);
-        unsigned nv = 0;
-        while (nv < RETRO_NUM_CORE_OPTION_VALUES_MAX &&
-               d->values[nv].value) nv++;
-        co->num_values = nv;
-        if (nv > 0) {
-          co->values = (char **)calloc(nv + 1, sizeof(char *));
-          co->labels = (char **)calloc(nv + 1, sizeof(char *));
-          if (co->values && co->labels) {
-            for (unsigned j = 0; j < nv; j++) {
-              co->values[j] = ezcore_strdup(d->values[j].value);
-              co->labels[j] = ezcore_strdup(d->values[j].label);
-            }
-          }
+        if (!co->key || strcmp(co->key, var->key) != 0) continue;
+        /* libretro.h: the value must be one the option defines. */
+        bool defined = false;
+        for (unsigned j = 0; j < co->num_values; j++)
+          if (co->values[j] && strcmp(co->values[j], var->value) == 0)
+            defined = true;
+        if (!defined) return false;
+        if (!co->value || strcmp(co->value, var->value) != 0) {
+          free(co->value);
+          co->value = ezcore_strdup(var->value);
+          g_active->core_options_dirty = true;
+        }
+        return true;
+      }
+      return false;
+    }
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY: {
+      /* Shows or hides one option. A NULL struct only asks whether the
+       * call is available; an unknown key is a core's mistake, not ours. */
+      const struct retro_core_option_display *display = data;
+      if (!g_active) return false;
+      if (!display) return true;
+      if (!display->key) return false;
+      for (unsigned i = 0; i < g_active->num_core_options; i++) {
+        struct ezcore_core_option *co = &g_active->core_options[i];
+        if (co->key && strcmp(co->key, display->key) == 0) {
+          co->visible = display->visible;
+          return true;
         }
       }
+      return false;
+    }
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK: {
+      /* The core registers the function that re-computes visibility. A
+       * NULL struct unsets it but still proves the call is available. */
+      const struct retro_core_options_update_display_callback *update = data;
+      if (!g_active) return false;
+      g_active->options_update_display = update ? update->callback : NULL;
       return true;
     }
     case RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK: {
@@ -2255,6 +2466,9 @@ bool ezcore_load_game(ezcore_session *s, const char *rom_path, const void *data,
    * announced while loading; the rest comes from its own report now that
    * loading is over and querying is safe. */
   if (ok) av_record_fill_from_core(s);
+  /* libretro.h: the host may call the visibility callback after loading a
+   * game, to learn each option's initial visibility. */
+  if (ok) run_option_display_callback(s);
   return ok;
 }
 
@@ -2554,6 +2768,15 @@ bool ezcore_get_core_option(ezcore_session *s, unsigned index,
   return true;
 }
 
+bool ezcore_get_core_option_visible(ezcore_session *s, unsigned index) {
+  if (!s || index >= s->num_core_options) return true;
+  return s->core_options[index].visible;
+}
+
+bool ezcore_update_core_option_display(ezcore_session *s) {
+  return run_option_display_callback(s);
+}
+
 bool ezcore_set_core_option(ezcore_session *s, const char *key,
                             const char *value) {
   if (!s || !key) return false;
@@ -2567,6 +2790,8 @@ bool ezcore_set_core_option(ezcore_session *s, const char *key,
         free(co->value);
         co->value = ezcore_strdup(value);
         s->core_options_dirty = true;
+        /* The core decides which options still apply to this value. */
+        run_option_display_callback(s);
       }
       return true;
     }
