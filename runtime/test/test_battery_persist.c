@@ -173,10 +173,10 @@ int main(int argc, char **argv) {
   ezcore_unload(s);
   printf("ok: a saved image is restored before the core's first frame\n");
 
-  /* 3. A file of the wrong size is a different cart revision, not a save. */
-  unsigned char short_image[64];
-  memset(short_image, 0xC7, sizeof(short_image));
-  if (write_bytes(srm, short_image, sizeof(short_image)) != 0) {
+  /* 3. A file larger than the region is a different cart revision, not a save. */
+  unsigned char long_image[8192];
+  memset(long_image, 0xC7, sizeof(long_image));
+  if (write_bytes(srm, long_image, save_len + 1) != 0) {
     fprintf(stderr, "FAIL: cannot seed %s\n", srm);
     return 1;
   }
@@ -190,16 +190,42 @@ int main(int argc, char **argv) {
     ezcore_unload(s);
     return 1;
   }
-  if (mem_len == sizeof(short_image) ||
-      (((unsigned char *)mem)[0] == 0xC7 &&
-       ((unsigned char *)mem)[sizeof(short_image) - 1] == 0xC7)) {
-    fprintf(stderr, "FAIL: a 64-byte file was spliced into %zu bytes of SRAM\n",
-            mem_len);
+  if (mem_len && ((unsigned char *)mem)[0] == 0xC7) {
+    fprintf(stderr, "FAIL: a file larger than the region was spliced into "
+            "%zu bytes of SRAM\n", mem_len);
     ezcore_unload(s);
     return 1;
   }
   ezcore_unload(s);
-  printf("ok: a wrong-sized battery file is ignored\n");
+  printf("ok: a battery file larger than the region is ignored\n");
+
+  /* 3b. A smaller file is the same save seen before the core detected its
+   * cart type (mGBA answers 1M of flash, then the cart's real 32K): it is
+   * restored at the start of the region, and the rest keeps the core's fill. */
+  unsigned char partial[512];
+  memset(partial, 0x3E, sizeof(partial));
+  if (write_bytes(srm, partial, sizeof(partial)) != 0) {
+    fprintf(stderr, "FAIL: cannot seed %s\n", srm);
+    return 1;
+  }
+  s = open_with(core, work, work);
+  if (!s) return 1;
+  if (play(s, content)) { ezcore_unload(s); return 1; }
+  mem = NULL;
+  mem_len = 0;
+  if (!ezcore_get_legacy_memory(s, RETRO_MEMORY_SAVE_RAM, &mem, &mem_len)) {
+    fprintf(stderr, "FAIL: no save RAM after the smaller-file reload\n");
+    ezcore_unload(s);
+    return 1;
+  }
+  if (mem_len < sizeof(partial) || memcmp(mem, partial, sizeof(partial)) != 0) {
+    fprintf(stderr, "FAIL: a %zu-byte save was not restored into %zu bytes\n",
+            sizeof(partial), mem_len);
+    ezcore_unload(s);
+    return 1;
+  }
+  ezcore_unload(s);
+  printf("ok: a battery file smaller than the region is restored at its start\n");
 
   /* 4. No save directory, no persistence: the host decides where saves live. */
   remove(srm);
