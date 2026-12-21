@@ -52,6 +52,14 @@ class EmulationService {
   double get sampleRate => runtime.sampleRate(_active);
   int get frameWidth => geometry.w;
   int get frameHeight => geometry.h;
+
+  /// The frame rate the core is running at now; it follows a core that
+  /// switches rate mid-session, where [geometry]'s `fps` is whatever the
+  /// runtime recorded.
+  double get frameRate => geometry.fps;
+
+  /// Quarter turns counter-clockwise the core asked the display for.
+  int get rotation => runtime.rotation(_active);
   int get audioPending => runtime.audioPending(_active);
 
   /// Keys from the last [start]'s `coreOptions` that the core did not

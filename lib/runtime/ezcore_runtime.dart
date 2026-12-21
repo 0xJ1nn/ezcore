@@ -95,6 +95,16 @@ class EzCoreRuntime {
           'ezcore_sample_rate',
         )
         .asFunction<double Function(Pointer<Void>)>();
+    // Optional: a runtime built before rotation was followed simply loads.
+    try {
+      _rotation = _lib
+          .lookup<NativeFunction<Uint32 Function(Pointer<Void>)>>(
+            'ezcore_rotation',
+          )
+          .asFunction<int Function(Pointer<Void>)>();
+    } on Object {
+      _rotation = null;
+    }
     _loadGame = _lib
         .lookup<
           NativeFunction<
@@ -394,6 +404,7 @@ class EzCoreRuntime {
   )
   _geometry;
   late final double Function(Pointer<Void>) _sampleRate;
+  int Function(Pointer<Void>)? _rotation;
   late final bool Function(Pointer<Void>, Pointer<Uint8>, Pointer<Uint8>, int)
   _loadGame;
   bool Function(Pointer<Void>, Pointer<Uint8>, int)? _loadGameFromFile;
@@ -506,6 +517,10 @@ class EzCoreRuntime {
   }
 
   double sampleRate(Pointer<Void> session) => _sampleRate(session);
+
+  /// Quarter turns counter-clockwise the core asked the display for, or 0
+  /// when the runtime predates rotation support.
+  int rotation(Pointer<Void> session) => _rotation?.call(session) ?? 0;
 
   bool loadGame(Pointer<Void> session, String romPath, Uint8List data) {
     final pathPtr = _toNativeUtf8(romPath);

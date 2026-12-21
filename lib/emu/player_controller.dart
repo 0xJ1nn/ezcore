@@ -103,6 +103,12 @@ class PlayerController extends ChangeNotifier {
   String? error;
   String? audioError;
   bool paused = false, running = false;
+
+  /// Quarter turns counter-clockwise the core asked for (SET_ROTATION), as the
+  /// last frame packet reported them. The stage lays the picture out with
+  /// width and height swapped for an odd count, so a vertical arcade game is
+  /// upright.
+  int rotation = 0;
   bool _fastForward = false;
 
   /// Fast-forward runs the native loop at [ffFrames] frames per tick, or asks
@@ -320,6 +326,14 @@ class PlayerController extends ChangeNotifier {
         final last = _lastFrameAt;
         if (last != null) frameStats.sample(now.difference(last));
         _lastFrameAt = now;
+
+        // The core may have changed its frame rate, rotation or picture size
+        // mid-frame (a resolution switch, a vertical arcade game). Follow it
+        // here so the next tick is paced at the new rate and the picture is
+        // fitted to the new shape instead of cropped or sideways.
+        final rate = (packet['fps'] as num?)?.toDouble() ?? 0;
+        if (rate.isFinite && rate > 0 && rate != _fps) _fps = rate;
+        rotation = (packet['rotation'] as int?) ?? rotation;
 
         if (videoTexture.textureId != null) {
           await videoTexture.frameReady();
