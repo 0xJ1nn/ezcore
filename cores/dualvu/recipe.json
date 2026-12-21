@@ -31,7 +31,7 @@
     "License.txt"
   ],
   "outputs": {
-    "android-arm64": "build-android-arm64/play_libretro.so",
+    "android-arm64": "build-libretro/Source/ui_libretro/play_libretro_android.so",
     "ios-arm64": "build-libretro/Source/ui_libretro/play_libretro_ios.dylib",
     "linux-x64": "build-libretro/Source/ui_libretro/play_libretro.so"
   },

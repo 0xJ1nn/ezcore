@@ -914,6 +914,8 @@ build_dualvu() {
     -j"${DUALVU_JOBS:-2}"
   out="play_libretro.$LIB_SUFFIX"
   [ "$PLATFORM" = ios ] && out="play_libretro_ios.dylib"
+  # Upstream suffixes the Android artifact too (CMakeLists SUFFIX rule).
+  [ "$PLATFORM" = android ] && out="play_libretro_android.$LIB_SUFFIX"
   stage dualvu "$SRC_DIR/play/build-libretro/Source/ui_libretro/$out"
 }
 
