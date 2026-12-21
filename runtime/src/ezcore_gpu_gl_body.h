@@ -19,6 +19,26 @@
  * It is present in both the Android NDK and mesa/libglvnd on desktop, which
  * is what lets one backend file serve Android and Linux. */
 #include <GLES3/gl3.h>
+#elif defined(_WIN32)
+/* The Windows SDK's own GL headers (also shipped by llvm-mingw). gl.h has the
+ * GL 1.1 types, glcorearb.h the modern PFNGL* types the entry-point table
+ * declares, and wglext.h the WGL extension tokens and prototypes. Including
+ * them is a compile-time dependency only -- the runtime still resolves every
+ * entry point at run time and never links opengl32. */
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+/* glcorearb.h BEFORE gl.h, and that order is load-bearing. glcorearb.h
+ * redeclares the GL 1.1 entry points (glGenTextures, glDrawArrays, ...) with
+ * APIENTRYP without guarding them, while gl.h wraps its own in #ifndef -- so
+ * with gl.h first the two typedefs collide and the PFNGL* names for those
+ * functions come out as the wrong calling convention. With glcorearb first,
+ * gl.h's guarded block defers to it and one consistent set exists. gl.h is
+ * still needed for the GL 1.1 constants, which glcorearb.h does not carry. */
+#include <GL/glcorearb.h>
+#include <GL/gl.h>
+#include <GL/wglext.h>
 #endif
 
 struct ezcore_gpu_gl_body {

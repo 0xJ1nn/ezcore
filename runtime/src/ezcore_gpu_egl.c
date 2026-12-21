@@ -20,6 +20,7 @@
  * The Android NDK and the Linux mesa/libglvnd packages both provide them.
  */
 #include "ezcore_gpu_gl_body.h"
+#include "ezcore_gpu_gl_shared.h"
 
 #include "dynload.h"
 
@@ -146,73 +147,6 @@ static void *egl_get_proc_shim(const char *name) {
   return (void *)g_egl.GetProcAddress(name);
 }
 
-static bool resolve_gl(void *(*get_proc)(const char *),
-                       struct ezcore_gl_table *g, char *err, size_t err_len) {
-#define GET(type, name)                                                    \
-  do {                                                                     \
-    void *p = get_proc(#name);                                            \
-    *(void **)(&g->name) = p;                                              \
-    if (!p) {                                                              \
-      set_err(err, err_len, "GL symbol missing: " #name);                  \
-      return false;                                                        \
-    }                                                                      \
-  } while (0);
-  EZ_GL_FOREACH(GET)
-#undef GET
-  return true;
-}
-
-/* --- framebuffer construction ------------------------------------------ */
-/* A core handed a framebuffer name expects a complete, renderable FBO with a
- * colour attachment. Getting this wrong is the classic silent failure: the
- * core renders into an incomplete FBO, every GL call is a no-op, and the
- * screen shows nothing with no error anywhere. So the status is checked and
- * reported rather than assumed. */
-static bool make_fbo(struct ezcore_gpu_gl_body *b,
-                     struct ezcore_gl_table *g, int w,
-                     int h, bool want_depth, char *err, size_t err_len) {
-  b->width = w;
-  b->height = h;
-
-  g->glGenTextures(1, &b->texture);
-  g->glBindTexture(GL_TEXTURE_2D, b->texture);
-  g->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA,
-                  GL_UNSIGNED_BYTE, NULL);
-  g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-  g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-  g->glGenFramebuffers(1, &b->framebuffer);
-  g->glBindFramebuffer(GL_FRAMEBUFFER, b->framebuffer);
-  g->glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                            b->texture, 0);
-
-  if (want_depth) {
-    g->glGenRenderbuffers(1, &b->depth_rb);
-    g->glBindRenderbuffer(GL_RENDERBUFFER, b->depth_rb);
-    g->glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);
-    g->glFramebufferRenderbuffer(GL_FRAMEBUFFER,
-                                 GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER,
-                                 b->depth_rb);
-  }
-
-  /* The completeness check is not optional. A core handed an incomplete FBO
-   * renders into nothing, every GL call silently becomes a no-op, and the
-   * symptom is a black screen with no error logged anywhere -- the hardest
-   * class of GPU bug to diagnose from a bug report. */
-  GLenum status = g->glCheckFramebufferStatus(GL_FRAMEBUFFER);
-  if (status != GL_FRAMEBUFFER_COMPLETE) {
-    set_err(err, err_len, "framebuffer incomplete (glCheckFramebufferStatus)");
-    g->glDeleteFramebuffers(1, &b->framebuffer);
-    if (b->texture) g->glDeleteTextures(1, &b->texture);
-    if (b->depth_rb) g->glDeleteRenderbuffers(1, &b->depth_rb);
-    b->framebuffer = b->texture = b->depth_rb = 0;
-    return false;
-  }
-  g->glViewport(0, 0, w, h);
-  return true;
-}
 
 /* --- Desktop GL on X11 --------------------------------------------------
  * An EGL context is invisible to GLX. Cores that initialise their own GL
@@ -457,7 +391,7 @@ static enum ezcore_gpu_init_result glx_init(
   b->context = (void *)ctx;
   b->get_proc_address_fn = glx_get_proc_shim;
 
-  if (!resolve_gl(glx_get_proc_shim, &b->gl, err, err_len)) {
+  if (!ezcore_gpu_resolve_gl(glx_get_proc_shim, &b->gl, err, err_len)) {
     g_glx.MakeCurrent(dpy, 0, 0, NULL);
     g_glx.DestroyContext(dpy, ctx);
     g_glx.DestroyPbuffer(dpy, pb);
@@ -465,7 +399,7 @@ static enum ezcore_gpu_init_result glx_init(
     free(b);
     return EZCORE_GPU_INIT_UNSUPPORTED;
   }
-  if (!make_fbo(b, &b->gl, 64, 64, true, err, err_len)) {
+  if (!ezcore_gpu_make_framebuffer(b, &b->gl, 64, 64, true, err, err_len)) {
     g_glx.MakeCurrent(dpy, 0, 0, NULL);
     g_glx.DestroyContext(dpy, ctx);
     g_glx.DestroyPbuffer(dpy, pb);
@@ -605,7 +539,7 @@ enum ezcore_gpu_init_result ezcore_gpu_platform_init(
    * after MakeCurrent: eglGetProcAddress before a current context returns NULL
    * on several implementations, and a runtime that "resolved" functions to
    * NULL would hand a core a context in which every call fails. */
-  if (!resolve_gl(egl_get_proc_shim, &b->gl, err, err_len)) {
+  if (!ezcore_gpu_resolve_gl(egl_get_proc_shim, &b->gl, err, err_len)) {
     g_egl.MakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     g_egl.DestroyContext(dpy, ctx);
     g_egl.DestroySurface(dpy, surf);
@@ -615,7 +549,7 @@ enum ezcore_gpu_init_result ezcore_gpu_platform_init(
   }
 
   int w = 64, h = 64;
-  if (!make_fbo(b, &b->gl, w, h, true, err, err_len)) {
+  if (!ezcore_gpu_make_framebuffer(b, &b->gl, w, h, true, err, err_len)) {
     g_egl.MakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     g_egl.DestroyContext(dpy, ctx);
     g_egl.DestroySurface(dpy, surf);
@@ -726,24 +660,7 @@ bool ezcore_gpu_platform_supported(enum ezcore_gpu_api api) {
 bool ezcore_gpu_platform_resize(struct ezcore_gpu_context *ctx, int w, int h) {
 #if EZCORE_HAVE_EGL
   struct ezcore_gpu_gl_body *b = (struct ezcore_gpu_gl_body *)ctx;
-  if (!b || !b->framebuffer) return false;
-  if (b->width == w && b->height == h) return true;
-  struct ezcore_gl_table *g = &b->gl;
-  /* Same texture, renderbuffer and FBO names, new storage. */
-  g->glBindTexture(GL_TEXTURE_2D, b->texture);
-  g->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA,
-                  GL_UNSIGNED_BYTE, NULL);
-  if (b->depth_rb) {
-    g->glBindRenderbuffer(GL_RENDERBUFFER, b->depth_rb);
-    g->glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);
-  }
-  g->glBindFramebuffer(GL_FRAMEBUFFER, b->framebuffer);
-  if (g->glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-    return false;
-  b->width = w;
-  b->height = h;
-  g->glViewport(0, 0, w, h);
-  return true;
+  return ezcore_gpu_resize_framebuffer(b, b ? &b->gl : NULL, w, h);
 #else
   (void)ctx; (void)w; (void)h;
   return false;

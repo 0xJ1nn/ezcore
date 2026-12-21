@@ -33,6 +33,15 @@
 #include <string.h>
 #if defined(_WIN32)
 #include <direct.h>
+/* The Windows file helpers below use FindFirstFileA/GetFileAttributesA and
+ * struct _stat, which come from windows.h and sys/stat.h. MinGW's <direct.h>
+ * pulls in neither, so the cross build failed with 17 errors until they were
+ * named here; MSYS2's headers happen to chain them in and hid that. */
+#include <sys/stat.h>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #else
 #include <dirent.h>
 #include <sys/stat.h>
