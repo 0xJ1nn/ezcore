@@ -1543,6 +1543,16 @@ static bool env_cb(unsigned cmd, void *data) {
       dir_or_cwd(g_system_dir, sizeof(g_system_dir));
       if (data) *(const char **)data = g_system_dir;
       return true;
+#ifdef RETRO_ENVIRONMENT_GET_CURRENT_SOFTWARE_FRAMEBUFFER
+    case RETRO_ENVIRONMENT_GET_CURRENT_SOFTWARE_FRAMEBUFFER:
+      /* We hand cores their frames through the video callback, so there is
+       * no frontend-owned buffer to lend. libretro.h says the call returns
+       * true only when the framebuffer was successfully returned: refusing
+       * is the honest answer. A core that gets true with the struct left
+       * untouched (an earlier version did exactly that) reads an unset data
+       * pointer and format as if the frontend had filled them in. */
+      return false;
+#endif
     case RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE:
       /* The device rate, so a core can resample to it itself. Answering this
        * is not an optimisation: a core that is not answered falls back to its
@@ -2439,13 +2449,18 @@ bool ezcore_load_game(ezcore_session *s, const char *rom_path, const void *data,
     s->save_path[0] = '\0';
     s->game_save_dir[0] = '\0';
   }
+  /* libretro: the frontend asks for the AV info after loading content, and
+   * cores rely on that. ClownMDEmu chooses its scanline renderer there, so a
+   * host that only asked GPU cores left it with an unset callback and the
+   * first frame jumped to a null pointer. The answer is also what the GPU
+   * sizing below needs, so it is asked once, for every core. */
+  struct retro_system_av_info av;
+  memset(&av, 0, sizeof(av));
+  if (ok) s->retro_get_system_av_info(&av);
   /* A GPU core renders into our framebuffer; size it to the largest frame
    * the core can produce, now that it can say (SET_HW_RENDER came during
    * load, before the geometry was known). */
   if (ok && s->gpu) {
-    struct retro_system_av_info av;
-    memset(&av, 0, sizeof(av));
-    s->retro_get_system_av_info(&av);
     unsigned mw = av.geometry.max_width ? av.geometry.max_width : av.geometry.base_width;
     unsigned mh = av.geometry.max_height ? av.geometry.max_height : av.geometry.base_height;
     if (mw && mh) ezcore_gpu_resize(s->gpu, (int)mw, (int)mh);

@@ -1,0 +1,47 @@
+{
+  "id": "hexdrive",
+  "name": "HexDrive",
+  "version": "1.6.13.1",
+  "license": "AGPL-3.0-or-later",
+  "license_url": "https://github.com/Clownacy/clownmdemu-libretro/blob/master/LICENCE.txt",
+  "homepage": "https://github.com/Clownacy/clownmdemu-libretro",
+  "upstream": "Clownacy/clownmdemu-libretro",
+  "systems": [
+    "genesis",
+    "segacd"
+  ],
+  "extensions": [
+    "bin",
+    "md",
+    "gen",
+    "cue",
+    "iso",
+    "chd",
+    "zip"
+  ],
+  "cheats_supported": false,
+  "cheat_families": [],
+  "bios_required": false,
+  "bios_files": [],
+  "bios_notes": "Mega CD content needs the user's Mega CD BIOS files in the system folder; plain cartridges do not.",
+  "delivery": {
+    "macos": "absent",
+    "windows": "absent",
+    "linux": "absent",
+    "android": "absent",
+    "ios": "absent"
+  },
+  "artifacts": {},
+  "execution": {
+    "macos": "interpreter",
+    "windows": "interpreter",
+    "linux": "interpreter",
+    "android": "interpreter",
+    "ios": "interpreter"
+  },
+  "provenance": {
+    "built_from": "https://github.com/Clownacy/clownmdemu-libretro",
+    "upstream_license": "AGPL-3.0-or-later",
+    "relationship": "independent build of upstream source; not affiliated with, endorsed by, or supported by the upstream project"
+  }
+}

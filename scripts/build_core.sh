@@ -1059,6 +1059,54 @@ build_gw() {
   stage gw "$SRC_DIR/gw-libretro/$out"
 }
 
+# Genesis-family cores. Both upstreams build with their own libretro
+# makefile on every platform; the Android build uses platform=unix with the
+# NDK compiler, like the other make cores.
+#
+# Product names are ezCORE's own. The upstream project names appear only in
+# provenance: never in a product name, because they are someone else's mark.
+CLOWNMDEMU_SHA=a4e557c73258e890fd94542d88c6249d8d98ed75
+build_hexdrive() {
+  clone https://github.com/Clownacy/clownmdemu-libretro.git "$SRC_DIR/clownmdemu"
+  core_reset "$SRC_DIR/clownmdemu"
+  git -C "$SRC_DIR/clownmdemu" cat-file -e "$CLOWNMDEMU_SHA^{commit}" 2>/dev/null \
+    || git -C "$SRC_DIR/clownmdemu" fetch --depth 1 origin "$CLOWNMDEMU_SHA"
+  git -C "$SRC_DIR/clownmdemu" checkout -q --detach "$CLOWNMDEMU_SHA"
+  # The libretro glue is built from the common/ and libretro-common/
+  # submodules; a shallow clone has neither until they are checked out.
+  git -C "$SRC_DIR/clownmdemu" submodule update --init --recursive --depth 1
+  core_make "$SRC_DIR/clownmdemu"
+  # The makefile names its output after the upstream project, on every
+  # platform; iOS appends _ios to the dylib's name.
+  out="clownmdemu_libretro.$LIB_SUFFIX"
+  [ "$PLATFORM" = ios ] && out="clownmdemu_libretro_ios.dylib"
+  stage hexdrive "$SRC_DIR/clownmdemu/$out"
+}
+
+GEARSYSTEM_SHA=68274737200a1a1af361c74a433731edc3bd6dad
+build_zigzag() {
+  clone https://github.com/drhelius/Gearsystem.git "$SRC_DIR/Gearsystem"
+  core_reset "$SRC_DIR/Gearsystem"
+  git -C "$SRC_DIR/Gearsystem" cat-file -e "$GEARSYSTEM_SHA^{commit}" 2>/dev/null \
+    || git -C "$SRC_DIR/Gearsystem" fetch --depth 1 origin "$GEARSYSTEM_SHA"
+  git -C "$SRC_DIR/Gearsystem" checkout -q --detach "$GEARSYSTEM_SHA"
+  # Android ships no C++ runtime of its own: linking it statically keeps the
+  # core free of a libc++_shared.so dependency nothing provides. The
+  # makefile passes LDFLAGS to its C++ link, so the flag goes there rather
+  # than on the make command line, which would replace its own link rule.
+  [ "$PLATFORM" = android ] && export LDFLAGS="${LDFLAGS:-} -static-libstdc++"
+  # The library version is embedded from `git rev-parse --short HEAD`, which
+  # makes two builds of one commit differ when the checkout's HEAD moves; the
+  # pinned commit is passed instead so the artifact describes the source.
+  core_make "$SRC_DIR/Gearsystem/platforms/libretro" \
+    GIT_VERSION="\" $GEARSYSTEM_SHA\""
+  # The makefile names its output after the upstream project; iOS appends
+  # _ios to the dylib's name.
+  out="gearsystem_libretro.$LIB_SUFFIX"
+  [ "$PLATFORM" = ios ] && out="gearsystem_libretro_ios.dylib"
+  stage zigzag "$SRC_DIR/Gearsystem/platforms/libretro/$out"
+}
+
 # ---------------- Hold cores: always refuse ----------------
 hold() { echo "REFUSED: $1"; exit 4; }
 build_citra_hold()  { hold "3DS core is on hold (see cores/citra_hold/manifest.json)"; }

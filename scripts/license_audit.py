@@ -35,8 +35,15 @@ OS_KEYS = ["macos", "windows", "linux", "android", "ios"]
 
 def license_class(lic):
     low = lic.lower()
-    if "non-commercial" in low or "noncommercial" in low:
+    if "non-commercial" in low or "noncommercial" in low or "nc-" in low or "-nc" in low:
         return "NON-COMMERCIAL"
+    # AGPL-3.0 is GPL-3-compatible copyleft: the network clause adds an
+    # obligation to offer the source to network users, it does not make the
+    # licence incompatible with this GPL-3.0-only app. Classed with GPL-3 so
+    # the audit records it as shippable-with-conditions instead of printing
+    # "review manually" and deciding nothing.
+    if "agpl" in low:
+        return "GPL-3"
     # GPL version precision. A bare "GPL-2.0" is AMBIGUOUS, so an
     # unresolved string is treated as unshippable rather than assumed fine.
     # GPL-2.0-only cannot form a combined work with our GPL-3.0-only app;
