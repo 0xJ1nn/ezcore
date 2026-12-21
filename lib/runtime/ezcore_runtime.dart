@@ -139,6 +139,16 @@ class EzCoreRuntime {
           'ezcore_sample_rate',
         )
         .asFunction<double Function(Pointer<Void>)>();
+    // Optional: a runtime built before rotation was followed simply loads.
+    try {
+      _rotation = _lib
+          .lookup<NativeFunction<Uint32 Function(Pointer<Void>)>>(
+            'ezcore_rotation',
+          )
+          .asFunction<int Function(Pointer<Void>)>();
+    } on Object {
+      _rotation = null;
+    }
     _loadGame = _lib
         .lookup<
           NativeFunction<
@@ -329,6 +339,16 @@ class EzCoreRuntime {
             Pointer<Pointer<Uint8>>,
           )
         >();
+    _coreOptionVisible = _lib
+        .lookup<NativeFunction<Bool Function(Pointer<Void>, Uint32)>>(
+          'ezcore_get_core_option_visible',
+        )
+        .asFunction<bool Function(Pointer<Void>, int)>();
+    _updateCoreOptionDisplay = _lib
+        .lookup<NativeFunction<Bool Function(Pointer<Void>)>>(
+          'ezcore_update_core_option_display',
+        )
+        .asFunction<bool Function(Pointer<Void>)>();
     _setCoreOption = _lib
         .lookup<
           NativeFunction<
@@ -443,6 +463,7 @@ class EzCoreRuntime {
   )
   _geometry;
   late final double Function(Pointer<Void>) _sampleRate;
+  int Function(Pointer<Void>)? _rotation;
   late final bool Function(Pointer<Void>, Pointer<Uint8>, Pointer<Uint8>, int)
   _loadGame;
   bool Function(Pointer<Void>, Pointer<Uint8>, int)? _loadGameFromFile;
@@ -485,6 +506,8 @@ class EzCoreRuntime {
     Pointer<Pointer<Uint8>>,
   )
   _getCoreOption;
+  late final bool Function(Pointer<Void>, int) _coreOptionVisible;
+  late final bool Function(Pointer<Void>) _updateCoreOptionDisplay;
   late final bool Function(Pointer<Void>, Pointer<Uint8>, Pointer<Uint8>)
   _setCoreOption;
   late final int Function(Pointer<Void>) _inputDescriptorCount;
@@ -556,6 +579,10 @@ class EzCoreRuntime {
   }
 
   double sampleRate(Pointer<Void> session) => _sampleRate(session);
+
+  /// Quarter turns counter-clockwise the core asked the display for, or 0
+  /// when the runtime predates rotation support.
+  int rotation(Pointer<Void> session) => _rotation?.call(session) ?? 0;
 
   bool loadGame(Pointer<Void> session, String romPath, Uint8List data) {
     final pathPtr = _toNativeUtf8(romPath);
@@ -730,13 +757,15 @@ class EzCoreRuntime {
     return _coreOptionCount(session);
   }
 
-  /// Core option at [index] as (key, defaultValue, value), or null when the
-  /// index is out of range. The strings are runtime-owned copies, valid until
-  /// the next SET_CORE_OPTIONS* call or session unload.
-  ({String key, String defaultValue, String value})? coreOption(
-    Pointer<Void> session,
-    int index,
-  ) {
+  /// Core option at [index] as (key, defaultValue, value, visible), or null
+  /// when the index is out of range. The strings are runtime-owned copies,
+  /// valid until the next SET_CORE_OPTIONS* call or session unload.
+  ///
+  /// [visible] is what the core currently wants shown; it starts true and
+  /// changes when the core hides or shows the option by context. Call
+  /// [updateCoreOptionDisplay] first if a value just changed.
+  ({String key, String defaultValue, String value, bool visible})?
+  coreOption(Pointer<Void> session, int index) {
     final keyPtr = _allocBytes(sizeOf<IntPtr>()).cast<Pointer<Uint8>>();
     final defaultValuePtr = _allocBytes(
       sizeOf<IntPtr>(),
@@ -750,6 +779,7 @@ class EzCoreRuntime {
         key: _fromNativeUtf8(keyPtr.value),
         defaultValue: _fromNativeUtf8(defaultValuePtr.value),
         value: _fromNativeUtf8(valuePtr.value),
+        visible: _coreOptionVisible(session, index),
       );
     } finally {
       _free(keyPtr);
@@ -757,6 +787,12 @@ class EzCoreRuntime {
       _free(valuePtr);
     }
   }
+
+  /// Runs the core's visibility callback, if it registered one, so options it
+  /// hides by context are re-evaluated after a value changed. Returns true
+  /// when the core reports a visibility change.
+  bool updateCoreOptionDisplay(Pointer<Void> session) =>
+      _updateCoreOptionDisplay(session);
 
   /// Sets the current value of a core option by key. The [value] is
   /// deep-copied into runtime memory; the caller's string may be reused.

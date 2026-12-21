@@ -145,6 +145,29 @@ windows_toolchain() {
   # state the compiler explicitly so one recipe serves every Windows shell.
   # GCC (MinGW-w64) is the pinned compiler: toolchain.json "mingw".
   local wrap="$ROOT/scripts/win-wrappers/cc"
+  # A Linux host has no Windows shell, so it cross-compiles for the same PE
+  # target with llvm-mingw (toolchain.json "llvm_mingw"). Everything else --
+  # the wrapper, the flags, the artifact names -- stays identical: the wrapper's
+  # GNU-ld-only options are chosen by the compiler it drives, and upstream's
+  # host sniffing all lands in the same `platform=windows` branch because the
+  # shell reports Linux, not MINGW.
+  local host
+  host="$(uname -s)"
+  local cross=0
+  case "$host" in
+    MINGW*|MSYS*|CYGWIN*) ;;
+    *) [ -n "$(command -v x86_64-w64-mingw32-gcc)" ] && [ -z "${REAL_CC:-}" ] && cross=1 ;;
+  esac
+  if [ "$cross" = 1 ]; then
+    EZCORE_WINDOWS_CROSS=1
+    export EZCORE_WINDOWS_CROSS
+    # The cross tools, not this host's Linux compiler: they take the same
+    # flags and link against the MinGW sysroot's import libraries.
+    REAL_CC="$(command -v x86_64-w64-mingw32-gcc)"
+    REAL_CXX="$(command -v x86_64-w64-mingw32-g++)"
+    AR="${AR:-$(command -v x86_64-w64-mingw32-ar)}"
+    RANLIB="${RANLIB:-$(command -v x86_64-w64-mingw32-ranlib)}"
+  fi
   # Absolute compiler paths: the wrapper may be reached through a sub-make
   # whose environment is not the one this shell exported.
   REAL_CC="${REAL_CC:-$(command -v gcc)}"

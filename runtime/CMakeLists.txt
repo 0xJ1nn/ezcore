@@ -105,6 +105,14 @@ if(MSVC)
 else()
   target_link_libraries(ezcore_runtime PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
 endif()
+if(MINGW)
+  # Threads is libwinpthread on a MinGW target, and it also carries
+  # clock_gettime/nanosleep, which the C library does not. A shared library
+  # records its dependencies in the import table, so the executables that link
+  # it need it named too, or they fail at link with clock_gettime64 and
+  # nanosleep64 undefined.
+  target_link_libraries(ezcore_runtime PUBLIC Threads::Threads)
+endif()
 if(APPLE)
   set_target_properties(ezcore_runtime PROPERTIES SUFFIX ".dylib")
 endif()
@@ -245,6 +253,22 @@ target_include_directories(synth_target_rate_libretro PRIVATE
 )
 if(APPLE)
   set_target_properties(synth_target_rate_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
+# A core whose snapshot size grows after content is mounted, the way
+# DOSBox-pure's does: the harness must ask for the size at the save point, not
+# reuse the boot size, or serialization fails on a core that can save fine.
+add_library(synth_growing_save_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_growing_save_libretro PRIVATE
+  EZCORE_SYNTH_GROWING_SAVE
+)
+target_include_directories(synth_growing_save_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_growing_save_libretro PROPERTIES SUFFIX ".dylib")
 endif()
 
 # A core that starts its emulation thread on the first frame and reports its
@@ -571,6 +595,23 @@ if(APPLE)
   set_target_properties(synth_content_magic_libretro PROPERTIES SUFFIX ".dylib")
 endif()
 
+# --- Synthetic core whose geometry, frame rate and rotation change mid-session
+# (a resolution switch, a vertical arcade game). It also asks the frontend for
+# overscan and its target refresh rate, so the answers a real core depends on
+# are checked rather than assumed.
+add_library(synth_dynamic_av_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_dynamic_av_libretro PRIVATE
+  EZCORE_SYNTH_DYNAMIC_AV
+)
+target_include_directories(synth_dynamic_av_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_dynamic_av_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
 # --- Tests ---
 add_executable(test_abi test/test_abi.c)
 target_link_libraries(test_abi PRIVATE ezcore_runtime)
@@ -618,11 +659,15 @@ add_dependencies(test_loadgame_input
 )
 
 # Large content: a sparse 4 GiB image loads through a file mapping, the core
-# sees the whole image, and the process's memory stays bounded.
-add_executable(test_content_map test/test_content_map.c)
-target_link_libraries(test_content_map PRIVATE ezcore_runtime)
-target_include_directories(test_content_map PRIVATE include)
-add_dependencies(test_content_map synth_content_magic_libretro)
+# sees the whole image, and the process's memory stays bounded. POSIX-only:
+# the fixture is written with ftruncate/pwrite and the memory figure comes
+# from getrusage, none of which the Windows CRT provides.
+if(NOT WIN32)
+  add_executable(test_content_map test/test_content_map.c)
+  target_link_libraries(test_content_map PRIVATE ezcore_runtime)
+  target_include_directories(test_content_map PRIVATE include)
+  add_dependencies(test_content_map synth_content_magic_libretro)
+endif()
 
 enable_testing()
 add_test(NAME abi_version COMMAND test_abi)
@@ -755,6 +800,18 @@ add_test(NAME target_sample_rate COMMAND test_target_sample_rate
          $<TARGET_FILE:synth_target_rate_libretro>
          $<TARGET_FILE:synth_libretro>)
 
+# The core changes its picture size, frame rate, aspect and rotation while the
+# game runs, and asks for overscan and the target refresh rate. The runtime
+# must follow every one of those through its own AV record rather than keeping
+# the values it read at load time, or the picture is cropped, stretched or
+# sideways for the rest of the session.
+add_executable(test_dynamic_av test/test_dynamic_av.c)
+target_include_directories(test_dynamic_av PRIVATE include)
+target_link_libraries(test_dynamic_av PRIVATE ezcore_runtime)
+add_dependencies(test_dynamic_av synth_dynamic_av_libretro)
+add_test(NAME dynamic_av COMMAND test_dynamic_av
+         $<TARGET_FILE:synth_dynamic_av_libretro>)
+
 # GPU context seam test (the GPU render-context design). Exercises a real GLES3 context
 # and a real Vulkan device where the host has them, and SKIPS with a printed
 # reason where it does not -- a GPU test that fails without a GPU would only
@@ -825,6 +882,17 @@ add_test(NAME core_variables
   COMMAND test_core_variables
   $<TARGET_FILE:synth_variables_libretro>)
 
+# Every option-registration API (legacy variables, v1, v1 INTL) reaches the
+# same host surface, plus SET_VARIABLE and the visibility callback.
+add_executable(test_core_option_apis test/test_core_option_apis.c)
+target_link_libraries(test_core_option_apis PRIVATE ezcore_runtime)
+target_include_directories(test_core_option_apis PRIVATE include)
+add_dependencies(test_core_option_apis synth_variables_libretro)
+
+add_test(NAME core_option_apis
+  COMMAND test_core_option_apis
+  $<TARGET_FILE:synth_variables_libretro>)
+
 # Regression: a button held at reset time must not stay latched afterwards.
 add_test(NAME input_reset_clears_buttons
   COMMAND test_input_reset
@@ -839,8 +907,10 @@ add_test(NAME loadgame_clears_buttons
 
 # Large content: the core is handed the whole mapped image and memory stays
 # bounded (the fixture is sparse, so the test costs no disk or RAM).
-add_test(NAME content_map_loads_large_image
-  COMMAND test_content_map $<TARGET_FILE:synth_content_magic_libretro>)
+if(NOT WIN32)
+  add_test(NAME content_map_loads_large_image
+    COMMAND test_content_map $<TARGET_FILE:synth_content_magic_libretro>)
+endif()
 
 # Regression coverage for cores that omit each optional cheat symbol.
 add_test(NAME optional_cheat_symbols_none

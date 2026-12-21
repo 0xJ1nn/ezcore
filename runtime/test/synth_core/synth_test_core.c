@@ -26,7 +26,11 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <pthread.h>
+#endif
 #include <time.h>
 
 #include "libretro.h"
@@ -53,6 +57,16 @@ static bool g_cheat_reset_seen;
 /* Some cores start their emulation thread on the first frame and only know
  * their serialization size once that thread is running. */
 static bool g_serialization_ready;
+#endif
+#if defined(EZCORE_SYNTH_GROWING_SAVE)
+/* A core whose snapshot grows once content is mounted: the size reported at
+ * boot is smaller than the size after the first input, and serializing into
+ * the boot-sized buffer fails. DOSBox-pure behaves this way as a program
+ * loads. The engine state is followed by a fixed tail so the serialized bytes
+ * keep their length: only the size the frontend is told varies. */
+#define SYNTH_GROWING_SAVE_TAIL 97u
+static bool g_growing_mounted;
+static unsigned char g_growing_tail[SYNTH_GROWING_SAVE_TAIL];
 #endif
 static bool g_cheat_set_seen;
 #if defined(EZCORE_SYNTH_REQUIRE_DIR)
@@ -99,6 +113,7 @@ static double g_reported_sample_rate = (double)(SYNTH_CLOCK_RATE / 2u);
  * before GET_VARIABLE_UPDATE did: the frontend's later change never arrives. */
 static bool g_tint_cached;
 #endif
+
 #if defined(EZCORE_SYNTH_NONDETERMINISTIC)
 /* Kept outside the serialized state, like a clock or a global RNG: two
  * sessions in one process render different frames from the same input. */
@@ -107,6 +122,48 @@ static uint32_t g_run_seed = 1;
 
 /* Declared before render_frame, which reads the option value through it. */
 static retro_environment_t       env_cb;
+
+/* EZCORE_SYNTH_DYNAMIC_AV models a core whose picture changes mid-session,
+ * like a console that switches resolution or a vertical arcade game: on its
+ * fourth frame it reports 192x160 at 50 fps through SET_GEOMETRY and
+ * SET_SYSTEM_AV_INFO, asks the frontend for overscan and its target refresh
+ * rate, and requests a 90-degree rotation. Three frames later it changes only
+ * the aspect, three after that only the rotation.
+ *
+ * Its retro_get_system_av_info deliberately keeps returning the initial
+ * 256x240 at 60 fps: a frontend must follow the environment calls, not depend
+ * on the core having also updated its own getter.
+ */
+#if defined(EZCORE_SYNTH_DYNAMIC_AV)
+#define SYNTH_SWITCH_FRAME 3
+#define SYNTH_ASPECT_FRAME 6
+#define SYNTH_ROTATE_FRAME 9
+#define DYN_WIDTH 192
+#define DYN_HEIGHT 160
+#define DYN_FPS 50.0
+static unsigned g_dyn_width = WIDTH, g_dyn_height = HEIGHT;
+static bool av_calls(bool *geometry_ok, bool *av_info_ok, bool *rotation_ok,
+                     bool *overscan_ok, bool *refresh_ok) {
+    struct retro_game_geometry geo = {DYN_WIDTH, DYN_HEIGHT, WIDTH, HEIGHT,
+                                      (float)DYN_WIDTH / (float)DYN_HEIGHT};
+    struct retro_system_av_info av = {
+        {DYN_WIDTH, DYN_HEIGHT, WIDTH, HEIGHT,
+         (float)DYN_WIDTH / (float)DYN_HEIGHT},
+        {DYN_FPS, SAMPLE_RATE},
+    };
+    unsigned rotation = 1;
+    *geometry_ok = env_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &geo);
+    *av_info_ok = env_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &av);
+    *rotation_ok = env_cb(RETRO_ENVIRONMENT_SET_ROTATION, &rotation);
+    /* Two answers the frontend owns. Overscan decides whether the host
+     * expects the core to draw the full picture or a cropped one. */
+    bool overscan = false;
+    *overscan_ok = env_cb(RETRO_ENVIRONMENT_GET_OVERSCAN, &overscan);
+    float refresh = 0.0f;
+    *refresh_ok = env_cb(RETRO_ENVIRONMENT_GET_TARGET_REFRESH_RATE, &refresh);
+    return overscan;
+}
+#endif
 
 static void render_frame(uint32_t *buf) {
     uint8_t r = (uint8_t)(g_state.frame_counter & 0xFF);
@@ -201,6 +258,20 @@ static void file_save_derive(unsigned char *buf, size_t len, unsigned seed) {
 }
 #endif
 
+/* EZCORE_SYNTH_DISPLAY_CALLBACK: the visibility callback answers whether it
+ * runs on the thread that runs frames. */
+static uintptr_t frame_thread;
+static uintptr_t current_thread(void) {
+#ifdef _WIN32
+    return (uintptr_t)GetCurrentThreadId();
+#else
+    return (uintptr_t)pthread_self();
+#endif
+}
+static bool synth_update_display(void) {
+    return frame_thread != 0 && frame_thread == current_thread();
+}
+
 void retro_init(void) {
     g_cheat_reset_seen = false;
     g_cheat_set_seen = false;
@@ -288,6 +359,16 @@ void retro_set_environment(retro_environment_t cb) {
         env_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &v2);
     }
 #endif
+    /* EZCORE_SYNTH_DISPLAY_CALLBACK: register a visibility callback that
+     * answers whether it runs on the frame thread. The loop test calls
+     * ezcore_update_core_option_display from another thread and reads the
+     * answer back. */
+    if (env_cb && getenv("EZCORE_SYNTH_DISPLAY_CALLBACK")) {
+        static struct retro_core_options_update_display_callback update;
+        update.callback = synth_update_display;
+        env_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK,
+               &update);
+    }
 }
 
 void retro_set_video_refresh(retro_video_refresh_t cb) { video_cb = cb; }
@@ -356,6 +437,10 @@ bool retro_load_game(const struct retro_game_info *game) {
     g_state.audio_sample_counter = 0;
     g_cheat_reset_seen = false;
     g_cheat_set_seen = false;
+#ifdef EZCORE_SYNTH_DYNAMIC_AV
+    g_dyn_width = WIDTH;
+    g_dyn_height = HEIGHT;
+#endif
 #if defined(EZCORE_SYNTH_QUIRKS)
     /* Ask what the frontend will do with the state before taking one. A host
      * that declines leaves -1, which is not a valid context. */
@@ -536,10 +621,32 @@ static uint32_t poll_all_ports(void) {
 #endif
 
 void retro_run(void) {
+    frame_thread = current_thread();
 #if defined(EZCORE_SYNTH_LAZY_SAVE)
     g_serialization_ready = true;
 #endif
     if (input_poll_cb) input_poll_cb();
+
+#ifdef EZCORE_SYNTH_DYNAMIC_AV
+    /* The picture changes mid-session, the way a resolution switch or a
+     * vertical arcade game does. The calls are made once each, at known
+     * frames, so a host that follows them and one that declines them are
+     * told apart by what it reports afterwards. */
+    if (g_state.frame_counter == SYNTH_SWITCH_FRAME) {
+        bool geo, avi, rot, over, refresh;
+        av_calls(&geo, &avi, &rot, &over, &refresh);
+        g_dyn_width = DYN_WIDTH;
+        g_dyn_height = DYN_HEIGHT;
+    } else if (g_state.frame_counter == SYNTH_ASPECT_FRAME) {
+        struct retro_game_geometry geo = {DYN_WIDTH, DYN_HEIGHT, WIDTH, HEIGHT, 1.5f};
+        env_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &geo);
+    } else if (g_state.frame_counter == SYNTH_ROTATE_FRAME) {
+        /* A different value than the first request, so a frontend that keeps
+         * the old one instead of replacing it is caught. */
+        unsigned rotation = 3;
+        env_cb(RETRO_ENVIRONMENT_SET_ROTATION, &rotation);
+    }
+#endif
 
     if (input_state_cb) {
 #if defined(EZCORE_SYNTH_ALL_PORTS)
@@ -604,6 +711,10 @@ void retro_run(void) {
     }
 #endif
 
+#if defined(EZCORE_SYNTH_GROWING_SAVE)
+    /* The content mounts on the first input, after the boot size was read. */
+    if (g_state.button_state) g_growing_mounted = true;
+#endif
     g_state.frame_counter++;
 
 #if defined(EZCORE_SYNTH_REQUIRE_DIR)
@@ -646,7 +757,12 @@ void retro_run(void) {
     if (video_cb) {
         static uint32_t frame_buf[FRAME_CAP];
         render_frame(frame_buf);
+#ifdef EZCORE_SYNTH_DYNAMIC_AV
+        video_cb(frame_buf, g_dyn_width, g_dyn_height,
+                 (size_t)g_dyn_width * 4);
+#else
         video_cb(frame_buf, WIDTH, HEIGHT, (size_t)WIDTH * 4);
+#endif
     }
 }
 
@@ -660,7 +776,13 @@ size_t retro_serialize_size(void) {
     /* A core whose size is unavailable before the first frame. */
     if (!g_serialization_ready) return 0;
 #endif
+#if defined(EZCORE_SYNTH_GROWING_SAVE)
+    /* Before the content mounts the size is the engine state alone; after,
+     * it carries the content's tail too. */
+    return sizeof(g_state) + (g_growing_mounted ? SYNTH_GROWING_SAVE_TAIL : 0);
+#else
     return sizeof(g_state);
+#endif
 #endif
 }
 
@@ -671,7 +793,17 @@ bool retro_serialize(void *data, size_t size) {
     (void)data; (void)size;
     return false;
 #else
+#if defined(EZCORE_SYNTH_GROWING_SAVE)
+    /* A short buffer is refused the way DOSBox-pure refuses it; the bytes it
+     * writes carry the engine state followed by the mounted content's tail. */
+    size_t need = sizeof(g_state) + (g_growing_mounted ? SYNTH_GROWING_SAVE_TAIL : 0);
+    if (size < need) return false;
+    if (g_growing_mounted)
+        memcpy((unsigned char *)data + sizeof(g_state), g_growing_tail,
+               SYNTH_GROWING_SAVE_TAIL);
+#else
     if (size < sizeof(g_state)) return false;
+#endif
     memcpy(data, &g_state, sizeof(g_state));
     return true;
 #endif

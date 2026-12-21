@@ -71,10 +71,36 @@ void ezcore_set_log_callback(void (*cb)(int level, const char *msg, void *user),
  * cores crash on pre-load AV queries; the runtime returns zeros before). */
 const char *ezcore_core_name(ezcore_session *s);
 const char *ezcore_core_version(ezcore_session *s);
+/* Current base size and frame rate. Follows a core's mid-session changes
+ * (SET_GEOMETRY, SET_SYSTEM_AV_INFO): it starts from what the core reported
+ * through retro_get_system_av_info at load and is replaced whenever the core
+ * announces a new one. After a reset the core's own report is read again. */
 void ezcore_system_geometry(ezcore_session *s, unsigned *w, unsigned *h,
                          double *fps);
+/* The display aspect ratio the core last announced (width / height for the
+ * base geometry when it announced none). Zero when no game is loaded. */
+void ezcore_aspect_ratio(ezcore_session *s, double *ratio);
+/* The frame rate the core is running at right now, following its mid-session
+ * changes; 0 when no game is loaded. The run loop paces on it. */
+double ezcore_current_fps(ezcore_session *s);
+/* Rotation requested by the core through SET_ROTATION, in quarter turns
+ * counter-clockwise: 0 upright, 1 left, 2 upside down, 3 right. A frontend
+ * applies it to the displayed picture; the frame buffer keeps its own size. */
+unsigned ezcore_rotation(ezcore_session *s);
 /* Sample rate from AV timing. Valid after load_game. */
 double ezcore_sample_rate(ezcore_session *s);
+
+/* What the core last learned from the two questions the frontend owns. */
+typedef struct {
+  bool overscan_asked;        /* the core called GET_OVERSCAN */
+  bool overscan;             /* the answer: draw the full picture */
+  bool refresh_asked;        /* the core called GET_TARGET_REFRESH_RATE */
+  float target_refresh_rate; /* the answer, in Hz */
+} ezcore_av_query_answers;
+
+/* Copies the recorded answers. Returns false with the struct zeroed when no
+ * game is loaded or no core has asked yet. */
+bool ezcore_last_av_answers(ezcore_session *s, ezcore_av_query_answers *out);
 
 /* Input: set/clear individual button state. button_id is RETRO_DEVICE_ID_JOYPAD_*.
  * port is the player index (0..3). */
@@ -233,6 +259,8 @@ typedef struct {
   const uint32_t *histogram;   /* bucket i counts frames under (i+1)*max/len ms */
   size_t state_size;           /* bytes the core serialises to; 0 when none */
   uint32_t audio_open;         /* 1 when the loop drives an audio device */
+  uint32_t rotation;           /* the core's SET_ROTATION value, quarter turns */
+  double fps;                  /* the rate the loop is pacing at now */
 } ezcore_loop_statistics;
 
 /* Starts the run thread for a loaded session. Fails when the session is NULL
@@ -275,6 +303,18 @@ uint64_t ezcore_loop_control_cheat_set(ezcore_loop *loop, unsigned index,
                                         bool enabled, const char *code);
 uint64_t ezcore_loop_control_option(ezcore_loop *loop, const char *key,
                                      const char *value);
+
+/* Runs the core's option-visibility callback on the loop thread, between two
+ * frames, and reports what it returned. A core registered that callback
+ * because its options hide and show by context; running it anywhere but the
+ * thread that runs frames would enter the core concurrently with a frame. */
+uint64_t ezcore_loop_control_option_display(ezcore_loop *loop);
+
+/* The loop driving [s], or NULL when the session runs without one. A host
+ * call that enters the core must not do so concurrently with a loop's
+ * frames; these two say whether the caller is already on the loop's thread. */
+ezcore_loop *ezcore_session_loop(ezcore_session *s);
+bool ezcore_loop_thread_is_current(ezcore_loop *loop);
 bool ezcore_loop_control_wait(ezcore_loop *loop, uint64_t token,
                               uint32_t timeout_ms, bool *result);
 bool ezcore_loop_stats(ezcore_loop *loop, ezcore_loop_statistics *out);
@@ -336,6 +376,22 @@ unsigned ezcore_get_core_option_count(ezcore_session *s);
 bool ezcore_get_core_option(ezcore_session *s, unsigned index,
                             const char **key, const char **default_value,
                             const char **value);
+
+/* Whether the core currently wants option [index] shown. Cores hide and
+ * show options by context (a renderer choice that only matters for one
+ * backend), through SET_CORE_OPTIONS_DISPLAY or the callback they register
+ * with SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK. An out-of-range index or a
+ * NULL session is answered true: an option that does not exist is not a
+ * hidden one, and the caller already learns it is missing from
+ * ezcore_get_core_option. */
+bool ezcore_get_core_option_visible(ezcore_session *s, unsigned index);
+
+/* Runs the core's visibility callback, if it registered one, so it can
+ * re-hide or re-show options after a value changed. Call it after
+ * ezcore_set_core_option (and once after loading a game) and then re-read
+ * ezcore_get_core_option_visible. Returns true when the core reports that
+ * some option's visibility changed. */
+bool ezcore_update_core_option_display(ezcore_session *s);
 
 /* Set the current value of a core option by key.  The value is deep-copied
  * into runtime memory; the caller's string may be freed or reused afterwards.

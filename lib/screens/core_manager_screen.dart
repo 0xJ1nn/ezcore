@@ -17,6 +17,7 @@ import '../theme/layout.dart';
 import '../theme/tokens.dart';
 import '../widgets/hardware_art.dart';
 import '../widgets/orbit_widgets.dart';
+import 'core_options_screen.dart';
 
 /// Platform-arch key of this device, resolved once for the whole screen.
 final String _hostPlatformKey = CorePathResolver.currentPlatformKey();
@@ -1238,6 +1239,16 @@ class _CoreDetail extends StatelessWidget {
               icon: Icons.grid_view,
               primary: true,
               onPressed: () => actions.showGames(m),
+            ),
+            const SizedBox(height: 8),
+            _PanelButton(
+              label: 'Core options',
+              icon: Icons.tune,
+              onPressed: () => showCoreOptionsSheet(
+                context,
+                state: state,
+                coreId: m.id,
+              ),
             ),
             const SizedBox(height: 8),
             _PanelButton(

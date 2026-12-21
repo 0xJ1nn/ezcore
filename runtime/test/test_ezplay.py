@@ -279,6 +279,20 @@ class EzplayTest(unittest.TestCase):
         self.assertGreaterEqual(result["save_state"]["frames_compared"], 60)
         self.assertEqual(result["checks"]["save_state_roundtrip"], "PASS")
 
+    def test_save_size_is_re_read_at_the_save_point(self):
+        """A snapshot that grows after boot must still be taken, not refused.
+
+        DOSBox-pure reports a small size at boot and a larger one once content
+        is mounted; reusing the boot size makes retro_serialize refuse a state
+        the core can produce.
+        """
+        result = self._save_state_result("synth_growing_save")
+        self.assertEqual(result["save_state"]["verdict"], "PASS",
+                         result["save_state"]["reason"])
+        self.assertEqual(result["save_state"]["mismatches"], 0)
+        self.assertGreaterEqual(result["save_state"]["frames_compared"], 60)
+        self.assertEqual(result["checks"]["save_state_roundtrip"], "PASS")
+
     def test_core_without_serialization_still_fails(self):
         """Asking later must not turn a core with no save states into a pass."""
         result = self._save_state_result("synth_no_save")

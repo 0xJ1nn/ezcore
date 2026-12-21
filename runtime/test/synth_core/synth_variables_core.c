@@ -23,6 +23,7 @@
  */
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "libretro.h"
@@ -44,9 +45,59 @@ static struct retro_core_option_v2_definition g_defs[] = {
 
 static struct retro_core_options_v2 g_opts = { NULL, g_defs };
 
+/* ---- Legacy variable list (SET_VARIABLES), the pre-v1 API ---- */
+/* Format per libretro.h: "Title; first|second|third", first is the default. */
+static struct retro_variable g_legacy_vars[] = {
+   { "synth_mode", "Mode; a|b" },
+   { "synth_speed", "Speed; slow|fast" },
+   { NULL, NULL },
+};
+
+/* ---- v1 option definitions (SET_CORE_OPTIONS) ---- */
+static struct retro_core_option_definition g_v1_defs[] = {
+   {
+      .key           = "synth_mode",
+      .desc          = "Mode",
+      .info          = "Pick the mode.",
+      .values        = { { "a", "A" }, { "b", "B" }, { NULL, NULL } },
+      .default_value = "a",
+   },
+   {
+      .key           = "synth_shade",
+      .desc          = "Shade",
+      .values        = { { "dark", NULL }, { "light", NULL }, { NULL, NULL } },
+      .default_value = "dark",
+   },
+   { .key = NULL },
+};
+
+/* The same definitions wrapped for SET_CORE_OPTIONS_INTL. */
+static struct retro_core_options_intl g_v1_intl = { g_v1_defs, NULL };
+
+/* Forced through SET_VARIABLE: the core changes its own option. */
+static struct retro_variable g_forced_var = { "synth_speed", "fast" };
+
 static int16_t g_value_sample = 0x2000;
 static bool g_first_frame = true;
 static uint32_t g_fb[4 * 4];
+/* Set by the core's own visibility callback; counts how often the host asks. */
+static int g_display_queries = 0;
+static bool g_extra_hidden = false;
+
+/* The callback the host calls after a value changes: it hides "synth_speed"
+ * exactly when "synth_mode" is "b", and reports whether anything changed. */
+static bool update_display(void) {
+   g_display_queries++;
+   struct retro_variable var = { "synth_mode", NULL };
+   const char *mode = NULL;
+   if (env_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var)) mode = var.value;
+   bool hide = mode && strcmp(mode, "b") == 0;
+   if (hide == g_extra_hidden) return false;
+   g_extra_hidden = hide;
+   struct retro_core_option_display display = { "synth_speed", !hide };
+   env_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display);
+   return true;
+}
 
 static int16_t read_mode(void) {
    struct retro_variable var = { "synth_mode", NULL };
@@ -63,6 +114,32 @@ void retro_set_environment(retro_environment_t cb) {
    if (cb(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, &version) &&
        version >= 2)
       cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &g_opts);
+   /* EZCORE_SYNTH_OPTION_APIS selects the other option APIs, one at a time,
+    * so each handler is proven alone: "variables" (legacy SET_VARIABLES),
+    * "v1" (SET_CORE_OPTIONS, or its INTL form with
+    * EZCORE_SYNTH_OPTIONS_V1_INTL), "setvar" (SET_VARIABLE) and "display"
+    * (visibility + callback). */
+   const char *apis = getenv("EZCORE_SYNTH_OPTION_APIS");
+   if (!apis) return;
+   if (strstr(apis, "variables")) {
+      cb(RETRO_ENVIRONMENT_SET_VARIABLES, g_legacy_vars);
+   }
+   if (strstr(apis, "v1")) {
+      if (getenv("EZCORE_SYNTH_OPTIONS_V1_INTL"))
+         cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL, &g_v1_intl);
+      else
+         cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS, g_v1_defs);
+   }
+   if (strstr(apis, "setvar")) {
+      cb(RETRO_ENVIRONMENT_SET_VARIABLE, &g_forced_var);
+   }
+   if (strstr(apis, "display")) {
+      struct retro_core_options_update_display_callback display_cb = {
+         update_display,
+      };
+      cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK,
+         &display_cb);
+   }
 }
 void retro_set_video_refresh(retro_video_refresh_t cb) { video_cb = cb; }
 void retro_set_audio_sample(retro_audio_sample_t cb) { (void)cb; }
