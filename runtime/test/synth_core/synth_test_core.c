@@ -209,6 +209,45 @@ static retro_audio_sample_batch_t audio_batch_cb;
 static retro_input_poll_t        input_poll_cb;
 static retro_input_state_t       input_state_cb;
 
+/* EZCORE_SYNTH_THROTTLE asks the frontend the two speed questions a core with
+ * its own frame limiter asks (the DOS core does): GET_FASTFORWARDING and
+ * GET_THROTTLE_STATE. Every answer is kept and exposed through the memory
+ * API, so a test can read what the frontend said at the time it said it,
+ * including the last answer before and after a speed change. */
+#if defined(EZCORE_SYNTH_THROTTLE)
+static int32_t g_ff_answers[2];      /* answered, last answer */
+static int32_t g_throttle_mode;      /* last mode the frontend reported */
+static float g_throttle_rate;        /* last rate the frontend reported */
+static int32_t g_throttle_answered;
+static void ask_throttle(void) {
+    if (!env_cb) return;
+    bool ff = false;
+    if (env_cb(RETRO_ENVIRONMENT_GET_FASTFORWARDING, &ff)) {
+        g_ff_answers[0] = 1;
+        g_ff_answers[1] = ff ? 1 : 0;
+    }
+    struct retro_throttle_state state = {0, 0.0f};
+    if (env_cb(RETRO_ENVIRONMENT_GET_THROTTLE_STATE, &state)) {
+        g_throttle_mode = (int32_t)state.mode;
+        g_throttle_rate = state.rate;
+        g_throttle_answered = 1;
+    }
+}
+
+/* The answers live in a small buffer a test reads with retro_get_memory_data:
+ * [ff answered, ff value, throttle mode, throttle answered, then the rate as
+ * its float bits so one int array carries everything]. */
+static int32_t g_throttle_probe[5];
+static int32_t *throttle_probe(void) {
+    g_throttle_probe[0] = g_ff_answers[0];
+    g_throttle_probe[1] = g_ff_answers[1];
+    g_throttle_probe[2] = g_throttle_mode;
+    g_throttle_probe[3] = g_throttle_answered;
+    memcpy(&g_throttle_probe[4], &g_throttle_rate, sizeof(float));
+    return g_throttle_probe;
+}
+#endif
+
 #if defined(EZCORE_SYNTH_QUIRKS)
 /* What the core asked for through SET_SERIALIZATION_QUIRKS, and what the
  * frontend kept. The ask includes flags no disk-writing host can honour
@@ -546,6 +585,11 @@ void retro_unload_game(void) {
 unsigned retro_get_region(void) { return RETRO_REGION_NTSC; }
 
 void *retro_get_memory_data(unsigned id) {
+#if defined(EZCORE_SYNTH_THROTTLE)
+    /* The speed answers, readable by the test: what the frontend said to the
+     * last GET_FASTFORWARDING and GET_THROTTLE_STATE. */
+    if (id == RETRO_MEMORY_SYSTEM_RAM) return throttle_probe();
+#endif
 #if defined(EZCORE_SYNTH_QUIRKS)
     /* The save-state answers, readable by the test through the memory API:
      * the context the frontend reported, the quirks it kept, and whether it
@@ -567,6 +611,9 @@ void *retro_get_memory_data(unsigned id) {
     return NULL;
 }
 size_t retro_get_memory_size(unsigned id) {
+#if defined(EZCORE_SYNTH_THROTTLE)
+    if (id == RETRO_MEMORY_SYSTEM_RAM) return 5 * sizeof(int32_t);
+#endif
 #if defined(EZCORE_SYNTH_QUIRKS)
     if (id == RETRO_MEMORY_SYSTEM_RAM) return 3 * sizeof(int32_t);
 #endif
@@ -612,6 +659,11 @@ static uint32_t poll_all_ports(void) {
 
 void retro_run(void) {
     frame_thread = current_thread();
+#if defined(EZCORE_SYNTH_THROTTLE)
+    /* Once per frame, like a core's own frame limiter: it asks how fast the
+     * frontend wants it to run before deciding whether to wait. */
+    ask_throttle();
+#endif
 #if defined(EZCORE_SYNTH_LAZY_SAVE)
     g_serialization_ready = true;
 #endif
