@@ -35,6 +35,13 @@ void ezcore_set_dirs(const char *system_dir, const char *save_dir);
 bool ezcore_set_target_sample_rate(unsigned rate);
 unsigned ezcore_target_sample_rate(void);
 
+/* The player's identity, answered to a core through GET_LANGUAGE and
+ * GET_USERNAME. [language] is libretro's RETRO_LANGUAGE_* id (0 is English);
+ * [name] is the player's name, at most 63 bytes, empty to give none. Set them
+ * before the core loads, because a core asks while loading content. */
+void ezcore_set_language(unsigned language);
+void ezcore_set_username(const char *name);
+
 /* Lifecycle */
 ezcore_session *ezcore_load(const char *core_path, char *err, size_t err_len);
 void ezcore_unload(ezcore_session *s);

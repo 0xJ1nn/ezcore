@@ -286,6 +286,24 @@ static char g_save_answer[1024] = {0};
 #define EZCORE_DEFAULT_TARGET_SAMPLE_RATE 48000u
 static uint32_t g_target_sample_rate = EZCORE_DEFAULT_TARGET_SAMPLE_RATE;
 
+/* The player's identity, answered to GET_LANGUAGE and GET_USERNAME. A game
+ * that asks for the language picks its text, and one that asks for a name
+ * greets the player by it. The host sets both from its own settings; until
+ * then, English and an empty name, which is what a core gets when nobody
+ * answers at all -- except that it is answered, so the core does not log a
+ * missing feature.
+ *
+ * The language is libretro's RETRO_LANGUAGE_* id, not a locale tag, because
+ * that is the enum a core switches on. */
+static unsigned g_language = 0; /* RETRO_LANGUAGE_ENGLISH */
+static char g_username[64] = {0};
+
+void ezcore_set_language(unsigned language) { g_language = language; }
+void ezcore_set_username(const char *name) {
+  if (!name) name = "";
+  snprintf(g_username, sizeof(g_username), "%s", name);
+}
+
 /* ---- GPU shims handed to the core through retro_hw_render_callback ----
  *
  * The core stores these pointers and calls them. They route to the session's
@@ -1589,6 +1607,18 @@ static bool env_cb(unsigned cmd, void *data) {
         g_active->av_answers.target_refresh_rate = g_target_refresh_rate;
         g_active->av_answers_recorded = true;
       }
+      return true;
+    case RETRO_ENVIRONMENT_GET_LANGUAGE:
+      /* The language a game's text should be in, as RETRO_LANGUAGE_*. The app
+       * picks it from the player's settings; English until set. */
+      if (!data) return false;
+      *(unsigned *)data = g_language;
+      return true;
+    case RETRO_ENVIRONMENT_GET_USERNAME:
+      /* The player's name, for games that greet or ask for one. An empty
+       * string is a valid answer: the core falls back to its own default. */
+      if (!data) return false;
+      *(const char **)data = g_username;
       return true;
     case RETRO_ENVIRONMENT_GET_FASTFORWARDING:
       /* The core asks whether the frontend is running it faster than real

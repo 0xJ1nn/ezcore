@@ -60,15 +60,24 @@ typedef struct {
   unsigned mode;
   bool throttle_answered;
   float rate;
+  bool language_answered;
+  unsigned language;
+  bool username_answered;
+  char username[5];
 } probe_t;
 
 static probe_t read_probe(const int32_t *raw) {
   probe_t p;
+  memset(&p, 0, sizeof(p));
   p.ff_answered = raw[0] != 0;
   p.ff = raw[1] != 0;
   p.mode = (unsigned)raw[2];
   p.throttle_answered = raw[3] != 0;
   memcpy(&p.rate, &raw[4], sizeof(float));
+  p.language_answered = raw[5] != 0;
+  p.language = (unsigned)raw[6];
+  p.username_answered = raw[7] != 0;
+  memcpy(p.username, &raw[8], 4);
   return p;
 }
 
@@ -76,7 +85,7 @@ static probe_t probe(ezcore_session *s) {
   void *ptr = NULL;
   size_t size = 0;
   if (!ezcore_get_legacy_memory(s, RETRO_MEMORY_SYSTEM_RAM, &ptr, &size) ||
-      !ptr || size < 5 * sizeof(int32_t))
+      !ptr || size < 10 * sizeof(int32_t))
     return (probe_t){0};
   return read_probe((const int32_t *)ptr);
 }
@@ -87,10 +96,21 @@ int main(int argc, char **argv) {
     return 9;
   }
   char err[512] = {0};
+  /* Identity is set before the core loads, because a game asks for it while
+   * loading. 3 is libretro's Italian; the name is what a game greets with. */
+  ezcore_set_language(3);
+  ezcore_set_username("Ada");
   ezcore_session *s = ezcore_load(argv[1], err, sizeof(err));
   CHECK(s != NULL, "throttle core loads");
   CHECK(ezcore_init(s), "init ok");
   CHECK(ezcore_load_game(s, "/dev/null", NULL, 0), "game loaded");
+
+  /* The identity questions, asked once at load and answered from the host. */
+  probe_t id = probe(s);
+  CHECK(id.language_answered && id.language == 3,
+        "GET_LANGUAGE is answered with the host's language");
+  CHECK(id.username_answered && strcmp(id.username, "Ada") == 0,
+        "GET_USERNAME is answered with the player's name");
 
   /* Nothing asked yet: every answer is still unset. */
   bool ff = true;
