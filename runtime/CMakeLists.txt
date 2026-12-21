@@ -105,6 +105,14 @@ if(MSVC)
 else()
   target_link_libraries(ezcore_runtime PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
 endif()
+if(MINGW)
+  # Threads is libwinpthread on a MinGW target, and it also carries
+  # clock_gettime/nanosleep, which the C library does not. A shared library
+  # records its dependencies in the import table, so the executables that link
+  # it need it named too, or they fail at link with clock_gettime64 and
+  # nanosleep64 undefined.
+  target_link_libraries(ezcore_runtime PUBLIC Threads::Threads)
+endif()
 if(APPLE)
   set_target_properties(ezcore_runtime PROPERTIES SUFFIX ".dylib")
 endif()
@@ -635,11 +643,15 @@ add_dependencies(test_loadgame_input
 )
 
 # Large content: a sparse 4 GiB image loads through a file mapping, the core
-# sees the whole image, and the process's memory stays bounded.
-add_executable(test_content_map test/test_content_map.c)
-target_link_libraries(test_content_map PRIVATE ezcore_runtime)
-target_include_directories(test_content_map PRIVATE include)
-add_dependencies(test_content_map synth_content_magic_libretro)
+# sees the whole image, and the process's memory stays bounded. POSIX-only:
+# the fixture is written with ftruncate/pwrite and the memory figure comes
+# from getrusage, none of which the Windows CRT provides.
+if(NOT WIN32)
+  add_executable(test_content_map test/test_content_map.c)
+  target_link_libraries(test_content_map PRIVATE ezcore_runtime)
+  target_include_directories(test_content_map PRIVATE include)
+  add_dependencies(test_content_map synth_content_magic_libretro)
+endif()
 
 enable_testing()
 add_test(NAME abi_version COMMAND test_abi)
@@ -868,8 +880,10 @@ add_test(NAME loadgame_clears_buttons
 
 # Large content: the core is handed the whole mapped image and memory stays
 # bounded (the fixture is sparse, so the test costs no disk or RAM).
-add_test(NAME content_map_loads_large_image
-  COMMAND test_content_map $<TARGET_FILE:synth_content_magic_libretro>)
+if(NOT WIN32)
+  add_test(NAME content_map_loads_large_image
+    COMMAND test_content_map $<TARGET_FILE:synth_content_magic_libretro>)
+endif()
 
 # Regression coverage for cores that omit each optional cheat symbol.
 add_test(NAME optional_cheat_symbols_none

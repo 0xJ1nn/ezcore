@@ -250,6 +250,23 @@ class CoverageTest(unittest.TestCase):
         for cid, rec in self.recipes.items():
             self.assertIn(rec["source_dir"], script, cid)
 
+    def test_declared_licence_files_exist_in_the_checked_out_source(self):
+        """A licence entry is a path in the upstream tree, not a wish.
+
+        The Windows packaging step reads the first declared licence file
+        that exists, so a recipe whose names all miss fails only when that
+        target is built -- and until then the pin looks fine.
+        """
+        for cid, rec in self.recipes.items():
+            src = cb.ROOT / "native" / "src" / rec["source_dir"]
+            if not src.is_dir():
+                continue
+            with self.subTest(core=cid):
+                self.assertTrue(
+                    [n for n in rec["license_files"] if (src / n).is_file()],
+                    f"{cid}: none of {rec['license_files']} exists in "
+                    f"{rec['source_dir']}")
+
     def test_recipes_carry_no_private_notes(self):
         forbidden = re.compile(
             r"(/home/|/Users/|LP-\d{3}|ezcore-workspace|\bworkspace\b|"
