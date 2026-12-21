@@ -99,6 +99,7 @@ static double g_reported_sample_rate = (double)(SYNTH_CLOCK_RATE / 2u);
  * before GET_VARIABLE_UPDATE did: the frontend's later change never arrives. */
 static bool g_tint_cached;
 #endif
+
 #if defined(EZCORE_SYNTH_NONDETERMINISTIC)
 /* Kept outside the serialized state, like a clock or a global RNG: two
  * sessions in one process render different frames from the same input. */
@@ -107,6 +108,48 @@ static uint32_t g_run_seed = 1;
 
 /* Declared before render_frame, which reads the option value through it. */
 static retro_environment_t       env_cb;
+
+/* EZCORE_SYNTH_DYNAMIC_AV models a core whose picture changes mid-session,
+ * like a console that switches resolution or a vertical arcade game: on its
+ * fourth frame it reports 192x160 at 50 fps through SET_GEOMETRY and
+ * SET_SYSTEM_AV_INFO, asks the frontend for overscan and its target refresh
+ * rate, and requests a 90-degree rotation. Three frames later it changes only
+ * the aspect, three after that only the rotation.
+ *
+ * Its retro_get_system_av_info deliberately keeps returning the initial
+ * 256x240 at 60 fps: a frontend must follow the environment calls, not depend
+ * on the core having also updated its own getter.
+ */
+#if defined(EZCORE_SYNTH_DYNAMIC_AV)
+#define SYNTH_SWITCH_FRAME 3
+#define SYNTH_ASPECT_FRAME 6
+#define SYNTH_ROTATE_FRAME 9
+#define DYN_WIDTH 192
+#define DYN_HEIGHT 160
+#define DYN_FPS 50.0
+static unsigned g_dyn_width = WIDTH, g_dyn_height = HEIGHT;
+static bool av_calls(bool *geometry_ok, bool *av_info_ok, bool *rotation_ok,
+                     bool *overscan_ok, bool *refresh_ok) {
+    struct retro_game_geometry geo = {DYN_WIDTH, DYN_HEIGHT, WIDTH, HEIGHT,
+                                      (float)DYN_WIDTH / (float)DYN_HEIGHT};
+    struct retro_system_av_info av = {
+        {DYN_WIDTH, DYN_HEIGHT, WIDTH, HEIGHT,
+         (float)DYN_WIDTH / (float)DYN_HEIGHT},
+        {DYN_FPS, SAMPLE_RATE},
+    };
+    unsigned rotation = 1;
+    *geometry_ok = env_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &geo);
+    *av_info_ok = env_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &av);
+    *rotation_ok = env_cb(RETRO_ENVIRONMENT_SET_ROTATION, &rotation);
+    /* Two answers the frontend owns. Overscan decides whether the host
+     * expects the core to draw the full picture or a cropped one. */
+    bool overscan = false;
+    *overscan_ok = env_cb(RETRO_ENVIRONMENT_GET_OVERSCAN, &overscan);
+    float refresh = 0.0f;
+    *refresh_ok = env_cb(RETRO_ENVIRONMENT_GET_TARGET_REFRESH_RATE, &refresh);
+    return overscan;
+}
+#endif
 
 static void render_frame(uint32_t *buf) {
     uint8_t r = (uint8_t)(g_state.frame_counter & 0xFF);
@@ -356,6 +399,10 @@ bool retro_load_game(const struct retro_game_info *game) {
     g_state.audio_sample_counter = 0;
     g_cheat_reset_seen = false;
     g_cheat_set_seen = false;
+#ifdef EZCORE_SYNTH_DYNAMIC_AV
+    g_dyn_width = WIDTH;
+    g_dyn_height = HEIGHT;
+#endif
 #if defined(EZCORE_SYNTH_QUIRKS)
     /* Ask what the frontend will do with the state before taking one. A host
      * that declines leaves -1, which is not a valid context. */
@@ -541,6 +588,27 @@ void retro_run(void) {
 #endif
     if (input_poll_cb) input_poll_cb();
 
+#ifdef EZCORE_SYNTH_DYNAMIC_AV
+    /* The picture changes mid-session, the way a resolution switch or a
+     * vertical arcade game does. The calls are made once each, at known
+     * frames, so a host that follows them and one that declines them are
+     * told apart by what it reports afterwards. */
+    if (g_state.frame_counter == SYNTH_SWITCH_FRAME) {
+        bool geo, avi, rot, over, refresh;
+        av_calls(&geo, &avi, &rot, &over, &refresh);
+        g_dyn_width = DYN_WIDTH;
+        g_dyn_height = DYN_HEIGHT;
+    } else if (g_state.frame_counter == SYNTH_ASPECT_FRAME) {
+        struct retro_game_geometry geo = {DYN_WIDTH, DYN_HEIGHT, WIDTH, HEIGHT, 1.5f};
+        env_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &geo);
+    } else if (g_state.frame_counter == SYNTH_ROTATE_FRAME) {
+        /* A different value than the first request, so a frontend that keeps
+         * the old one instead of replacing it is caught. */
+        unsigned rotation = 3;
+        env_cb(RETRO_ENVIRONMENT_SET_ROTATION, &rotation);
+    }
+#endif
+
     if (input_state_cb) {
 #if defined(EZCORE_SYNTH_ALL_PORTS)
         g_state.button_state = poll_all_ports();
@@ -646,7 +714,12 @@ void retro_run(void) {
     if (video_cb) {
         static uint32_t frame_buf[FRAME_CAP];
         render_frame(frame_buf);
+#ifdef EZCORE_SYNTH_DYNAMIC_AV
+        video_cb(frame_buf, g_dyn_width, g_dyn_height,
+                 (size_t)g_dyn_width * 4);
+#else
         video_cb(frame_buf, WIDTH, HEIGHT, (size_t)WIDTH * 4);
+#endif
     }
 }
 

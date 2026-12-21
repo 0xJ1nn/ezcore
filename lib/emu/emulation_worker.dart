@@ -287,6 +287,10 @@ Future<void> _workerMain(SendPort ready) async {
                 result = {
                   'width': active.frameWidth,
                   'height': active.frameHeight,
+                  // The core may have changed these mid-frame; the player
+                  // re-paces and turns the picture from them.
+                  'fps': active.frameRate,
+                  'rotation': active.rotation,
                   'rgba': rgba,
                   'pcm': pcm.takeBytes(),
                   'presented': presented,

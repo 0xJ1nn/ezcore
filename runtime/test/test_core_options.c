@@ -42,10 +42,10 @@
     }                                                                          \
   } while (0)
 
-static int g_rotation_lines, g_rumble_lines;
+static int g_disk_lines, g_rumble_lines;
 static void count_log(int level, const char *msg, void *user) {
   (void)level; (void)user;
-  if (strstr(msg, "unsupported") && strstr(msg, "SET_ROTATION")) g_rotation_lines++;
+  if (strstr(msg, "unsupported") && strstr(msg, "SET_DISK_CONTROL_INTERFACE")) g_disk_lines++;
   if (strstr(msg, "unsupported") && strstr(msg, "GET_RUMBLE_INTERFACE")) g_rumble_lines++;
 }
 
@@ -248,12 +248,12 @@ int main(int argc, char **argv) {
   ezcore_set_log_callback(count_log, NULL);
   s = ezcore_load(core_path, err, sizeof(err));
   CHECK(s != NULL, "options core loads (unsupported features)");
-  CHECK(g_rotation_lines == 1, "SET_ROTATION is logged exactly once");
+  CHECK(g_disk_lines == 1, "SET_DISK_CONTROL_INTERFACE is logged exactly once");
   CHECK(g_rumble_lines == 1, "GET_RUMBLE_INTERFACE is logged exactly once");
   ezcore_unload(s);
-  g_rotation_lines = g_rumble_lines = 0;
+  g_disk_lines = g_rumble_lines = 0;
   s = ezcore_load(core_path, err, sizeof(err));
-  CHECK(s != NULL && g_rotation_lines == 1, "a new session logs the feature again");
+  CHECK(s != NULL && g_disk_lines == 1, "a new session logs the feature again");
   ezcore_unload(s);
   ezcore_set_log_callback(NULL, NULL);
   test_unsetenv("EZCORE_SYNTH_UNSUPPORTED");

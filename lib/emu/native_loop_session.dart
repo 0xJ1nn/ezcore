@@ -50,6 +50,8 @@ class NativeLoopStats {
     this.frameP95Ms = 0,
     this.stateSize = 0,
     this.audioOpen = false,
+    this.rotation = 0,
+    this.fps = 0,
   });
 
   final int framesRun;
@@ -64,6 +66,12 @@ class NativeLoopStats {
 
   /// Whether the loop is driving an audio device.
   final bool audioOpen;
+
+  /// Quarter turns counter-clockwise the core asked the display for.
+  final int rotation;
+
+  /// The frame rate the loop is pacing at now, following the core's changes.
+  final double fps;
 
   @override
   String toString() =>
@@ -314,6 +322,10 @@ final class _LoopStats extends Struct {
   external int stateSize;
   @Uint32()
   external int audioOpen;
+  @Uint32()
+  external int rotation;
+  @Double()
+  external double fps;
 }
 
 typedef _StartNative = Pointer<Void> Function(
@@ -557,6 +569,8 @@ class FfiNativeLoopBinding implements NativeLoopBinding {
         frameP95Ms: value.ref.p95Ms,
         stateSize: value.ref.stateSize,
         audioOpen: value.ref.audioOpen != 0,
+        rotation: value.ref.rotation,
+        fps: value.ref.fps,
       );
     } finally {
       _free(value.cast());

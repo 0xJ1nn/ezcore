@@ -418,6 +418,38 @@ void main() {
     await _dispose(tester, state);
   });
 
+  testWidgets('a turned core changes the stage box to its display shape', (
+    tester,
+  ) async {
+    final state = _state();
+    // A wide frame, upright: the desktop stage fits it by its width.
+    await _pumpPlayer(
+      tester,
+      state: state,
+      size: const Size(1440, 900),
+      frameSize: const Size(160, 90),
+    );
+    final upright = tester.getRect(find.byKey(const Key('player-frame')));
+    expect(upright.width, greaterThan(upright.height));
+    await _dispose(tester, state);
+
+    // The same frame with the core's quarter turn: the stage must lay it out
+    // by the displayed shape, which is tall.
+    final turned = _state();
+    final player = _previewPlayer(_SaveBackend())..rotation = 1;
+    await _pumpPlayer(
+      tester,
+      state: turned,
+      size: const Size(1440, 900),
+      frameSize: const Size(160, 90),
+      previewPlayer: player,
+    );
+    final box = tester.getRect(find.byKey(const Key('player-frame')));
+    expect(box.height, greaterThan(box.width),
+        reason: 'a quarter turn makes the wide frame tall on screen');
+    await _dispose(tester, turned);
+  });
+
   testWidgets('phone portrait puts the HUD on top and the pad below the game', (
     tester,
   ) async {
