@@ -26,6 +26,11 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#else
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #endif
 
 static int g_failures;
@@ -90,6 +95,54 @@ static void driver_probe(const char *what, probe_fn probe) {
   probe();
 }
 #endif
+
+/* ---- desktop GL core profile ------------------------------------------- */
+/* A core-profile request must produce a context that actually resolves the
+ * modern entry points a GL 3.x core calls (VAOs), and the driver's own
+ * version string is printed so a mismatch is visible in the log rather than
+ * guessed at. A 9.9 request proves the version ladder steps down to
+ * something real instead of failing the core. Skips where the backend cannot
+ * create a desktop context (no GPU, no display), the same honesty rule as the
+ * GLES3 probe. */
+static void probe_gl_core(void) {
+  const unsigned want[][2] = {{3, 2}, {9, 9}};
+  for (size_t i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
+    char err[256] = {0};
+    struct ezcore_gpu_context *c = NULL;
+    enum ezcore_gpu_init_result r = ezcore_gpu_init(
+        &c, EZCORE_GPU_OPENGL_CORE, want[i][0], want[i][1], true, err,
+        sizeof(err));
+    char what[96];
+    snprintf(what, sizeof(what), "OpenGL-core %u.%u context created",
+             want[i][0], want[i][1]);
+    if (r != EZCORE_GPU_INIT_OK || !c) {
+      skip(what, err[0] ? err : "the backend refused a desktop GL request");
+      continue;
+    }
+    ok(what);
+    check(ezcore_gpu_api_of(c) == EZCORE_GPU_OPENGL_CORE,
+          "the context keeps the API the core asked for",
+          "api_of disagreed with the request");
+    check(ezcore_gpu_current_framebuffer(c) != 0,
+          "a renderable framebuffer is handed over",
+          "framebuffer 0 means the core renders into nothing");
+    check(ezcore_gpu_get_proc_address(c, "glGenVertexArrays") != NULL,
+          "a GL 3.x entry point resolves",
+          "a core-profile context must resolve glGenVertexArrays");
+    check(ezcore_gpu_get_proc_address(c, "glBindVertexArray") != NULL,
+          "the core profile's VAO binding resolves",
+          "glBindVertexArray missing; the driver gave a pre-3.0 context");
+    typedef const unsigned char *(*get_string_fn)(unsigned);
+    get_string_fn get_string =
+        (get_string_fn)ezcore_gpu_get_proc_address(c, "glGetString");
+    if (get_string) {
+      const unsigned char *v = get_string(0x1F02 /* GL_VERSION */);
+      printf("  info GL_VERSION %s\n", v ? (const char *)v : "(null)");
+    }
+    ezcore_gpu_destroy(c);
+    ok("context destroyed");
+  }
+}
 
 /* ---- GLES3 context, headless -------------------------------------------- */
 static void probe_gles3(void) {
@@ -337,6 +390,7 @@ int main(void) {
   }
 
   driver_probe("GLES3 context", probe_gles3);
+  driver_probe("desktop GL core profile", probe_gl_core);
   driver_probe("Vulkan device", probe_vulkan);
   driver_probe("GLES3 support probe", probe_gles3_support);
 

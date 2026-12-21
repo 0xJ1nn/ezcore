@@ -7,6 +7,7 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- The Windows build can now run cores that need a GPU: the runtime creates an OpenGL context through WGL on a hidden offscreen window, hands the core a complete framebuffer to render into, and resolves every GL entry point at run time, so the runtime still loads on a machine with no GPU. Core-profile and compatibility requests are honoured through WGL_ARB_create_context, with the same version fallback the Linux backend uses. The N64 core now loads and plays on Windows. [windows]
 - The Mega Drive / Mega CD core is no longer offered. Its licence requires a source offer that this release does not carry, so it is listed as a hold like the Switch and 3DS cores, and nothing is built, downloaded or bundled for it. Master System, Game Gear and SG-1000 content is unaffected. [ios, android, macos, linux, windows]
 
 ### Added

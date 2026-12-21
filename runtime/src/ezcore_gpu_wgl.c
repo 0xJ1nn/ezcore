@@ -413,6 +413,21 @@ void ezcore_gpu_platform_destroy(struct ezcore_gpu_context *ctx) {
   if (!ctx) return;
   struct ezcore_gpu_gl_body *b = (struct ezcore_gpu_gl_body *)ctx;
   HDC dc = (HDC)b->display;
+  /* The FBO and its texture belong to this context, so they are deleted while
+   * it is still current -- after wglMakeCurrent(NULL) the names are invalid
+   * and a long session that creates and drops contexts would leak a texture,
+   * a renderbuffer and an FBO per cycle. Guarded on the table being resolved
+   * (a context can be destroyed after a partial init).
+   */
+  if (dc && b->context && g_wgl.MakeCurrent &&
+      g_wgl.MakeCurrent(dc, (HGLRC)b->context)) {
+    struct ezcore_gl_table *g = &b->gl;
+    if (g->glDeleteFramebuffers && b->framebuffer)
+      g->glDeleteFramebuffers(1, &b->framebuffer);
+    if (g->glDeleteTextures && b->texture) g->glDeleteTextures(1, &b->texture);
+    if (g->glDeleteRenderbuffers && b->depth_rb)
+      g->glDeleteRenderbuffers(1, &b->depth_rb);
+  }
   if (dc && g_wgl.MakeCurrent) g_wgl.MakeCurrent(dc, NULL);
   if (b->context && g_wgl.DeleteContext)
     g_wgl.DeleteContext((HGLRC)b->context);
