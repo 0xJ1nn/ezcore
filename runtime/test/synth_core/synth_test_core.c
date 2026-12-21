@@ -32,6 +32,14 @@
 #include <string.h>
 #ifndef _WIN32
 #include <pthread.h>
+#else
+/* GetCurrentThreadId() below is declared by windows.h, which MinGW does not
+ * pull in implicitly; without it the Windows cross build fails with an
+ * implicit-function-declaration error. */
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #endif
 #include <time.h>
 
