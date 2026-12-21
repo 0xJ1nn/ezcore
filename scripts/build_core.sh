@@ -317,18 +317,32 @@ build_realmode() {
   stage realmode "$SRC_DIR/dosbox-pure/$out"
 }
 
-# GPL-3.0 libretro core built from the pinned upstream commit. No delivery
-# pins are published: platform claims need their own verified builds.
+# SNES: bsnes (bsnes-emu/bsnes), the maintained accuracy-focused emulator with
+# an in-tree libretro target. Its platform detection has no Android branch, so
+# an Android build is made as platform=unix with the NDK clang, plus one patch
+# giving that platform a link rule; the desktop build keeps platform=linux.
+BSNES_SHA=11fa5e7608b6cc887d900541feef38a5947a8c6f
 build_bsnes() {
-  local pin=79d7f9de218b6ffa65a80bbdc5828532bc239232
-  clone https://github.com/libretro/bsnes-mercury.git "$SRC_DIR/bsnes-mercury"
-  core_reset "$SRC_DIR/bsnes-mercury"
-  git -C "$SRC_DIR/bsnes-mercury" fetch -q --depth 1 origin "$pin"
-  git -C "$SRC_DIR/bsnes-mercury" checkout -q "$pin"
-  core_make "$SRC_DIR/bsnes-mercury" PROFILE=performance
-  out="bsnes_mercury_performance_libretro.$LIB_SUFFIX"
-  [ "$PLATFORM" = ios ] && out="bsnes_mercury_performance_libretro_ios.dylib"
-  stage bsnes "$SRC_DIR/bsnes-mercury/$out" "bsnes_libretro.$LIB_SUFFIX"
+  clone https://github.com/bsnes-emu/bsnes.git "$SRC_DIR/bsnes"
+  core_reset "$SRC_DIR/bsnes"
+  git -C "$SRC_DIR/bsnes" cat-file -e "$BSNES_SHA^{commit}" 2>/dev/null \
+    || git -C "$SRC_DIR/bsnes" fetch --depth 1 origin "$BSNES_SHA"
+  git -C "$SRC_DIR/bsnes" checkout -q --detach "$BSNES_SHA"
+  local patch="$ROOT/patches/bsnes/0001-libretro-unix-link.patch"
+  if git -C "$SRC_DIR/bsnes" apply --reverse --check "$patch" >/dev/null 2>&1; then
+    echo "-- patch already applied: $(basename "$patch")"
+  else
+    git -C "$SRC_DIR/bsnes" apply "$patch"
+  fi
+  local plat="$MAKE_PLATFORM"
+  [ "$PLATFORM" = android ] && plat="platform=unix"
+  MAKE_PLATFORM_OVERRIDE="$plat" \
+    core_make "$SRC_DIR/bsnes/bsnes" target=libretro local=false
+  # The libretro target names its output bsnes_libretro.<ext> on every
+  # platform; iOS appends _ios to the dylib name.
+  out="bsnes_libretro.$LIB_SUFFIX"
+  [ "$PLATFORM" = ios ] && out="bsnes_libretro_ios.dylib"
+  stage bsnes "$SRC_DIR/bsnes/bsnes/out/$out"
 }
 
 # ------------- TIER 2: scripted, awaiting first verified run -------------
