@@ -78,10 +78,10 @@ it.
 **The keystone gap (count re-measured against the pinned header
 `LIBRETRO_COMMON_PIN` in `scripts/build_core.sh`; `scripts/check_env_coverage_docs.py`
 recomputes it from `runtime/external/libretro-common/include/libretro.h` and
-`runtime/src/runtime.c`):** `env_cb` implements **36 of the 104** `RETRO_ENVIRONMENT_*` commands;
+`runtime/src/runtime.c`):** `env_cb` implements **41 of the 104** `RETRO_ENVIRONMENT_*` commands;
 everything else hits `default: return false` (`runtime/src/runtime.c:197`).
 Still unimplemented and relevant here: `GET_RUMBLE_INTERFACE`,
-`SET_PERFORMANCE_LEVEL`, `GET_LANGUAGE` and disk control. Landed
+`SET_PERFORMANCE_LEVEL` and disk control. Landed
 since the previous revision of this file, and no longer "unimplemented":
 `SET_CORE_OPTIONS_V2*` (both v2 and intl variants), `SET_CORE_OPTIONS`,
 `SET_CORE_OPTIONS_INTL`, `SET_VARIABLES` (legacy options), `SET_VARIABLE`,
