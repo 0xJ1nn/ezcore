@@ -990,6 +990,11 @@ build_zigzag() {
   git -C "$SRC_DIR/Gearsystem" cat-file -e "$GEARSYSTEM_SHA^{commit}" 2>/dev/null \
     || git -C "$SRC_DIR/Gearsystem" fetch --depth 1 origin "$GEARSYSTEM_SHA"
   git -C "$SRC_DIR/Gearsystem" checkout -q --detach "$GEARSYSTEM_SHA"
+  # Android ships no C++ runtime of its own: linking it statically keeps the
+  # core free of a libc++_shared.so dependency nothing provides. The
+  # makefile passes LDFLAGS to its C++ link, so the flag goes there rather
+  # than on the make command line, which would replace its own link rule.
+  [ "$PLATFORM" = android ] && export LDFLAGS="${LDFLAGS:-} -static-libstdc++"
   # The library version is embedded from `git rev-parse --short HEAD`, which
   # makes two builds of one commit differ when the checkout's HEAD moves; the
   # pinned commit is passed instead so the artifact describes the source.
