@@ -136,6 +136,7 @@ static unsigned char g_late_sram[4096];
 static unsigned g_late_write_left;
 static bool g_late_pressed;
 static unsigned g_late_delay;
+static bool g_late_sram_seen;
 /* Long enough that the copy is unfinished at the release frame, short
  * enough that it finishes well inside the spec's route. */
 #define SYNTH_LATE_WRITE_FRAMES 100
@@ -677,10 +678,13 @@ bool retro_load_game(const struct retro_game_info *game) {
     g_cleared_sram[sizeof(g_cleared_sram) - 1] = 0x5A;
 #endif
 #if defined(EZCORE_SYNTH_LATE_SRAM_WRITE)
-    /* Unprogrammed save memory is erased flash, and the pending copy starts
-     * over: a battery session opens the same library again, and a copy left
-     * half done by the previous one must not carry into it. */
-    memset(g_late_sram, 0xFF, sizeof(g_late_sram));
+    /* The cart's SRAM keeps whatever the frontend restored into it, as a real
+     * cart does; only a copy left half done by an earlier session starts
+     * over. A fresh process starts erased. */
+    if (!g_late_sram_seen) {
+        memset(g_late_sram, 0xFF, sizeof(g_late_sram));
+        g_late_sram_seen = true;
+    }
     g_late_write_left = 0;
     g_late_delay = 0;
     g_late_pressed = false;
@@ -881,9 +885,18 @@ void retro_run(void) {
 #if defined(EZCORE_SYNTH_FILE_SAVE)
     /* Count the frames this session ran into the save, with one high bit when
      * a save was present at load. A restored session therefore writes a
-     * different file from a fresh one that ran the same frames. */
+     * different file from a fresh one that ran the same frames.
+     * EZCORE_SYNTH_FILE_SAVE_ON_INPUT is a game that saves only when the
+     * player asks (its save menu): with no confirm press there is nothing to
+     * write, so an inherited save cannot be mistaken for one the route made. */
+#if defined(EZCORE_SYNTH_FILE_SAVE_ON_INPUT)
+    if (g_state.button_state) {
+#endif
     g_file_save_written = g_state.frame_counter + 1 +
                           (g_file_save_loaded ? FILE_SAVE_LOADED_BIT : 0u);
+#if defined(EZCORE_SYNTH_FILE_SAVE_ON_INPUT)
+    }
+#endif
 #endif
 
 #if defined(EZCORE_SYNTH_WRITE_DIRS)
@@ -950,13 +963,11 @@ void retro_run(void) {
      * still uniform at the release frame, so a check that stops there sees
      * no save. */
     if (g_state.button_state) {
-        if (!g_late_pressed) {
-            /* The save flow clears the bank it writes to, as µCity's
-             * CityMapSave does when the slot is confirmed: from here on the
-             * region is erased until the copy below fills it. */
-            g_late_pressed = true;
-            memset(g_late_sram, 0xFF, sizeof(g_late_sram));
-        }
+        /* The save flow clears the bank it writes to, as µCity's CityMapSave
+         * does when the slot is confirmed: from here on the region is erased
+         * until the copy below fills it. Only when the copy is actually
+         * pending -- a restored save is left alone until the game saves. */
+        g_late_pressed = true;
     } else if (g_late_pressed && !g_late_write_left && !g_late_delay) {
         /* The copy starts a few frames after the release, as µCity's does
          * while it closes the slot menu. A check that stops at the release
@@ -964,6 +975,7 @@ void retro_run(void) {
         g_late_pressed = false;
         g_late_delay = 3;
     } else if (g_late_delay && !--g_late_delay) {
+        memset(g_late_sram, 0xFF, sizeof(g_late_sram));
         g_late_write_left = SYNTH_LATE_WRITE_FRAMES;
     }
     if (g_late_write_left) {

@@ -552,8 +552,20 @@ target_compile_definitions(synth_file_save_libretro PRIVATE
 target_include_directories(synth_file_save_libretro PRIVATE
   ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
+# A file-saving game that saves only when the player confirms, so a route
+# with no such press leaves the save untouched.
+add_library(synth_file_save_input_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_file_save_input_libretro PRIVATE
+  EZCORE_SYNTH_FILE_SAVE EZCORE_SYNTH_FILE_SAVE_ON_INPUT
+)
+target_include_directories(synth_file_save_input_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
 if(APPLE)
   set_target_properties(synth_file_save_libretro PROPERTIES SUFFIX ".dylib")
+  set_target_properties(synth_file_save_input_libretro PROPERTIES SUFFIX ".dylib")
 endif()
 
 # --- Synthetic core that exercises core-options & capability env calls ---
@@ -1187,6 +1199,9 @@ if(PYTHON3_EXECUTABLE)
             test_ezplay.EzplayTest.test_file_based_save_survives_a_restart
             test_ezplay.EzplayTest.test_battery_session_runs_scripted_input
             test_ezplay.EzplayTest.test_battery_session_runs_the_whole_route
+            test_ezplay.EzplayTest.test_battery_check_leaves_the_caller_save_dir_alone
+            test_ezplay.EzplayTest.test_battery_check_ignores_an_inherited_save
+            test_ezplay.EzplayTest.test_battery_check_ignores_inherited_file_saves
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/test)
   set_tests_properties(ezplay_legacy_sram PROPERTIES
     ENVIRONMENT "EZPLAY_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}")
