@@ -202,6 +202,18 @@ struct ezcore_session {
   unsigned rotation;
   ezcore_av_query_answers av_answers;
   bool av_answers_recorded;
+  /* The speed the frontend runs this session at, answered to
+   * GET_FASTFORWARDING and GET_THROTTLE_STATE, and what the core last learned
+   * from each. Written by the host (the run loop applies its controls on the
+   * thread that runs frames), read by the core inside retro_run. */
+  ezcore_throttle_state throttle;
+  bool fastforward_answered;
+  bool fastforward_answer;
+  bool throttle_answered;
+  /* What the last GET_THROTTLE_STATE was answered, kept separately from
+   * `throttle` because the core sees the state at the moment it asked, and a
+   * later speed change must not rewrite the record of that answer. */
+  ezcore_throttle_state throttle_answer;
   /* Content mapped from disk by ezcore_load_game_from_file, kept until
    * unload because the core may hold pointers into it for the session. */
   struct ezcore_content_map *content_map;
@@ -273,6 +285,24 @@ static char g_save_answer[1024] = {0};
  * the core then resamples to something a device will actually open. */
 #define EZCORE_DEFAULT_TARGET_SAMPLE_RATE 48000u
 static uint32_t g_target_sample_rate = EZCORE_DEFAULT_TARGET_SAMPLE_RATE;
+
+/* The player's identity, answered to GET_LANGUAGE and GET_USERNAME. A game
+ * that asks for the language picks its text, and one that asks for a name
+ * greets the player by it. The host sets both from its own settings; until
+ * then, English and an empty name, which is what a core gets when nobody
+ * answers at all -- except that it is answered, so the core does not log a
+ * missing feature.
+ *
+ * The language is libretro's RETRO_LANGUAGE_* id, not a locale tag, because
+ * that is the enum a core switches on. */
+static unsigned g_language = 0; /* RETRO_LANGUAGE_ENGLISH */
+static char g_username[64] = {0};
+
+void ezcore_set_language(unsigned language) { g_language = language; }
+void ezcore_set_username(const char *name) {
+  if (!name) name = "";
+  snprintf(g_username, sizeof(g_username), "%s", name);
+}
 
 /* ---- GPU shims handed to the core through retro_hw_render_callback ----
  *
@@ -1595,6 +1625,55 @@ static bool env_cb(unsigned cmd, void *data) {
         g_active->av_answers_recorded = true;
       }
       return true;
+    case RETRO_ENVIRONMENT_GET_LANGUAGE:
+      /* The language a game's text should be in, as RETRO_LANGUAGE_*. The app
+       * picks it from the player's settings; English until set. */
+      if (!data) return false;
+      *(unsigned *)data = g_language;
+      return true;
+    case RETRO_ENVIRONMENT_GET_USERNAME:
+      /* The player's name, for games that greet or ask for one. An empty
+       * string is a valid answer: the core falls back to its own default. */
+      if (!data) return false;
+      *(const char **)data = g_username;
+      return true;
+    case RETRO_ENVIRONMENT_GET_FASTFORWARDING:
+      /* The core asks whether the frontend is running it faster than real
+       * time. A core that is not answered assumes normal speed and throttles
+       * itself to its own clock, which cancels the frontend's fast-forward:
+       * the DOS core did exactly that and measured 1.29 at both 2x and 4x. */
+      if (!data) return false;
+      if (g_active) {
+        *(bool *)data = g_active->throttle.mode == EZCORE_THROTTLE_FAST_FORWARD;
+        g_active->fastforward_answer = *(bool *)data;
+        g_active->fastforward_answered = true;
+      } else {
+        *(bool *)data = false;
+      }
+      return true;
+    case RETRO_ENVIRONMENT_GET_THROTTLE_STATE: {
+      /* The rate the frontend aims to call retro_run at, as the run loop
+       * actually runs. A core uses it to skip its own frame limiter and to
+       * decide how much of its work it can afford. */
+      if (!data) return false;
+      struct retro_throttle_state *state = (struct retro_throttle_state *)data;
+      if (g_active) {
+        state->mode = g_active->throttle.mode;
+        state->rate = g_active->throttle.rate;
+        g_active->throttle_answer = g_active->throttle;
+        g_active->throttle_answered = true;
+      } else {
+        state->mode = RETRO_THROTTLE_UNBLOCKED;
+        state->rate = 0.0f;
+      }
+      return true;
+    }
+    case RETRO_ENVIRONMENT_SET_FASTFORWARDING_OVERRIDE:
+      /* The core asks the frontend to fast-forward for it (a loading screen it
+       * cannot shorten). The frontend's own control stays in charge, so the
+       * request is accepted as understood but not acted on: a core cannot
+       * speed up a player who did not ask for it. */
+      return true;
     case RETRO_ENVIRONMENT_SET_ROTATION: {
       /* Quarter turns counter-clockwise, applied to the displayed picture.
        * The frame buffer keeps its own size; a frontend that ignored this
@@ -2432,6 +2511,13 @@ bool ezcore_load_game(ezcore_session *s, const char *rom_path, const void *data,
   /* A load replaces the content, so the AV record of the previous one -- its
    * geometry, frame rate, rotation and recorded answers -- goes first. */
   av_record_clear(s);
+  /* A new game starts at normal speed, and the answers the previous content's
+   * core recorded are not this one's. */
+  s->throttle.mode = EZCORE_THROTTLE_NONE;
+  s->throttle.rate = 0.0f;
+  s->fastforward_answered = false;
+  s->fastforward_answer = false;
+  s->throttle_answered = false;
   /* The save locations are derived BEFORE the core is loaded, because a core
    * asks GET_SAVE_DIRECTORY while retro_load_game runs and reads its own save
    * file there then (the SNES core reads its .srm with the cart). Deriving
@@ -2488,6 +2574,9 @@ bool ezcore_load_game(ezcore_session *s, const char *rom_path, const void *data,
    * announced while loading; the rest comes from its own report now that
    * loading is over and querying is safe. */
   if (ok) av_record_fill_from_core(s);
+  /* A core that asks the speed questions during load gets the same answer a
+   * frame would give it: normal speed at its own rate. */
+  if (ok) ezcore_set_throttle(s, EZCORE_THROTTLE_NONE, (float)s->fps);
   /* libretro.h: the host may call the visibility callback after loading a
    * game, to learn each option's initial visibility. */
   if (ok) run_option_display_callback(s);
@@ -2593,6 +2682,27 @@ void ezcore_aspect_ratio(ezcore_session *s, double *ratio) {
 
 double ezcore_current_fps(ezcore_session *s) {
   return s && s->game_loaded ? s->fps : 0.0;
+}
+
+void ezcore_set_throttle(ezcore_session *s, ezcore_throttle_mode mode,
+                         float rate) {
+  if (!s) return;
+  s->throttle.mode = (unsigned)mode;
+  s->throttle.rate = rate > 0.0f ? rate : 0.0f;
+}
+
+bool ezcore_last_fastforwarding_answer(ezcore_session *s, bool *out) {
+  if (out) *out = false;
+  if (!s || !s->fastforward_answered) return false;
+  if (out) *out = s->fastforward_answer;
+  return true;
+}
+
+bool ezcore_last_throttle_answer(ezcore_session *s, ezcore_throttle_state *out) {
+  if (out) memset(out, 0, sizeof(*out));
+  if (!s || !s->throttle_answered) return false;
+  if (out) *out = s->throttle_answer;
+  return true;
 }
 
 unsigned ezcore_rotation(ezcore_session *s) {

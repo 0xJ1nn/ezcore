@@ -211,6 +211,8 @@ class ProcessSessionBackend implements CoreSessionBackend {
     required String systemDir,
     required String saveDir,
     Map<String, String> coreOptions = const {},
+    int language = 0,
+    String username = '',
   }) async {
     final w = _Writer()
       ..u8(_opOpen)

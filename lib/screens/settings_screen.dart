@@ -88,6 +88,49 @@ const _looks = <(String, String)>[
 const _quickSaveKey = 'quickSaveButton';
 const _fastForwardKey = 'fastForwardButton';
 
+/// The languages a game's text can be asked for, with libretro's
+/// RETRO_LANGUAGE_* id (libretro.h, in enum order). A game with no text in
+/// the chosen one falls back to its own default.
+const _gameLanguages = <(int, String)>[
+  (0, 'English'),
+  (1, 'Japanese'),
+  (2, 'French'),
+  (3, 'Spanish'),
+  (4, 'German'),
+  (5, 'Italian'),
+  (6, 'Dutch'),
+  (7, 'Portuguese (Brazil)'),
+  (8, 'Portuguese (Portugal)'),
+  (9, 'Russian'),
+  (10, 'Korean'),
+  (11, 'Chinese (traditional)'),
+  (12, 'Chinese (simplified)'),
+  (13, 'Esperanto'),
+  (14, 'Polish'),
+  (15, 'Vietnamese'),
+  (16, 'Arabic'),
+  (17, 'Greek'),
+  (18, 'Turkish'),
+  (19, 'Slovak'),
+  (20, 'Persian'),
+  (21, 'Hebrew'),
+  (22, 'Asturian'),
+  (23, 'Finnish'),
+  (24, 'Indonesian'),
+  (25, 'Swedish'),
+  (26, 'Ukrainian'),
+  (27, 'Czech'),
+  (28, 'Catalan (Valencia)'),
+  (29, 'Catalan'),
+  (30, 'British English'),
+  (31, 'Hungarian'),
+  (32, 'Belarusian'),
+  (33, 'Galician'),
+  (34, 'Norwegian'),
+  (35, 'Irish'),
+  (36, 'Thai'),
+];
+
 /// Message for a Find cover art run that had nothing to do. With no games
 /// there is no art to find; with games, every one already has a cover.
 String artLookupNoWorkMessage(int gameCount) => gameCount == 0
@@ -771,6 +814,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
         );
         add(
           _row(
+            id: 'play.language',
+            label: 'Game language',
+            description:
+                'The language games use for their text, when they offer one.',
+            trailing: _ValuePill(value: _languageLabel),
+            onTap: _cycleLanguage,
+          ),
+        );
+        add(
+          _row(
+            id: 'play.name',
+            label: 'Player name',
+            description: 'The name games greet you with, when they ask.',
+            trailing: _ValuePill(
+              value: _playerName.isEmpty ? 'Not set' : _playerName,
+            ),
+            onTap: _editPlayerName,
+          ),
+        );
+        add(
+          _row(
             id: 'play.verified',
             label: 'Core verification',
             description:
@@ -1223,6 +1287,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final i = speeds.indexOf(current);
     _set('ffFrames', speeds[(i + 1) % speeds.length]);
     _cue(UiCue.select);
+  }
+
+  /// The game-text language as libretro's id, 0 (English) when unset.
+  int get _languageId =>
+      int.tryParse('${_state.settings['language'] ?? '0'}') ?? 0;
+  String get _languageLabel {
+    final id = _languageId;
+    for (final (value, label) in _gameLanguages) {
+      if (value == id) return label;
+    }
+    return 'English';
+  }
+
+  void _cycleLanguage() {
+    final i = _gameLanguages.indexWhere((l) => l.$1 == _languageId);
+    final next = _gameLanguages[(i + 1) % _gameLanguages.length];
+    _set('language', '${next.$1}');
+    _cue(UiCue.select);
+  }
+
+  String get _playerName => '${_state.settings['username'] ?? ''}';
+
+  Future<void> _editPlayerName() async {
+    final value = await showDialog<String>(
+      context: context,
+      builder: (_) => _TextValueDialog(
+        title: 'Player name',
+        hint: 'The name games greet you with',
+        initial: _playerName,
+      ),
+    );
+    if (value == null) return;
+    if (value.trim().isEmpty) {
+      await _state.removeSetting('username');
+    } else {
+      await _set('username', value.trim());
+    }
   }
 
   void _cycleVolume() {
@@ -2538,6 +2639,35 @@ class _CoreDirectoryDialog extends StatefulWidget {
 }
 
 class _CoreDirectoryDialogState extends State<_CoreDirectoryDialog> {
+  @override
+  Widget build(BuildContext context) => _TextValueDialog(
+    title: 'Core directory',
+    hint: 'Auto-detect',
+    initial: widget.initial,
+    description:
+        'Override for verified native cores. Leave empty to auto-detect.',
+  );
+}
+
+/// One text field in a dialog, returning the entered string (or null when
+/// cancelled). Used by the settings rows whose value is free text.
+class _TextValueDialog extends StatefulWidget {
+  const _TextValueDialog({
+    required this.title,
+    required this.hint,
+    required this.initial,
+    this.description,
+  });
+  final String title;
+  final String hint;
+  final String initial;
+  final String? description;
+
+  @override
+  State<_TextValueDialog> createState() => _TextValueDialogState();
+}
+
+class _TextValueDialogState extends State<_TextValueDialog> {
   late final TextEditingController _controller = TextEditingController(
     text: widget.initial,
   );
@@ -2553,23 +2683,25 @@ class _CoreDirectoryDialogState extends State<_CoreDirectoryDialog> {
     return AlertDialog(
       backgroundColor: Tokens.dockTop,
       title: Text(
-        'Core directory',
+        widget.title,
         style: Tokens.display(size: 22, weight: FontWeight.w600, ls: -0.6),
       ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Override for verified native cores. Leave empty to auto-detect.',
-            style: Tokens.body(size: 13, color: Tokens.muted, height: 1.5),
-          ),
-          const SizedBox(height: 16),
+          if (widget.description != null) ...[
+            Text(
+              widget.description!,
+              style: Tokens.body(size: 13, color: Tokens.muted, height: 1.5),
+            ),
+            const SizedBox(height: 16),
+          ],
           TextField(
             controller: _controller,
             autofocus: true,
             style: Tokens.body(size: 14),
-            decoration: const InputDecoration(hintText: 'Auto-detect'),
+            decoration: InputDecoration(hintText: widget.hint),
             onSubmitted: (v) => Navigator.of(context).pop(v),
           ),
         ],

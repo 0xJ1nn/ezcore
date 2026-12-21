@@ -649,6 +649,22 @@ if(APPLE)
   set_target_properties(synth_dynamic_av_libretro PROPERTIES SUFFIX ".dylib")
 endif()
 
+# --- Synthetic core that asks the frontend's speed questions every frame
+# (GET_FASTFORWARDING, GET_THROTTLE_STATE), the way a core with its own frame
+# limiter does, and exposes the answers through the memory API.
+add_library(synth_throttle_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_throttle_libretro PRIVATE
+  EZCORE_SYNTH_THROTTLE
+)
+target_include_directories(synth_throttle_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_throttle_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
 # --- Tests ---
 add_executable(test_abi test/test_abi.c)
 target_link_libraries(test_abi PRIVATE ezcore_runtime)
@@ -848,6 +864,18 @@ target_link_libraries(test_dynamic_av PRIVATE ezcore_runtime)
 add_dependencies(test_dynamic_av synth_dynamic_av_libretro)
 add_test(NAME dynamic_av COMMAND test_dynamic_av
          $<TARGET_FILE:synth_dynamic_av_libretro>)
+
+# The frontend answers the two speed questions a core with its own frame
+# limiter asks, and the answers follow the run loop's fast-forward and slow
+# motion controls. Without the answers the core throttles itself to its own
+# clock and cancels the frontend's speed, which is what the DOS core did.
+add_executable(test_throttle_state test/test_throttle_state.c)
+target_include_directories(test_throttle_state PRIVATE include
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE})
+target_link_libraries(test_throttle_state PRIVATE ezcore_runtime m)
+add_dependencies(test_throttle_state synth_throttle_libretro)
+add_test(NAME throttle_state COMMAND test_throttle_state
+         $<TARGET_FILE:synth_throttle_libretro>)
 
 # GPU context seam test (the GPU render-context design). Exercises a real GLES3 context
 # and a real Vulkan device where the host has them, and SKIPS with a printed
