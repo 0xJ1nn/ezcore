@@ -22,6 +22,8 @@
  * into one byte (bit N = port N button 0, bit 4+N = port N button 9) XORed
  * into the audio sample, so a single sample shows every port's state. The
  * default build keeps the original per-bit port-0 behaviour unchanged.
+ * EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD exposes save RAM and clears it in
+ * retro_unload_game, the way mGBA frees its savedata there.
  */
 #include <stdint.h>
 #include <stdbool.h>
@@ -95,6 +97,22 @@ static unsigned g_volatile_frames_after_load;
  * save. The default legacy fixture writes two distinct values. */
 #if defined(EZCORE_SYNTH_LEGACY_SRAM)
 static unsigned char g_legacy_sram[4096];
+#endif
+
+/* EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD models a core that frees its save RAM in
+ * retro_unload_game (mGBA unmaps its savedata there). The frontend must take
+ * its copy before that call, not read the region afterwards. */
+#if defined(EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD)
+static unsigned char g_cleared_sram[4096];
+#endif
+
+/* EZCORE_SYNTH_SRAM_RESIZED models a core whose save region is sized by what
+ * the game has touched: mGBA answers 1M (its flash default) until the game
+ * first reads the save region, then the cart's real 32K. The bytes past the
+ * reported size are not part of the save. */
+#if defined(EZCORE_SYNTH_SRAM_RESIZED)
+static unsigned char g_resized_sram[131072];
+static size_t g_resized_size = 131072;
 #endif
 
 /* EZCORE_SYNTH_TARGET_RATE models the one behaviour that made a real core
@@ -591,6 +609,19 @@ bool retro_load_game(const struct retro_game_info *game) {
     }
 #endif
 #endif
+#if defined(EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD)
+    /* A game that saves during play: the region holds real data before the
+     * core is unloaded, and nothing after. */
+    memset(g_cleared_sram, 0xA5, sizeof(g_cleared_sram));
+    g_cleared_sram[0] = 0x5A;
+    g_cleared_sram[sizeof(g_cleared_sram) - 1] = 0x5A;
+#endif
+#if defined(EZCORE_SYNTH_SRAM_RESIZED)
+    /* Unprogrammed save memory is erased flash, and the cart type is not
+     * known yet: mGBA starts at its 1M default, all 0xFF. */
+    memset(g_resized_sram, 0xFF, sizeof(g_resized_sram));
+    g_resized_size = sizeof(g_resized_sram);
+#endif
     return true;
 }
 
@@ -620,6 +651,11 @@ void retro_unload_game(void) {
         }
     }
 #endif
+#if defined(EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD)
+    /* Teardown frees the save buffer, as mGBA's mappedMemoryFree(savedata)
+     * does, so a frontend that reads it after this call sees zeros. */
+    memset(g_cleared_sram, 0, sizeof(g_cleared_sram));
+#endif
 }
 
 unsigned retro_get_region(void) { return RETRO_REGION_NTSC; }
@@ -645,7 +681,16 @@ void *retro_get_memory_data(unsigned id) {
 #endif
 #if defined(EZCORE_SYNTH_LEGACY_SRAM)
     if (id == RETRO_MEMORY_SAVE_RAM) return g_legacy_sram;
-#else
+#endif
+#if defined(EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD)
+    if (id == RETRO_MEMORY_SAVE_RAM) return g_cleared_sram;
+#endif
+#if defined(EZCORE_SYNTH_SRAM_RESIZED)
+    if (id == RETRO_MEMORY_SAVE_RAM) return g_resized_sram;
+#endif
+#if !defined(EZCORE_SYNTH_LEGACY_SRAM) && \
+    !defined(EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD) && \
+    !defined(EZCORE_SYNTH_SRAM_RESIZED)
     (void)id;
 #endif
     return NULL;
@@ -659,7 +704,16 @@ size_t retro_get_memory_size(unsigned id) {
 #endif
 #if defined(EZCORE_SYNTH_LEGACY_SRAM)
     if (id == RETRO_MEMORY_SAVE_RAM) return sizeof(g_legacy_sram);
-#else
+#endif
+#if defined(EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD)
+    if (id == RETRO_MEMORY_SAVE_RAM) return sizeof(g_cleared_sram);
+#endif
+#if defined(EZCORE_SYNTH_SRAM_RESIZED)
+    if (id == RETRO_MEMORY_SAVE_RAM) return g_resized_size;
+#endif
+#if !defined(EZCORE_SYNTH_LEGACY_SRAM) && \
+    !defined(EZCORE_SYNTH_SRAM_CLEARED_ON_UNLOAD) && \
+    !defined(EZCORE_SYNTH_SRAM_RESIZED)
     (void)id;
 #endif
     return 0;
@@ -796,6 +850,21 @@ void retro_run(void) {
 #if defined(EZCORE_SYNTH_GROWING_SAVE)
     /* The content mounts on the first input, after the boot size was read. */
     if (g_state.button_state) g_growing_mounted = true;
+#endif
+#if defined(EZCORE_SYNTH_SRAM_RESIZED)
+    /* The game reads the save region once gameplay starts: the cart type is
+     * detected then and the region shrinks to the cart's real size, the same
+     * buffer with a smaller size, as mGBA's savedata does. The game then
+     * writes its save into the region while the button is held. */
+    if (g_state.button_state) {
+        g_resized_size = 32768;
+        g_resized_sram[0] = 0x44;
+        g_resized_sram[1] = 0x41;
+        g_resized_sram[3] = (unsigned char)g_state.frame_counter;
+    } else if (g_resized_size == 32768) {
+        /* The game's save stays in the cart after the button is released. */
+        g_resized_sram[2] = 0x53;
+    }
 #endif
     g_state.frame_counter++;
 
