@@ -223,6 +223,23 @@ class CoverageTest(unittest.TestCase):
         for cid in ("potator", "gw"):
             self.assertIn("android-arm64", self.recipes[cid]["pinned_targets"])
 
+    def test_a_declared_android_target_has_an_output_and_a_strip_rule(self):
+        # A recipe that declares android-arm64 but names no output fails only
+        # after the whole core has compiled (packaging), so check it here.
+        # The four cores below were declared before their outputs existed;
+        # they are not built for Android yet, so they are listed, not fixed.
+        pending = {"pointclick", "portcomp", "powercube", "twinsh"}
+        for cid, rec in self.recipes.items():
+            if "android-arm64" not in rec.get("platforms", []):
+                continue
+            if cid in pending:
+                self.assertNotIn("android-arm64", rec["outputs"], cid)
+                continue
+            with self.subTest(core=cid):
+                self.assertIn("android-arm64", rec["outputs"])
+                self.assertTrue(rec["outputs"]["android-arm64"].endswith(".so"))
+                self.assertIn("android-arm64", rec["strip"])
+
     def test_recipes_name_existing_build_functions(self):
         script = cb.BUILD_SCRIPT.read_text(encoding="utf-8")
         for cid in self.recipes:
