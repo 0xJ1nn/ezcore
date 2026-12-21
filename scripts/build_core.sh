@@ -623,6 +623,14 @@ build_dreamarc() {
   # Thin arm64 on macOS: upstream defaults to universal (x86_64 slice wasted).
   extra=""
   [ "$PLATFORM" = macos ] && extra="-DCMAKE_OSX_ARCHITECTURES=arm64"
+  if [ "$PLATFORM" = android ]; then
+    # Without the NDK toolchain file CMake configures a desktop build with
+    # the host compiler, and the core fails on a missing desktop GL header.
+    # The toolchain file is what defines ANDROID, which selects the GLES
+    # sources and the static C++ runtime here.
+    rm -rf "$SRC_DIR/flycast/build-$PLATFORM-$ARCH"
+    extra="-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21 -DUSE_GLES=ON -DUSE_VULKAN=OFF"
+  fi
   if [ "$PLATFORM" = ios ]; then
     # Without CMAKE_SYSTEM_NAME CMake uses the host macOS SDK and produces a
     # MACOS dylib that the App Store rejects.
@@ -736,8 +744,17 @@ PY
     if grep -q "defined(TARGET_OS_MAC)" "$pngpriv" 2>/dev/null && ! grep -q "TARGET_OS_IPHONE" "$pngpriv" 2>/dev/null; then
       sed -i.bak 's/defined(TARGET_OS_MAC)/(defined(TARGET_OS_MAC) \&\& !defined(TARGET_OS_IPHONE))/g' "$pngpriv" && rm -f "$pngpriv.bak"
     fi
+    # Android ships no C++ runtime of its own: link it statically. In the
+    # environment, not on the make command line, which would replace the
+    # makefile's own $(LDFLAGS) (it assigns before appending -shared).
+    if [ "$PLATFORM" = android ]; then
+      LDFLAGS="-static-libstdc++" \
+        core_make "$SRC_DIR/scummvm/backends/platform/libretro" \
+          DEBUG_ALLOW_DIRTY_SUBMODULES=1
+    else
       core_make "$SRC_DIR/scummvm/backends/platform/libretro" \
-      DEBUG_ALLOW_DIRTY_SUBMODULES=1
+        DEBUG_ALLOW_DIRTY_SUBMODULES=1
+    fi
   fi
   out="scummvm_libretro.$LIB_SUFFIX"
   [ "$PLATFORM" = ios ] && out="scummvm_libretro_ios.dylib"
@@ -791,6 +808,14 @@ if needle in s and "#undef HAVE_PIPE2 /* ezCORE iOS */" not in s:
 PY
     rm -rf "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH"
   fi
+  if [ "$PLATFORM" = android ]; then
+    # Without the NDK toolchain file CMake keeps the host's processor, and
+    # Dolphin reads that as x86_64: it compiles x86 intrinsics (__m64) that
+    # the arm64 compiler rejects. The toolchain file sets
+    # CMAKE_SYSTEM_PROCESSOR=aarch64, which selects the ARM64 path.
+    rm -rf "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH"
+    extra="-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21 -DCMAKE_SYSTEM_PROCESSOR=aarch64"
+  fi
   # shellcheck disable=SC2086
   cmake -S "$SRC_DIR/dolphin-libretro" -B "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH" \
     -G Ninja -DCMAKE_BUILD_TYPE=Release -DLIBRETRO=ON $extra
@@ -816,8 +841,21 @@ build_lrps2() {
   # The arm64 backend is selected from `uname -m` and is unaffected.
   x86flag="IS_X86=1"
   [ "$PLATFORM" = ios ] && x86flag="IS_X86=0"
-  # shellcheck disable=SC2086
-  core_make "$SRC_DIR/lrps2" $x86flag
+  # Android arm64 is the target here, not this x86_64 build computer.
+  # arch=aarch64 selects the arm64 recompilers and clears IS_X86 (upstream's
+  # own comment: a cross build would otherwise keep the x86 SIMD baseline
+  # and pass -msse/-msse4.1 to an aarch64 compiler); IS_X86= must also be
+  # emptied on the command line, since a command-line value wins over the
+  # makefile's clear. platform=unix-gles picks the GLESv2 GL library, and
+  # PTHREAD_FLAGS= drops -lpthread (bionic libc covers it).
+  if [ "$PLATFORM" = android ]; then
+    x86flag="arch=aarch64 IS_X86="
+    MAKE_PLATFORM_OVERRIDE="platform=unix-gles" core_make "$SRC_DIR/lrps2" \
+      $x86flag PTHREAD_FLAGS=
+  else
+    # shellcheck disable=SC2086
+    core_make "$SRC_DIR/lrps2" $x86flag
+  fi
   out="pcsx2_libretro.$LIB_SUFFIX"
   [ "$PLATFORM" = ios ] && out="pcsx2_libretro_ios.dylib"
   stage lrps2 "$SRC_DIR/lrps2/$out"
@@ -858,6 +896,14 @@ build_dualvu() {
   if [ "$PLATFORM" = ios ]; then
     ioscmake="-DTARGET_IOS=ON -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=$IOSSDK -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_OSX_ARCHITECTURES=arm64"
     rm -rf "$SRC_DIR/play/build-libretro"
+  fi
+  if [ "$PLATFORM" = android ]; then
+    # The NDK ships no ICU, and Framework's find_package(ICUUC) would
+    # otherwise find this build computer's copy (it searches /usr/include)
+    # and compile a desktop-only branch. Pointed at the NDK sysroot it is
+    # not found, and the source falls back to its no-ICU stub.
+    rm -rf "$SRC_DIR/play/build-libretro"
+    ioscmake="-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21 -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY"
   fi
   # shellcheck disable=SC2086
   cmake -S "$SRC_DIR/play" -B "$SRC_DIR/play/build-libretro" \
