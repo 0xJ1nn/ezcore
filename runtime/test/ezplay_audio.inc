@@ -74,7 +74,9 @@ static void audio_acc_start(audio_acc *a, double rate) {
 }
 
 static void audio_push(const int16_t *buf, size_t n, audio_acc *a) {
-  a->total += n;
+  /* The result's total_samples keeps its old meaning: interleaved s16
+   * samples, two per stereo frame. */
+  a->total += n * 2;
   /* The one-pole high-pass y[n] = c (y[n-1] + x[n] - x[n-1]), with
    * c = 1 / (1 + 2 pi fc / fs): unity gain well above the corner, zero at DC,
    * and a slow drift is DC to it. One filter per channel, state kept across
