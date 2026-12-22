@@ -1265,7 +1265,9 @@ static void remove_tree(const char *dir) {
   }
   ezcore_dir_close(it);
 #if defined(_WIN32)
-  RemoveDirectoryA(dir);
+  wchar_t *wide = ezcore_path_wide(dir);
+  if (wide) RemoveDirectoryW(wide);
+  free(wide);
 #else
   rmdir(dir);
 #endif
@@ -1288,13 +1290,16 @@ static bool make_private_dir(const char *base, const char *label,
     snprintf(out, out_len, "%s%sezplay-%s-%lu-%u", base,
              base[strlen(base) - 1] == '/' || base[strlen(base) - 1] == '\\' ? "" : "/",
              label, pid, serial++);
+    /* On Windows ezcore_mkdir also succeeds on a folder that already exists,
+     * and one left by an earlier run may hold a save. */
 #if defined(_WIN32)
+    struct _stat st;
+    if (ezcore_stat(out, &st) == 0) continue;
     int made = ezcore_mkdir(out);
 #else
     int made = ezcore_mkdir(out, 0755);
 #endif
     if (made == 0) return true;
-    if (attempt > 3) return false;   /* not just a name clash: give up */
   }
   return false;
 }
