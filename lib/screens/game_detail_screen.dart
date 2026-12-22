@@ -327,11 +327,22 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
                         c.maxHeight,
                         media.padding,
                       );
-                      return GestureDetector(
-                        behavior: HitTestBehavior.translucent,
+                      return Semantics(
+                        // The whole page answers a long press with the
+                        // game's options; without a label the gesture is
+                        // invisible to a screen reader.
+                        label: '${game.title} options',
                         onLongPress: () => _gameMenu(game, cores),
-                        onSecondaryTap: () => _gameMenu(game, cores),
-                        child: content,
+                        child: GestureDetector(
+                          // The Semantics above already names this gesture;
+                          // a second, unlabelled node from the detector would
+                          // only repeat the actions without the name.
+                          excludeFromSemantics: true,
+                          behavior: HitTestBehavior.translucent,
+                          onLongPress: () => _gameMenu(game, cores),
+                          onSecondaryTap: () => _gameMenu(game, cores),
+                          child: content,
+                        ),
                       );
                     },
                   );
@@ -548,6 +559,11 @@ class _WideDetail extends StatelessWidget {
                     size: titleSize,
                     align: TextAlign.start,
                     maxLines: 1,
+                    // The right column is narrower than the design's on a
+                    // tablet, and larger text needs more room everywhere: the
+                    // hero title fits itself to its column instead of being
+                    // cut.
+                    shrink: true,
                   ),
                   SizedBox(height: desktop ? 22 : 18),
                   _StatsStrip(data: data, compact: compact),
@@ -717,12 +733,8 @@ class _LandscapeStack extends StatelessWidget {
                             size: 36,
                             onPressed: data.actions.back,
                           ),
-                          const Spacer(),
-                          _FavouriteButton(
-                            favorite: data.game.favorite,
-                            onPressed: data.actions.favourite,
-                            size: 36,
-                          ),
+                          // The action row below already carries the heart;
+                          // the design has one favourite control per page.
                         ],
                       ),
                       const SizedBox(height: 6),
@@ -807,14 +819,10 @@ List<Widget> _actionChildren(
       fontSize: compactWidths ? 14 : 15,
       onPressed: data.actions.cheats,
     ),
-    SizedBox(
-      width: compactWidths ? 44 : 52,
-      height: compactWidths ? 44 : 52,
-      child: _FavouriteButton(
-        favorite: data.game.favorite,
-        onPressed: data.actions.favourite,
-        size: compactWidths ? 44 : 52,
-      ),
+    _FavouriteButton(
+      favorite: data.game.favorite,
+      onPressed: data.actions.favourite,
+      size: compactWidths ? 44 : 52,
     ),
   ];
 }
@@ -1198,10 +1206,26 @@ class _TapRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
-      child: Padding(padding: const EdgeInsets.all(2), child: child),
+    return Semantics(
+      button: true,
+      label: child is Text ? (child as Text).data : 'Back to library',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(6),
+        // The drawn row is small; the touch target around it is not.
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.all(2),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              widthFactor: 1,
+              heightFactor: 1,
+              child: child,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1212,26 +1236,41 @@ class _Title extends StatelessWidget {
     required this.size,
     required this.align,
     required this.maxLines,
+    this.shrink = false,
   });
   final String text;
   final double size;
   final TextAlign align;
   final int maxLines;
 
+  /// Fit the line to the space it has instead of cutting it: a long title in
+  /// a column that is narrower than the design is still readable whole.
+  final bool shrink;
+
   @override
   Widget build(BuildContext context) {
+    final style = Tokens.display(
+      size: size,
+      weight: FontWeight.w700,
+      ls: -0.035 * size,
+      color: Colors.white,
+      height: 0.95,
+    );
+    if (shrink) {
+      return FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: align == TextAlign.center
+            ? Alignment.center
+            : Alignment.centerLeft,
+        child: Text(text, textAlign: align, maxLines: 1, style: style),
+      );
+    }
     return Text(
       text,
       textAlign: align,
       maxLines: maxLines,
       overflow: TextOverflow.ellipsis,
-      style: Tokens.display(
-        size: size,
-        weight: FontWeight.w700,
-        ls: -0.035 * size,
-        color: Colors.white,
-        height: 0.95,
-      ),
+      style: style,
     );
   }
 }
@@ -1512,8 +1551,12 @@ class _ActionButtonState extends State<_ActionButton> {
             child: AnimatedContainer(
               duration: Tokens.fastDur,
               curve: Tokens.ease,
-              width: widget.width,
-              height: widget.height,
+              // Widths are the design's; the height is never under 48, and
+              // grows when a wrapped label needs it.
+              constraints: BoxConstraints(
+                minWidth: widget.width ?? 0,
+                minHeight: math.max(48, widget.height),
+              ),
               padding: EdgeInsets.symmetric(horizontal: actionPad),
               decoration: decoration,
               child: Row(
@@ -1550,13 +1593,14 @@ class _ActionButtonState extends State<_ActionButton> {
                   Flexible(
                     child: Text(
                       widget.label,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
                       style: Tokens.body(
                         size: widget.fontSize,
                         weight: FontWeight.w600,
                         color: fg,
-                        height: null,
+                        height: 1.15,
                       ),
                     ),
                   ),
@@ -1600,30 +1644,41 @@ class _FavouriteButtonState extends State<_FavouriteButton> {
         : Tokens.text;
     return Tooltip(
       message: widget.favorite ? 'Remove from favourites' : 'Add to favourites',
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = false),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(
-              accent ? Tokens.radiusPill : Tokens.radiusMd,
-            ),
-            onTap: widget.onPressed,
-            child: AnimatedContainer(
-              duration: Tokens.fastDur,
-              curve: Tokens.ease,
-              width: widget.size,
-              height: widget.size,
-              decoration: Tokens.secondaryButton(
-                state: state,
-                radius: accent ? Tokens.radiusPill : Tokens.radiusMd,
+      child: Semantics(
+        button: true,
+        label: widget.favorite ? 'Remove from favourites' : 'Add to favourites',
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(
+                accent ? Tokens.radiusPill : Tokens.radiusMd,
               ),
-              child: Icon(
-                Symbols.favorite,
-                size: widget.size * 0.42,
-                fill: widget.favorite ? 1 : 0,
-                color: ink,
+              onTap: widget.onPressed,
+              // The heart is drawn at [size]; the target around it never
+              // drops below 48 px.
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                child: Center(
+                  child: AnimatedContainer(
+                    duration: Tokens.fastDur,
+                    curve: Tokens.ease,
+                    width: widget.size,
+                    height: widget.size,
+                    decoration: Tokens.secondaryButton(
+                      state: state,
+                      radius: accent ? Tokens.radiusPill : Tokens.radiusMd,
+                    ),
+                    child: Icon(
+                      Symbols.favorite,
+                      size: widget.size * 0.42,
+                      fill: widget.favorite ? 1 : 0,
+                      color: ink,
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -1664,19 +1719,31 @@ class _RoundButtonState extends State<_RoundButton> {
           child: InkWell(
             borderRadius: BorderRadius.circular(Tokens.radiusPill),
             onTap: widget.onPressed,
-            child: AnimatedContainer(
-              duration: Tokens.fastDur,
-              curve: Tokens.ease,
-              width: widget.size,
-              height: widget.size,
-              decoration: Tokens.secondaryButton(
-                state: _hover ? OrbitButtonState.hover : OrbitButtonState.rest,
-                radius: Tokens.radiusPill,
+            // The circle is drawn at [size] (44 in the design); the touch
+            // target around it is at least 48, per the accessibility gate.
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minWidth: 48,
+                minHeight: 48,
               ),
-              child: Icon(
-                widget.icon,
-                size: widget.size * 0.45,
-                color: Tokens.text,
+              child: Center(
+                child: AnimatedContainer(
+                  duration: Tokens.fastDur,
+                  curve: Tokens.ease,
+                  width: widget.size,
+                  height: widget.size,
+                  decoration: Tokens.secondaryButton(
+                    state: _hover
+                        ? OrbitButtonState.hover
+                        : OrbitButtonState.rest,
+                    radius: Tokens.radiusPill,
+                  ),
+                  child: Icon(
+                    widget.icon,
+                    size: widget.size * 0.45,
+                    color: Tokens.text,
+                  ),
+                ),
               ),
             ),
           ),
@@ -1838,14 +1905,22 @@ class _SnapshotCardState extends State<_SnapshotCard> {
         : snapshotTagColor(widget.slot.id);
     final nameSize = widget.width >= 160 ? 15.0 : 13.0;
     final metaSize = widget.width >= 160 ? 13.0 : 12.0;
+    final when = widget.compactCaption
+        ? snapshotWhen(widget.slot, compact: true)
+        : snapshotWhen(widget.slot);
     return SizedBox(
       width: widget.width,
-      child: GestureDetector(
+      child: Semantics(
+        button: true,
+        // A screen reader hears what the card is for: which snapshot, when it
+        // was taken and what a tap does.
+        label: '${saveName(widget.slot.id)}, $when. Load snapshot',
         onLongPress: widget.onMenu,
-        onSecondaryTap: widget.onMenu,
-        child: Semantics(
-          button: true,
-          label: 'Load ${saveName(widget.slot.id)}',
+        onTap: widget.onLoad,
+        child: GestureDetector(
+          excludeFromSemantics: true,
+          onLongPress: widget.onMenu,
+          onSecondaryTap: widget.onMenu,
           child: Material(
             color: Colors.transparent,
             child: InkWell(
@@ -1941,10 +2016,8 @@ class _SnapshotCardState extends State<_SnapshotCard> {
                       const SizedBox(height: 5),
                     ],
                     Text(
-                      widget.compactCaption
-                          ? snapshotWhen(widget.slot, compact: true)
-                          : snapshotWhen(widget.slot),
-                      maxLines: 1,
+                      when,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: Tokens.body(
                         size: metaSize,
