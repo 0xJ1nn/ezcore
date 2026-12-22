@@ -315,6 +315,7 @@ static int open_core(host_t *h, const char *core, uint8_t **resp,
   put_str(&m, sysdir);
   put_str(&m, savedir);
   put_u32(&m, 0); /* no options */
+  put_u32(&m, 0); /* no save carry-over entries */
   return call(h, &m, resp, len);
 }
 

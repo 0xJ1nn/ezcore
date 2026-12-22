@@ -114,6 +114,15 @@ int main(int argc, char **argv) {
     return 1;
   }
   MAKE_DIR(work);
+  /* Start from nothing: this test owns everything under its work root, and a
+   * folder left by an earlier run would be read as an existing card. */
+  char cmd_clean[1400];
+  snprintf(cmd_clean, sizeof(cmd_clean), "rm -rf '%s/system' '%s/sram' '%s/fixture.synth'",
+           work, work, work);
+  if (system(cmd_clean) != 0) {
+    fprintf(stderr, "FAIL: cannot clear %s\n", work);
+    return 1;
+  }
   MAKE_DIR(save);
   char dc[1200];
   snprintf(dc, sizeof(dc), "%s/dc", sys);

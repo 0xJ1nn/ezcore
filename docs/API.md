@@ -121,6 +121,60 @@ Sets host-owned content directories. Must be called before `ezcore_load` when co
 
 ---
 
+#### `ezcore_set_save_carry_over`
+
+```c
+bool ezcore_set_save_carry_over(const char *const (*entries)[3], unsigned count);
+```
+
+Declares shared saves an older version kept in the system folder, so a game
+that has none of its own starts from them. Each entry is `{dir, file, to}`:
+the file `file` in the folder `dir` (relative to the system directory) is
+copied to `to` in the game's own save folder (the folder
+`ezcore_game_save_dir` returns) when that game has no copy yet. `to` may hold
+`%s`, replaced by the content's file name without its extension.
+
+The copy runs inside `ezcore_load_game`, after the game's battery archive is
+restored and only into a folder that is empty, so a save the runtime restored
+always wins over the shared one. The old file is copied, never moved or
+changed, and an existing file is never overwritten. Every game may receive
+the same copy: the shared file holds all games' saves and the core picks its
+own out of it.
+
+**Parameters:**
+- `entries` — up to `EZCORE_SAVE_CARRY_OVER_MAX` entries, or NULL to clear
+- `count` — number of entries
+
+**Returns:** true when accepted; false when an entry is empty, too long, or
+`count` is over the maximum (nothing is declared then).
+
+**Thread safety:** Not thread-safe. Call before `ezcore_load`, like
+`ezcore_set_dirs`.
+
+---
+
+#### `ezcore_game_save_dir_for`
+
+```c
+bool ezcore_game_save_dir_for(const char *content_path, char *out,
+                              size_t out_len);
+```
+
+The folder a core gets for one game: `<save_dir>/<content stem>`, which is
+what `RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY` answers once a game is loaded. It
+is the runtime's own rule, so a caller that needs to place a file where the
+core will look asks here instead of repeating the rule. Safe to call before
+`ezcore_load_game`: it derives the path and creates nothing.
+
+**Parameters:**
+- `content_path` — the path the game is loaded from
+- `out`, `out_len` — buffer for the path, NUL-terminated
+
+**Returns:** true when a folder was named; false (nothing written) when no
+save directory is configured or the path does not fit.
+
+---
+
 #### `ezcore_set_target_sample_rate`
 
 ```c

@@ -35,6 +35,7 @@
 
 #include "ezcore_core_host_protocol.h"
 #include "ezcore_engine.h"
+#include "ezcore_runtime.h"
 
 static FILE *g_in;
 static FILE *g_out;
