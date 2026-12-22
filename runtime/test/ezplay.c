@@ -918,12 +918,16 @@ static int run_main_session(const context_t *ctx, result_t *r) {
   void *snap = NULL;
 
   unsigned prev_keys[MAX_KEYS] = {0};
-  int64_t unpaced_start = 0, unpaced_end = 0;
+  /* Time spent inside the core from frame 60 on. Hashing frames, counting
+   * colours and the save-state replay are this harness's work, not the
+   * core's, and would make the core look slower than it is. */
+  int64_t core_ns = 0;
   bool save_unavailable = false;
   for (int i = 0; i < frames; i++) {
-    if (i == 60) unpaced_start = now_ns();
     apply_input(s, &input[i], prev_keys);
+    int64_t frame_start = now_ns();
     ezcore_run_frame(s);
+    if (i >= 60) core_ns += now_ns() - frame_start;
     if (sp->save_state && i == 0) {
       snap_size = ezcore_serialize_size(s);
       if (snap_size == 0) {
@@ -1044,9 +1048,7 @@ static int run_main_session(const context_t *ctx, result_t *r) {
       i = replay_end;   /* the emulation state is back at replay_end */
     }
   }
-  unpaced_end = now_ns();
-
-  double seconds = (unpaced_end - unpaced_start) / 1e9;
+  double seconds = core_ns / 1e9;
   if (seconds > 0)
     r->unpaced_fps = (double)(frames - 60) / seconds;
 
