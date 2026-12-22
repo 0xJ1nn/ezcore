@@ -4,7 +4,9 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -30,6 +32,13 @@ class ImportScreen extends StatefulWidget {
     this.scanFixture,
     this.driveRoots = ContentImporter.driveRoots,
   });
+
+  /// Whether this platform has a window that files can be dropped onto.
+  ///
+  /// The drop plugin is registered on the three desktop systems; a phone has
+  /// no window drag, so the cards stay the only way in there.
+  static bool get supportsDrop =>
+      !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
 
   final AppState state;
 
@@ -121,6 +130,9 @@ class _ImportScreenState extends State<ImportScreen>
 
   bool _advancedOpen = false;
 
+  /// A drag carrying files is over the window right now.
+  bool _dragOver = false;
+
   /// The source card showing the focus halo. One at a time, like every
   /// other surface in the shell.
   int _focusedSource = 0;
@@ -190,6 +202,21 @@ class _ImportScreenState extends State<ImportScreen>
       return;
     }
     await _startScan(roots);
+  }
+
+  /// Files and folders dropped anywhere on the window are one scan. A folder
+  /// scans in place and a file is imported, exactly as if they had been
+  /// picked; empty drops (a drag of text, or a failed portal hand-off) are
+  /// ignored rather than scanning nothing.
+  Future<void> _onDrop(DropDoneDetails details) async {
+    if (!mounted) return;
+    setState(() => _dragOver = false);
+    final paths = [
+      for (final item in details.files)
+        if (item.path.trim().isNotEmpty) item.path,
+    ];
+    if (paths.isEmpty) return;
+    await _startScan(paths);
   }
 
   // ---------------------------------------------------------------------
@@ -623,7 +650,13 @@ class _ImportScreenState extends State<ImportScreen>
             }
           },
         },
-        child: LayoutBuilder(
+        child: _DropArea(
+          enabled: ImportScreen.supportsDrop,
+          active: _dragOver,
+          onEnter: () => setState(() => _dragOver = true),
+          onLeave: () => setState(() => _dragOver = false),
+          onDrop: _onDrop,
+          child: LayoutBuilder(
           builder: (context, c) {
             final width = c.maxWidth - rail - bodySide - rightSide;
             final headerExtent = eyebrowSize + 8 + titleSize;
@@ -660,6 +693,7 @@ class _ImportScreenState extends State<ImportScreen>
               child: content,
             );
           },
+          ),
         ),
       ),
     );
@@ -787,12 +821,25 @@ class _ImportScreenState extends State<ImportScreen>
         ),
         const SizedBox(height: 12),
         _SourceCard(
+          key: const Key('import-source-files'),
+          icon: Symbols.uploadFile,
+          title: 'Add files…',
+          description: Platform.isIOS || Platform.isAndroid
+              ? 'Pick game files from this device'
+              : 'Pick one or several game files',
+          focused: _focusedSource == 1,
+          onFocus: () => setState(() => _focusedSource = 1),
+          phone: phone,
+          onTap: busy ? null : browse,
+        ),
+        const SizedBox(height: 12),
+        _SourceCard(
           key: const Key('import-source-folder'),
           icon: Symbols.createNewFolder,
           title: 'Choose another folder…',
           description: 'Browse this device with your controller',
-          focused: _focusedSource == 1,
-          onFocus: () => setState(() => _focusedSource = 1),
+          focused: _focusedSource == 2,
+          onFocus: () => setState(() => _focusedSource = 2),
           phone: phone,
           onTap: busy ? null : _pickFolder,
         ),
@@ -802,8 +849,8 @@ class _ImportScreenState extends State<ImportScreen>
           icon: Symbols.usb,
           title: 'Removable drive',
           description: _driveDescription,
-          focused: _focusedSource == 2,
-          onFocus: () => setState(() => _focusedSource = 2),
+          focused: _focusedSource == 3,
+          onFocus: () => setState(() => _focusedSource = 3),
           phone: phone,
           onTap: busy ? null : _pickRemovable,
         ),
@@ -1145,6 +1192,67 @@ class _ImportScreenState extends State<ImportScreen>
 // ---------------------------------------------------------------------------
 // Header pieces
 // ---------------------------------------------------------------------------
+
+/// The window-wide drop target: a file or folder dragged anywhere over the
+/// page is accepted, and a soft ring says so while the drag is over it.
+///
+/// On a platform without a drop channel ([enabled] false) it is a plain
+/// pass-through, so phones behave exactly as before.
+class _DropArea extends StatelessWidget {
+  const _DropArea({
+    required this.enabled,
+    required this.active,
+    required this.onEnter,
+    required this.onLeave,
+    required this.onDrop,
+    required this.child,
+  });
+
+  final bool enabled;
+  final bool active;
+  final VoidCallback onEnter;
+  final VoidCallback onLeave;
+  final Future<void> Function(DropDoneDetails) onDrop;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!enabled) return child;
+    return DropTarget(
+      onDragEntered: (_) => onEnter(),
+      onDragExited: (_) => onLeave(),
+      onDragDone: onDrop,
+      child: Stack(
+        children: [
+          Positioned.fill(child: child),
+          if (active)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Container(
+                  key: const Key('import-drop-overlay'),
+                  margin: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Tokens.accent.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: Tokens.accent, width: 2),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    'Drop games or a folder to add them',
+                    style: Tokens.body(
+                      size: 15,
+                      weight: FontWeight.w600,
+                      color: Tokens.text,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
 
 /// The flow's way back: one round secondary control that a pointer, a finger,
 /// a keyboard (focus + Enter) and a pad (ActivateIntent) all reach.
