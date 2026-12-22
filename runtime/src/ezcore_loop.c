@@ -724,6 +724,7 @@ static void publish_stats(ezcore_loop *loop) {
    * it and show the speed it is actually running at. */
   st.rotation = ezcore_rotation(loop->session);
   st.fps = loop->paced_fps;
+  st.shutdown_requested = ezcore_shutdown_requested(loop->session) ? 1u : 0u;
   loop->stats[buffer] = st;
 
   atomic_store_explicit(&loop->stats_seq, seq + 2, memory_order_release);
@@ -751,6 +752,15 @@ static void run_loop(void *arg) {
     if (atomic_load_explicit(&loop->paused, memory_order_acquire)) {
       ezcore_audio *paused_audio = ezcore_audio_active();
       if (paused_audio) feed_pause_silence(paused_audio);
+      ez_nap_ms(1);
+      continue;
+    }
+
+    /* The core asked the frontend to shut down (RETRO_ENVIRONMENT_SHUTDOWN):
+     * its emulation may be gone, so no further frame is run. The thread keeps
+     * serving controls -- a save or a reset must still be answered -- and
+     * parks until the host closes the session. */
+    if (ezcore_shutdown_requested(loop->session)) {
       ez_nap_ms(1);
       continue;
     }

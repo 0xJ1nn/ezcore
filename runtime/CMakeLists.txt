@@ -650,6 +650,17 @@ if(APPLE)
   set_target_properties(synth_variables_libretro PROPERTIES SUFFIX ".dylib")
 endif()
 
+# --- Synthetic core that ASKS TO SHUT DOWN (RETRO_ENVIRONMENT_SHUTDOWN) ---
+add_library(synth_shutdown_libretro SHARED
+  test/synth_core/synth_shutdown_core.c
+)
+target_include_directories(synth_shutdown_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_shutdown_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
 # --- P6 spike: core that crashes on demand, so crash containment can be
 # exercised against a real signal instead of a simulated one. Same binary runs
 # clean or faults, selected by EZCORE_CRASH_AFTER at retro_run time. ---
@@ -901,6 +912,24 @@ add_test(NAME core_dirs COMMAND test_dirs
          $<TARGET_FILE:synth_write_dirs_libretro>
          ${CMAKE_BINARY_DIR}/core_dirs_work)
 
+# A core asks for every directory call and writes into each answer. The test
+# runs it from an empty working directory with relative folders and with none,
+# and fails if anything appears there or if an answer is relative.
+add_library(synth_dirs_libretro SHARED test/synth_core/synth_dirs_core.c)
+target_include_directories(synth_dirs_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_dirs_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+add_executable(test_core_folders test/test_core_folders.c)
+target_include_directories(test_core_folders PRIVATE include)
+target_link_libraries(test_core_folders PRIVATE ezcore_runtime)
+add_dependencies(test_core_folders synth_dirs_libretro)
+add_test(NAME core_folders COMMAND test_core_folders
+         $<TARGET_FILE:synth_dirs_libretro>
+         ${CMAKE_BINARY_DIR}/core_folders_work)
+
 # Save-state contract: the quirks a core declares come back with only the
 # flags this host can honour kept, and the savestate context is answered.
 add_executable(test_savestate_contract test/test_savestate_contract.c)
@@ -1124,6 +1153,19 @@ add_test(NAME core_option_apis
   COMMAND test_core_option_apis
   $<TARGET_FILE:synth_variables_libretro>)
 
+# Regression: a core that asks to shut down (RETRO_ENVIRONMENT_SHUTDOWN, as
+# ScummVM does when its main loop returns) must be answered, recorded, and no
+# longer run -- not answered "unsupported" and called into a dead emulator.
+add_executable(test_shutdown_request test/test_shutdown_request.c)
+target_link_libraries(test_shutdown_request PRIVATE ezcore_runtime)
+target_include_directories(test_shutdown_request PRIVATE include test)
+add_dependencies(test_shutdown_request synth_shutdown_libretro)
+
+add_test(NAME shutdown_request
+  COMMAND test_shutdown_request
+  $<TARGET_FILE:synth_shutdown_libretro>
+  ${CMAKE_CURRENT_BINARY_DIR}/shutdown_request.log)
+
 # Regression: a button held at reset time must not stay latched afterwards.
 add_test(NAME input_reset_clears_buttons
   COMMAND test_input_reset
@@ -1244,6 +1286,17 @@ add_test(NAME ezplay_ports
     --system-dir ${CMAKE_CURRENT_BINARY_DIR}/ezplay-system
     --save-dir ${CMAKE_CURRENT_BINARY_DIR}/ezplay-save
     --spec ${CMAKE_CURRENT_SOURCE_DIR}/test/ezplay_spec_ports.json)
+
+# A core that asks to shut down mid-route: the harness must finish the session,
+# write its result, say the core asked to stop, and leave the checks that need a
+# running core as SKIP rather than passing them on repeated frames.
+add_test(NAME ezplay_shutdown
+  COMMAND ezplay
+    --core $<TARGET_FILE:synth_shutdown_libretro>
+    --content ${CMAKE_CURRENT_SOURCE_DIR}/test/ezplay_content.synth
+    --system-dir ${CMAKE_CURRENT_BINARY_DIR}/ezplay-system
+    --save-dir ${CMAKE_CURRENT_BINARY_DIR}/ezplay-save
+    --spec ${CMAKE_CURRENT_SOURCE_DIR}/test/ezplay_spec_shutdown.json)
 
 # A core whose save RAM is freed in retro_unload_game (mGBA's GBA savedata):
 # the battery check must still see what the game wrote, because the runtime

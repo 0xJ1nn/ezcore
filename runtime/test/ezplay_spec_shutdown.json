@@ -1,0 +1,16 @@
+{
+  "system": "synth",
+  "core": "synth",
+  "frames": 24,
+  "input": [],
+  "checks": {
+    "video_changes_after_input": "n/a",
+    "min_colours": 1,
+    "audio_rms_min": "n/a",
+    "speed_min": "n/a",
+    "save_state_roundtrip": "n/a",
+    "battery_save_roundtrip": "n/a",
+    "fast_forward": "n/a",
+    "cheat": "n/a"
+  }
+}

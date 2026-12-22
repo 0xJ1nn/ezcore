@@ -147,6 +147,11 @@ typedef struct {
  * core's own frame rate and the speed factor. */
 void ezcore_set_throttle(ezcore_session *s, ezcore_throttle_mode mode,
                          float rate);
+/* True once the core asked the frontend to shut the session down
+ * (RETRO_ENVIRONMENT_SHUTDOWN). The host closes the game screen; the run loop
+ * stops running frames for the session, and ezcore_run_frame becomes a no-op.
+ * Cleared only by loading a game again. */
+bool ezcore_shutdown_requested(ezcore_session *s);
 /* What the core last learned from GET_FASTFORWARDING and GET_THROTTLE_STATE.
  * Both return false with zeroed fields when nothing has asked yet. */
 bool ezcore_last_fastforwarding_answer(ezcore_session *s, bool *out);
@@ -323,6 +328,7 @@ typedef struct {
   uint32_t audio_open;         /* 1 when the loop drives an audio device */
   uint32_t rotation;           /* the core's SET_ROTATION value, quarter turns */
   double fps;                  /* the rate the loop is pacing at now */
+  uint32_t shutdown_requested; /* the core asked the frontend to end the session */
 } ezcore_loop_statistics;
 
 /* Starts the run thread for a loaded session. Fails when the session is NULL

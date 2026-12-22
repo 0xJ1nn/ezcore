@@ -28,6 +28,7 @@
 #include "ezcore_content_map.h"
 #include "ezcore_file_replace.h"
 #include "ezcore_path.h"
+#include <stdatomic.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -197,6 +198,12 @@ struct ezcore_session {
   uint64_t serialization_quirks;
   bool game_loaded;
   bool inited;
+  /* The core asked the frontend to shut the session down
+   * (RETRO_ENVIRONMENT_SHUTDOWN). It is a request, not a teardown: the host
+   * closes the game screen, and no further frame is run for this session.
+   * The core writes it on the emulation thread, the host reads it from its
+   * UI thread, so it is atomic. */
+  atomic_bool shutdown_requested;
   /* --- Live AV record, kept while a game runs ---
    * What the picture and the sound are now, which is not what the core
    * reported at load: a core may switch resolution, aspect, frame rate or
@@ -463,15 +470,36 @@ static void bridge_log(enum retro_log_level level, const char *fmt, ...) {
   if (g_log_cb) g_log_cb((int)level, buf, g_log_user);
 }
 
+/* True when [path] is already absolute for this platform: a leading
+ * separator, or a Windows drive ("C:") or UNC prefix. */
+static bool ezcore_is_abs_path(const char *path) {
+  if (!path || !path[0]) return false;
+#if defined(_WIN32)
+  if (path[0] == '/' || path[0] == '\\') return true;
+  return path[1] == ':';
+#else
+  return path[0] == '/';
+#endif
+}
+
 /* Host-owned content directories. With folders configured, a core's own files
  * go there. With none, the core is answered with the current directory as an
  * absolute path, which stays valid if the process later changes directory.
  * The embedding app calls ezcore_set_dirs() with per-core folders before
  * loading a core that saves or needs system files (BIOS lives in the
  * app-managed vault, never here). */
+static void ezcore_abs_dir(char *out, size_t out_len, const char *dir);
+
 void ezcore_set_dirs(const char *system_dir, const char *save_dir) {
-  snprintf(g_system_dir, sizeof(g_system_dir), "%s", system_dir ? system_dir : "");
-  snprintf(g_save_dir, sizeof(g_save_dir), "%s", save_dir ? save_dir : "");
+  /* Both are stored absolute. A core gets these strings back and resolves
+   * them against its own working directory, so a relative one (a launcher
+   * started one level up passes "../system") points somewhere else as soon
+   * as the process changes directory -- and "." points at the working
+   * directory itself, which is the one place a core's files must not go.
+   * Every host passes its folders here, so the answer is the same for the
+   * app, ezview and ezplay. */
+  ezcore_abs_dir(g_system_dir, sizeof(g_system_dir), system_dir);
+  ezcore_abs_dir(g_save_dir, sizeof(g_save_dir), save_dir);
 }
 
 /* Sets the rate reported to a core that asks the frontend for its target
@@ -1733,6 +1761,78 @@ static void dir_or_cwd(char *dir, size_t len) {
   snprintf(dir, len, ".");
 }
 
+/* Copies [dir] into [out] as an absolute path. An empty directory stays
+ * empty, so a caller can still tell "not configured" from "configured as
+ * the working directory". A relative path is joined to the current
+ * directory; "." and ".." are resolved textually, because the folder may
+ * not exist yet (a save folder is created later).
+ *
+ * A core resolves the answer against its own working directory, so this is
+ * what keeps a launcher's "../system" pointing at the same folder after the
+ * process changes directory -- and "." from pointing at the working
+ * directory at all. On Windows both separators separate and a drive letter
+ * ("C:") is kept as written. */
+static void ezcore_abs_dir(char *out, size_t out_len, const char *dir) {
+  out[0] = '\0';
+  if (!dir || !dir[0]) return;
+  /* An absolute folder is kept exactly as given: a Windows network (UNC)
+   * path must keep its two leading separators. */
+  if (ezcore_is_abs_path(dir)) {
+    snprintf(out, out_len, "%s", dir);
+    return;
+  }
+  char joined[1400];
+  char *cwd = ezcore_getcwd_abs();
+  if (!cwd) { snprintf(out, out_len, "%s", dir); return; }
+  int jn = snprintf(joined, sizeof(joined), "%s/%s", cwd, dir);
+  free(cwd);
+  if (jn < 0 || (size_t)jn >= sizeof(joined)) { snprintf(out, out_len, "%s", dir); return; }
+  size_t used = 0;
+  char norm[1400];
+  norm[0] = '\0';
+  const char *at = joined;
+#if defined(_WIN32)
+  /* "C:" (and a following separator) is the root itself, not a component. */
+  if (at[0] && at[1] == ':') {
+    norm[used++] = at[0];
+    norm[used++] = at[1];
+    at += 2;
+  }
+#endif
+  while (*at) {
+    while (*at == '/' || *at == '\\') at++;
+    if (!*at) break;
+    const char *start = at;
+    while (*at && *at != '/' && *at != '\\') at++;
+    size_t n = (size_t)(at - start);
+    if (n == 1 && start[0] == '.') continue;
+    if (n == 2 && start[0] == '.' && start[1] == '.') {
+      /* Drop the last component, never past the root. */
+      while (used > 0 && norm[used - 1] != '/') used--;
+      if (used > 0) used--;
+#if defined(_WIN32)
+      if (used == 2 && norm[1] == ':') used = 2;
+#endif
+      norm[used] = '\0';
+      continue;
+    }
+    if (used + n + 2 >= sizeof(norm)) {
+      /* Too long to resolve: keep the folder as given rather than cut it. */
+      snprintf(out, out_len, "%s", dir);
+      return;
+    }
+    norm[used++] = '/';
+    memcpy(norm + used, start, n);
+    used += n;
+    norm[used] = '\0';
+  }
+  if (!norm[0]) snprintf(norm, sizeof(norm), "/");
+#if defined(_WIN32)
+  if (!norm[2]) snprintf(norm, sizeof(norm), "%.2s/", norm);
+#endif
+  snprintf(out, out_len, "%s", norm);
+}
+
 /* Rate the frontend targets, in Hz, reported to a core that asks
  * (RETRO_ENVIRONMENT_GET_TARGET_REFRESH_RATE). The runtime has no display of
  * its own, so the host sets it; 60 is the rate every release target's screen
@@ -1821,6 +1921,19 @@ static bool env_cb(unsigned cmd, void *data) {
     case RETRO_ENVIRONMENT_GET_CORE_ASSETS_DIRECTORY:
       dir_or_cwd(g_system_dir, sizeof(g_system_dir));
       if (data) *(const char **)data = g_system_dir;
+      return true;
+    case RETRO_ENVIRONMENT_GET_LIBRETRO_PATH:
+      /* The core's own file, as libretro.h defines it ("the absolute path
+       * from which this core was loaded"). A core uses it to find assets
+       * beside its library; declining leaves it with no path at all, and a
+       * core that then guesses ends up in the working directory. The path
+       * the host loaded us from is inside the host's own folders. */
+      if (!data) return false;
+      if (!g_active || !g_active->core_path[0]) {
+        *(const char **)data = NULL;
+        return true;
+      }
+      *(const char **)data = g_active->core_path;
       return true;
 #ifdef RETRO_ENVIRONMENT_GET_CURRENT_SOFTWARE_FRAMEBUFFER
     case RETRO_ENVIRONMENT_GET_CURRENT_SOFTWARE_FRAMEBUFFER:
@@ -2353,6 +2466,14 @@ static bool env_cb(unsigned cmd, void *data) {
       g_active->core_proc_iface = *iface;
       return true;
     }
+    case RETRO_ENVIRONMENT_SHUTDOWN:
+      /* The core is done: its main loop returned, or it hit a fatal error it
+       * cannot recover from. Answer true (libretro: the request was seen) and
+       * remember it, so the host closes the game screen and the run loop
+       * stops feeding the core instead of calling into a dead emulator
+       * (ScummVM's emulation thread has already exited when it asks). */
+      if (g_active) atomic_store(&g_active->shutdown_requested, true);
+      return true;
     default:
       env_declined(cmd);
       return false;
@@ -2782,6 +2903,9 @@ bool ezcore_load_game(ezcore_session *s, const char *rom_path, const void *data,
   ezcore_carry_over_saves(rom_path, s->game_save_dir);
   struct retro_game_info info = {rom_path, data, size, NULL};
   bool ok = s->retro_load_game(&info);
+  /* Loading a game is what clears a previous session's shutdown request: a
+   * core that asked to stop is replaced by the new one, which has not. */
+  if (ok) atomic_store(&s->shutdown_requested, false);
   if (ok) clear_input(s);
   /* The core may have reset its ports while loading (a fresh console starts
    * with its defaults), so every port gets its device again now: the one the
@@ -2879,6 +3003,11 @@ bool ezcore_load_game_from_file(ezcore_session *s, const char *rom_path,
 
 void ezcore_run_frame(ezcore_session *s) {
   if (!s) return;
+  /* A core that asked to shut down is not run again: its emulation thread
+   * may already be gone (ScummVM returns from its main loop and asks), and
+   * calling retro_run into that is undefined. The host reads
+   * ezcore_shutdown_requested and closes the game screen. */
+  if (atomic_load(&s->shutdown_requested)) return;
   g_active = s;
   /* One mouse snapshot per frame: every read inside retro_run sees the same
    * delta, and motion reported meanwhile waits for the next frame. */
@@ -2944,6 +3073,10 @@ void ezcore_set_throttle(ezcore_session *s, ezcore_throttle_mode mode,
   if (!s) return;
   s->throttle.mode = (unsigned)mode;
   s->throttle.rate = rate > 0.0f ? rate : 0.0f;
+}
+
+bool ezcore_shutdown_requested(ezcore_session *s) {
+  return s && atomic_load(&s->shutdown_requested);
 }
 
 bool ezcore_last_fastforwarding_answer(ezcore_session *s, bool *out) {

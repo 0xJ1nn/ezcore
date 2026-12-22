@@ -139,10 +139,12 @@ class _PlayerScreenState extends State<PlayerScreen>
   VoidCallback? _cancelPad;
   VoidCallback? _cancelAxis;
   VoidCallback? _cancelConnection;
+  VoidCallback? _cancelActivity;
 
-  /// A pad is connected right now. Touch controls step aside while it is,
+  /// The player is using a controller right now: one is connected, or one has
+  /// sent input since the last touch. Touch controls step aside while it is,
   /// unless the player asked to keep them.
-  bool _padConnected = false;
+  bool _padInUse = false;
 
   /// Whether a connected controller hides the touch overlay (default on).
   bool get _hideTouchWithPad =>
@@ -211,6 +213,10 @@ class _PlayerScreenState extends State<PlayerScreen>
   void initState() {
     super.initState();
     player.applyFrameLoopSetting(widget.state.settings);
+    // A core that ends its own main loop (ScummVM after a game is left) asks
+    // the frontend to shut down; leaving the game screen is what that means
+    // here, through the same exit path as the pause menu's Leave.
+    player.onCoreShutdown = () => unawaited(_exit());
     WidgetsBinding.instance.addObserver(this);
     _openedAt = DateTime.now();
     player.addListener(_refresh);
@@ -225,11 +231,16 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
     // A connected controller makes the touch overlay redundant, so it hides
     // unless the player turned that off. Disconnecting brings it back, and so
-    // does touching the picture.
-    _padConnected = _gamepads.connectedPad != null;
+    // does touching the picture. A platform that only reports the pad's first
+    // input counts that input as connected.
+    _padInUse = _gamepads.connectedPad != null;
     _cancelConnection = _gamepads.onConnection((connected, _) {
       if (!mounted) return;
-      setState(() => _padConnected = connected);
+      setState(() => _padInUse = connected);
+    });
+    _cancelActivity = _gamepads.onActivity(() {
+      if (!mounted || _padInUse) return;
+      setState(() => _padInUse = true);
     });
     padVisible =
         widget.preview?.touchControls ??
@@ -574,6 +585,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _cancelPad?.call();
     _cancelAxis?.call();
     _cancelConnection?.call();
+    _cancelActivity?.call();
     _turboPulse.stop();
     _hudTimer?.cancel();
     _toastTimer?.cancel();
@@ -586,6 +598,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _resumeFocus.dispose();
     WidgetsBinding.instance.removeObserver(this);
     player.removeListener(_refresh);
+    player.onCoreShutdown = null;
     unawaited(opening.whenComplete(player.dispose));
     super.dispose();
   }
@@ -1083,7 +1096,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         ? phoneControls(layout, portrait: family == OrbitLayout.phonePortrait)
         : layout;
     final showControls = padVisible && _running && !_menuOpen &&
-        !(_padConnected && _hideTouchWithPad);
+        !(_padInUse && _hideTouchWithPad);
     final frame = _frame;
     final failed = launchError ?? player.error;
     final place = _placement(size, layout, showControls, family);
@@ -1109,16 +1122,16 @@ class _PlayerScreenState extends State<PlayerScreen>
 
     // Mouse always; touch only when the on-screen controls are hidden (the
     // overlay owns touch otherwise, and routes picture touches itself). With
-    // a pad connected, a touch on the picture brings the overlay back for the
+    // a pad in use, a touch on the picture brings the overlay back for the
     // rest of the session, so the controls are hidden, never unreachable.
     void route(PointerEvent e) {
       if (e.kind == PointerDeviceKind.mouse || !showControls) {
         if (e.kind == PointerDeviceKind.touch &&
             !showControls &&
             padVisible &&
-            _padConnected &&
+            _padInUse &&
             _hideTouchWithPad) {
-          setState(() => _padConnected = false);
+          setState(() => _padInUse = false);
         }
         _onMouse(e, place.screen, size);
       }

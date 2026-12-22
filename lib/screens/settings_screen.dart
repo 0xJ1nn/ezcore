@@ -901,11 +901,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           add(
             _row(
               id: 'ctl.touch.pad',
-              label: 'Hide on-screen controls with a controller',
+              label: 'Hide touch controls when a controller is connected',
               description: 'Touch brings them back',
               trailing: _Toggle(
                 value: _pref('hideTouchWithPad', true),
-                label: 'Hide on-screen controls with a controller',
+                label: 'Hide touch controls when a controller is connected',
                 reduceMotion: reduceMotion,
                 onChanged: (v) => _toggleSetting('hideTouchWithPad', v),
               ),
