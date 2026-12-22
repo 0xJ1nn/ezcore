@@ -22,6 +22,10 @@ abstract interface class CoreSessionBackend {
     /// Option values applied after the core loads and before the game does.
     Map<String, String> coreOptions = const {},
 
+    /// Shared saves an older version kept in the system folder, carried into
+    /// the game's own save folder by the runtime when the game starts.
+    List<({String dir, String file, String to})> saveCarryOver = const [],
+
     /// The player's identity, answered to the core through GET_LANGUAGE and
     /// GET_USERNAME while the game loads. [language] is libretro's
     /// RETRO_LANGUAGE_*; the name may be empty.

@@ -570,8 +570,8 @@ static bool ezcore_make_dirs(const char *path) {
  * there, so two games never share a file name and the whole folder is what a
  * backup copies. Empty when no save directory is configured, which leaves
  * GET_SAVE_DIRECTORY answering with the working directory, as before. */
-static void ezcore_game_save_dir_for(char *out, size_t out_len,
-                                     const char *rom_path) {
+static void game_save_dir_derive(char *out, size_t out_len,
+                                 const char *rom_path) {
   out[0] = '\0';
   if (!rom_path || !rom_path[0] || !g_save_dir[0]) return;
   const char *base = rom_path;
@@ -588,6 +588,136 @@ static void ezcore_game_save_dir_for(char *out, size_t out_len,
   if (stem > 200) stem = 200;
   int n = snprintf(out, out_len, "%s/%.*s", g_save_dir, (int)stem, base);
   if (n < 0 || (size_t)n >= out_len) out[0] = '\0';
+}
+
+bool ezcore_game_save_dir_for(const char *content_path, char *out,
+                              size_t out_len) {
+  if (!out || out_len == 0) return false;
+  game_save_dir_derive(out, out_len, content_path);
+  return out[0] != '\0';
+}
+
+/* ---- Carrying old shared saves into a game's own folder ---------------- */
+
+typedef struct {
+  char dir[300];
+  char file[201];
+  char to[201];
+} carry_entry;
+
+static carry_entry g_carry[EZCORE_SAVE_CARRY_OVER_MAX];
+static unsigned g_carry_count;
+
+bool ezcore_set_save_carry_over(const char *const (*entries)[3],
+                                unsigned count) {
+  g_carry_count = 0;
+  if (!entries) return true;
+  if (count > EZCORE_SAVE_CARRY_OVER_MAX) return false;
+  for (unsigned i = 0; i < count; i++) {
+    for (int part = 0; part < 3; part++) {
+      const char *v = entries[i][part];
+      if (!v || !v[0]) return false;
+    }
+    if (strlen(entries[i][0]) >= sizeof(g_carry[i].dir) ||
+        strlen(entries[i][1]) >= sizeof(g_carry[i].file) ||
+        strlen(entries[i][2]) >= sizeof(g_carry[i].to))
+      return false;
+  }
+  for (unsigned i = 0; i < count; i++) {
+    snprintf(g_carry[i].dir, sizeof(g_carry[i].dir), "%s", entries[i][0]);
+    snprintf(g_carry[i].file, sizeof(g_carry[i].file), "%s", entries[i][1]);
+    snprintf(g_carry[i].to, sizeof(g_carry[i].to), "%s", entries[i][2]);
+  }
+  g_carry_count = count;
+  return true;
+}
+
+/* Writes [data] to [path] through a temporary name and a rename, so an
+ * interrupted write never leaves a half file that later looks complete. */
+static bool carry_write(const char *path, const unsigned char *data, size_t len) {
+  char tmp[1300];
+  int n = snprintf(tmp, sizeof(tmp), "%s.ezcarry", path);
+  if (n <= 0 || (size_t)n >= sizeof(tmp)) return false;
+  FILE *f = ezcore_fopen(tmp, "wb");
+  if (!f) return false;
+  bool ok = fwrite(data, 1, len, f) == len;
+  if (fclose(f) != 0) ok = false;
+  if (!ok || !ezcore_file_replace(tmp, path)) {
+    ezcore_remove(tmp);
+    return false;
+  }
+  return true;
+}
+
+/* Copies each declared old shared save into the game's own save folder.
+ *
+ * Runs after the per-game folder exists and after the game's battery archive
+ * was restored, and only when the core's folder holds nothing yet: a save the
+ * runtime restored for this game always wins over the shared one. Every game
+ * may receive the same copy, because the old file holds all games' saves and
+ * the core picks its own out of it. The old file is only read. */
+static void ezcore_carry_over_saves(const char *rom_path, const char *game_dir) {
+  if (!g_carry_count || !rom_path || !game_dir[0]) return;
+  /* A restored save is in the folder before the core starts; do not touch it. */
+  ezcore_dir_iter *it = ezcore_dir_open(game_dir);
+  if (!it) return;
+  char name[300];
+  bool is_dir = false;
+  unsigned long long size = 0;
+  bool empty = !ezcore_dir_next(it, name, sizeof(name), &is_dir, &size);
+  ezcore_dir_close(it);
+  if (!empty) return;
+
+  const char *base = rom_path;
+  for (const char *p = rom_path; *p; p++)
+    if (*p == '/' || *p == '\\') base = p + 1;
+  size_t stem = strlen(base);
+  for (size_t i = stem; i > 0; i--) {
+    if (base[i - 1] == '.') {
+      if (i > 1) stem = i - 1;
+      break;
+    }
+  }
+  if (stem > 200) stem = 200;
+
+  for (unsigned i = 0; i < g_carry_count; i++) {
+    char source[1300], target[1300], name_out[400];
+    snprintf(source, sizeof(source), "%s/%s/%s", g_system_dir, g_carry[i].dir,
+             g_carry[i].file);
+    FILE *in = ezcore_fopen(source, "rb");
+    if (!in) continue;  /* nothing to carry for this game */
+    /* The target name: %s becomes the content stem, the name these cores
+     * give their per-game files. */
+    const char *fmt = g_carry[i].to;
+    const char *mark = strstr(fmt, "%s");
+    if (mark) {
+      snprintf(name_out, sizeof(name_out), "%.*s%.*s%s", (int)(mark - fmt), fmt,
+               (int)stem, base, mark + 2);
+    } else {
+      snprintf(name_out, sizeof(name_out), "%s", fmt);
+    }
+    int n = snprintf(target, sizeof(target), "%s/%s", game_dir, name_out);
+    if (n <= 0 || (size_t)n >= sizeof(target)) {
+      fclose(in);
+      continue;
+    }
+    FILE *existing = ezcore_fopen(target, "rb");
+    if (existing) {
+      fclose(existing);
+      fclose(in);
+      continue;
+    }
+    fseek(in, 0, SEEK_END);
+    long len = ftell(in);
+    fseek(in, 0, SEEK_SET);
+    unsigned char *data = len > 0 ? (unsigned char *)malloc((size_t)len) : NULL;
+    bool got = len > 0 && data && fread(data, 1, (size_t)len, in) == (size_t)len;
+    fclose(in);
+    if (!got || !carry_write(target, data, (size_t)len)) {
+      emit_log(3, "[ezcore] cannot carry over a save into: %s\n", game_dir);
+    }
+    free(data);
+  }
 }
 
 /* The session's battery-backed region, through whichever interface the core
@@ -2644,9 +2774,12 @@ bool ezcore_load_game(ezcore_session *s, const char *rom_path, const void *data,
    * not run a frame yet, so a saved image can only be loaded now. The folder
    * is created first, so a core that saves at any point finds somewhere. */
   ezcore_save_path_for(s->save_path, sizeof(s->save_path), rom_path);
-  ezcore_game_save_dir_for(s->game_save_dir, sizeof(s->game_save_dir), rom_path);
+  game_save_dir_derive(s->game_save_dir, sizeof(s->game_save_dir), rom_path);
   if (s->game_save_dir[0]) ezcore_make_dirs(s->game_save_dir);
   ezcore_restore_save_dir(s->game_save_dir, s->save_path);
+  /* After the restore, so a save this game already had always wins over an
+   * old shared one, and before the core starts, so it sees the card. */
+  ezcore_carry_over_saves(rom_path, s->game_save_dir);
   struct retro_game_info info = {rom_path, data, size, NULL};
   bool ok = s->retro_load_game(&info);
   if (ok) clear_input(s);

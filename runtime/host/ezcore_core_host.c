@@ -165,6 +165,26 @@ static int op_open(reader_t *r) {
   } else {
     r->bad = 1;
   }
+  /* Old shared saves to carry into the game's own folder, declared before
+     the content loads so the runtime has them when it prepares the folder. */
+  uint32_t n_carry = rd_u32(r);
+  char *carry[EZCORE_SAVE_CARRY_OVER_MAX][3] = {{0}};
+  const char *carry_rows[EZCORE_SAVE_CARRY_OVER_MAX][3];
+  uint32_t carry_kept = 0;
+  if (!r->bad && n_carry <= EZCORE_SAVE_CARRY_OVER_MAX) {
+    for (uint32_t i = 0; i < n_carry && !r->bad; i++) {
+      for (int part = 0; part < 3; part++) {
+        carry[i][part] = rd_str(r);
+        carry_rows[i][part] = carry[i][part];
+      }
+    }
+    carry_kept = n_carry;
+  } else if (!r->bad) {
+    /* More than the runtime takes: read them all, keep the limit's worth. */
+    for (uint32_t i = 0; i < n_carry && !r->bad; i++) {
+      for (int part = 0; part < 3; part++) rd_str(r);
+    }
+  }
   int ok = 0;
   writer_t w = {0};
   char err[1024] = {0};
@@ -179,6 +199,10 @@ static int op_open(reader_t *r) {
   }
   if (!E->open(g_engine, core, sys, save, err, sizeof(err))) {
     send_error(err[0] ? err : "engine failed to open");
+    goto fail_destroy;
+  }
+  if (carry_kept && !ezcore_set_save_carry_over(carry_rows, carry_kept)) {
+    send_error("the save carry-over entries were refused");
     goto fail_destroy;
   }
   /* Options go in between open and load_content, the same point the
@@ -223,6 +247,8 @@ done:
   for (uint32_t i = 0; keys && i < n_opts; i++) { free(keys[i]); free(vals[i]); }
   free(keys); free(vals);
   free(core); free(content); free(sys); free(save);
+  for (uint32_t i = 0; i < EZCORE_SAVE_CARRY_OVER_MAX; i++)
+    for (int part = 0; part < 3; part++) free(carry[i][part]);
   /* A failed send means the app is unreachable; the next read sees EOF
    * and ends the loop, so keep going either way. */
   (void)ok;

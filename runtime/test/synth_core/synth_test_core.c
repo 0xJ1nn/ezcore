@@ -389,6 +389,12 @@ static bool g_file_save_nested_loaded;
 #define FILE_SAVE_NESTED_DIR "Card A"
 #define FILE_SAVE_NESTED_NAME "memory-card.bin"
 #endif
+#if defined(EZCORE_SYNTH_VMU_CARD)
+/* A Dreamcast-shaped core: its card is <stem>.A1.bin in the save directory. */
+static char g_vmu_card_path[1200];
+static bool g_vmu_card_loaded;
+#define VMU_CARD_LOADED_BIT (1u << 22)
+#endif
 #define FILE_SAVE_LOADED_BIT (1u << 20)
 /* The save file's shape: "EZFS", the count, the count's complement, then a
  * pattern of it. The complement makes a truncated or stale file detectable,
@@ -639,6 +645,10 @@ bool retro_load_game(const struct retro_game_info *game) {
 #if defined(EZCORE_SYNTH_FILE_SAVE_NESTED)
     g_file_save_nested_loaded = 0;
 #endif
+#if defined(EZCORE_SYNTH_VMU_CARD)
+    g_vmu_card_path[0] = '\0';
+    g_vmu_card_loaded = 0;
+#endif
     if (env_cb && game && game->path) {
         const char *save_dir = NULL;
         if (env_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &save_dir) && save_dir) {
@@ -674,6 +684,25 @@ bool retro_load_game(const struct retro_game_info *game) {
                 size_t got = fread(buf, 1, sizeof(buf), sf);
                 fclose(sf);
                 if (got == sizeof(buf)) g_file_save_nested_loaded = 1;
+            }
+#endif
+#if defined(EZCORE_SYNTH_VMU_CARD)
+            /* A Dreamcast-shaped core: its card is <stem>.A1.bin in the save
+             * directory, read at load like a real card and written back at
+             * unload. A card the frontend put there (carried over, or
+             * restored) is found here; a fresh one is not. */
+            {
+                const char *dot = strrchr(base, '.');
+                int stem_len = dot ? (int)(dot - base) : (int)strlen(base);
+                snprintf(g_vmu_card_path, sizeof(g_vmu_card_path),
+                         "%s/%.*s.A1.bin", save_dir, stem_len, base);
+                sf = fopen(g_vmu_card_path, "rb");
+                if (sf) {
+                    unsigned char buf[64];
+                    size_t got = fread(buf, 1, sizeof(buf), sf);
+                    fclose(sf);
+                    if (got == sizeof(buf)) g_vmu_card_loaded = 1;
+                }
             }
 #endif
         }
@@ -756,14 +785,30 @@ bool retro_load_game(const struct retro_game_info *game) {
 void retro_unload_game(void) {
 #if defined(EZCORE_SYNTH_FILE_SAVE)
     /* The file-based save, flushed at unload like a cart's SRAM. */
-    if (g_file_save_path[0] && g_file_save_written) {
+    {
         unsigned char buf[64];
-        file_save_derive(buf, sizeof(buf), g_file_save_written);
-        FILE *f = fopen(g_file_save_path, "wb");
-        if (f) {
-            fwrite(buf, 1, sizeof(buf), f);
-            fclose(f);
+#if defined(EZCORE_SYNTH_VMU_CARD)
+        /* In card mode the game's save is the card alone, as on a Dreamcast:
+         * the card the game read at load, written back with the session's
+         * count so a later run can tell a played card from a carried-in one. */
+        if (g_vmu_card_path[0] && g_file_save_written && g_vmu_card_loaded) {
+            file_save_derive(buf, sizeof(buf), g_file_save_written);
+            FILE *f = fopen(g_vmu_card_path, "wb");
+            if (f) {
+                fwrite(buf, 1, sizeof(buf), f);
+                fclose(f);
+            }
         }
+#else
+        if (g_file_save_path[0] && g_file_save_written) {
+            file_save_derive(buf, sizeof(buf), g_file_save_written);
+            FILE *f = fopen(g_file_save_path, "wb");
+            if (f) {
+                fwrite(buf, 1, sizeof(buf), f);
+                fclose(f);
+            }
+        }
+#endif
 #if defined(EZCORE_SYNTH_FILE_SAVE_NESTED)
         /* The second file lives in a folder the core makes under the save
          * directory and fills with a different seed, so a host that keeps
@@ -780,7 +825,7 @@ void retro_unload_game(void) {
             mkdir(folder, 0755);
 #endif
             file_save_derive(buf, sizeof(buf), g_file_save_written ^ 0x5A5A5A5Au);
-            f = fopen(g_file_save_nested_path, "wb");
+            FILE *f = fopen(g_file_save_nested_path, "wb");
             if (f) {
                 fwrite(buf, 1, sizeof(buf), f);
                 fclose(f);
@@ -972,6 +1017,9 @@ void retro_run(void) {
 #endif
     g_file_save_written = g_state.frame_counter + 1 +
                           (g_file_save_loaded ? FILE_SAVE_LOADED_BIT : 0u)
+#if defined(EZCORE_SYNTH_VMU_CARD)
+                          + (g_vmu_card_loaded ? VMU_CARD_LOADED_BIT : 0u)
+#endif
 #if defined(EZCORE_SYNTH_FILE_SAVE_NESTED)
                           + (g_file_save_nested_loaded ? FILE_SAVE_NESTED_LOADED_BIT : 0u)
 #endif

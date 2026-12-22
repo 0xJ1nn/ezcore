@@ -579,6 +579,20 @@ if(APPLE)
   set_target_properties(synth_file_save_input_libretro PROPERTIES SUFFIX ".dylib")
   set_target_properties(synth_file_save_nested_libretro PROPERTIES SUFFIX ".dylib")
 endif()
+# A Dreamcast-shaped core: a VMU card named <stem>.A1.bin in the save
+# directory, read at load and written back at unload.
+add_library(synth_vmu_card_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_vmu_card_libretro PRIVATE
+  EZCORE_SYNTH_FILE_SAVE EZCORE_SYNTH_VMU_CARD
+)
+target_include_directories(synth_vmu_card_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_vmu_card_libretro PROPERTIES SUFFIX ".dylib")
+endif()
 
 # --- Synthetic core that exercises core-options & capability env calls ---
 add_library(synth_options_libretro SHARED
@@ -912,6 +926,15 @@ add_test(NAME file_battery COMMAND test_file_battery
 add_test(NAME file_battery_nested COMMAND test_file_battery
          $<TARGET_FILE:synth_file_save_nested_libretro>
          ${CMAKE_BINARY_DIR}/file_battery_nested_work)
+# The app's path: an old shared card in the system folder reaches the core in
+# the per-game folder the runtime gives it, and a restored card wins.
+add_executable(test_save_carry_over test/test_save_carry_over.c)
+target_include_directories(test_save_carry_over PRIVATE include)
+target_link_libraries(test_save_carry_over PRIVATE ezcore_runtime)
+add_dependencies(test_save_carry_over synth_vmu_card_libretro)
+add_test(NAME save_carry_over COMMAND test_save_carry_over
+         $<TARGET_FILE:synth_vmu_card_libretro>
+         ${CMAKE_BINARY_DIR}/save_carry_over_work)
 
 # Every path the runtime takes from the frontend is UTF-8, and a folder
 # outside the system code page must work like any other: the core library,

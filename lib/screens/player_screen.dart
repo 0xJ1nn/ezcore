@@ -32,7 +32,6 @@ import '../services/local_data_dir.dart';
 import '../services/pad_mapping.dart';
 import '../services/repo_layout.dart';
 import '../services/runtime_loader.dart';
-import '../services/save_carry_over.dart';
 import '../services/scoped_files.dart';
 import '../services/system_labels.dart';
 import '../state/app_state.dart';
@@ -99,14 +98,6 @@ class PlayerPreview {
   /// The still a scripted save captures in place of the live frame; see
   /// [PlayerPreview].
   final Future<Uint8List?> Function(ui.Image? frame)? captureStill;
-}
-
-/// The content's file name without its extension: what cores that keep one
-/// save per game name it after (`<stem>.srm`, `<stem>.A1.bin`).
-String _contentStem(String path) {
-  final name = path.split(RegExp(r'[/\\]')).last;
-  final dot = name.lastIndexOf('.');
-  return dot > 0 ? name.substring(0, dot) : name;
 }
 
 /// Orbit Player — a black stage with the game picture on it, a glass HUD
@@ -423,16 +414,6 @@ class _PlayerScreenState extends State<PlayerScreen>
         final saves = await Directory(
           '${data.path}/sram/${game.id}',
         ).create(recursive: true);
-        // A core that used to keep every game's saves in the system folder
-        // gets them copied into this game's folder before it starts, so an
-        // update does not look like a lost save. The old files stay.
-        await const SaveCarryOverService().carry(
-          manifest: manifest,
-          systemDir: system,
-          gameSaveDir: saves,
-          contentStem: _contentStem(game.filePath),
-          onError: (reason) => debugPrint('ezcore: $reason'),
-        );
         if (!mounted || leaving) return;
         final runtimeRef = await resolveRuntimeRef();
         // Crash protection (crash containment): off by default. When on, the core
@@ -460,6 +441,13 @@ class _PlayerScreenState extends State<PlayerScreen>
             coreId: manifest.id,
             gameId: game.id,
           ),
+          // A core that used to keep every game's saves in the system folder
+          // gets them copied into this game's own folder by the runtime, so an
+          // update does not look like a lost save. The old files stay.
+          saveCarryOver: [
+            for (final e in manifest.saveCarryOver)
+              (dir: e.dir, file: e.file, to: e.to),
+          ],
           // The game's text language and the name it greets the player with.
           // English and no name until the player sets them.
           language:
