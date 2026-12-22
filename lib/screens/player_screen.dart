@@ -211,6 +211,10 @@ class _PlayerScreenState extends State<PlayerScreen>
   void initState() {
     super.initState();
     player.applyFrameLoopSetting(widget.state.settings);
+    // A core that ends its own main loop (ScummVM after a game is left) asks
+    // the frontend to shut down; leaving the game screen is what that means
+    // here, through the same exit path as the pause menu's Leave.
+    player.onCoreShutdown = () => unawaited(_exit());
     WidgetsBinding.instance.addObserver(this);
     _openedAt = DateTime.now();
     player.addListener(_refresh);
@@ -579,6 +583,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _resumeFocus.dispose();
     WidgetsBinding.instance.removeObserver(this);
     player.removeListener(_refresh);
+    player.onCoreShutdown = null;
     unawaited(opening.whenComplete(player.dispose));
     super.dispose();
   }

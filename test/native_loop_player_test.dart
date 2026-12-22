@@ -129,6 +129,8 @@ class _FakeBinding implements NativeLoopBinding {
   final speedCalls = <int>[];
   final slowCalls = <int>[];
   final audioCalls = <String>[];
+  /// Set when the fake core asks the frontend to shut down.
+  bool shutdown = false;
 
   @override
   bool get symbolsPresent => symbols;
@@ -161,6 +163,7 @@ class _FakeBinding implements NativeLoopBinding {
         audioOpen: true,
         rotation: 1,
         fps: 50.0,
+        shutdownRequested: shutdown,
       );
   @override
   bool pause(int loop, bool paused) {
@@ -490,6 +493,43 @@ void main() {
       expect(probed, isFalse);
       expect(player.usingNativeLoop, isFalse);
       expect(backend.frames, greaterThan(0));
+    } finally {
+      await player.close();
+      player.dispose();
+    }
+  });
+
+  test('a core that asks to shut down closes the session once', () async {
+    final backend = _FakeBackend();
+    final binding = _FakeBinding();
+    var shutdowns = 0;
+    final player = _player(
+      backend: backend,
+      settings: const {kNativeFrameLoopSetting: 'loop'},
+      probe: ({required runtimeRef, required sessionAddress, required fps}) =>
+          NativeLoopSession(
+        binding: binding,
+        sessionAddress: sessionAddress,
+        fps: fps,
+        statsInterval: const Duration(milliseconds: 20),
+      ),
+    );
+    try {
+      await _open(player);
+      await _pump(80);
+      expect(player.usingNativeLoop, isTrue);
+      player.onCoreShutdown = () => shutdowns++;
+      expect(player.coreShutdownRequested, isFalse);
+
+      binding.shutdown = true;
+      await _pump(100);
+      expect(player.coreShutdownRequested, isTrue,
+          reason: 'the request is visible to the screen');
+      expect(shutdowns, 1, reason: 'the screen is told once, not every sample');
+
+      // Later samples repeat the same request: nothing new is reported.
+      await _pump(100);
+      expect(shutdowns, 1);
     } finally {
       await player.close();
       player.dispose();

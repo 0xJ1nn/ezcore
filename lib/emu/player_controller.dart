@@ -104,6 +104,19 @@ class PlayerController extends ChangeNotifier {
   String? audioError;
   bool paused = false, running = false;
 
+  /// The core asked the frontend to end the session. Set once per session;
+  /// the game screen closes on [onCoreShutdown].
+  bool coreShutdownRequested = false;
+
+  /// Called when the core asks to shut down, from the loop's statistics
+  /// stream. The player screen hooks it to leave the game the way its own
+  /// exit does (autosave, close, pop), so a core that ends its main loop --
+  /// ScummVM does when a game is left -- does not leave a frozen picture.
+  VoidCallback? _onCoreShutdown;
+
+  /// Subscribes to the core's shutdown request; null unsubscribes.
+  set onCoreShutdown(VoidCallback? callback) => _onCoreShutdown = callback;
+
   /// Quarter turns counter-clockwise the core asked for (SET_ROTATION), as the
   /// last frame packet reported them. The stage lays the picture out with
   /// width and height swapped for an odd count, so a vertical arcade game is
@@ -242,6 +255,13 @@ class PlayerController extends ChangeNotifier {
             // loop's statistics, never through a frame packet.
             rotation = stats.rotation;
             if (stats.fps > 0) _fps = stats.fps;
+            // The core asked the frontend to end the session (its main loop
+            // returned, as ScummVM's does). Nothing more will render, so the
+            // game screen closes the way leaving it does, keeping the save.
+            if (stats.shutdownRequested && !coreShutdownRequested) {
+              coreShutdownRequested = true;
+              _onCoreShutdown?.call();
+            }
             _notify();
           });
           if (_fastForward) candidate.fastForward(ffFrames);
@@ -596,6 +616,8 @@ class PlayerController extends ChangeNotifier {
   Future<void> _close() async {
     _closed = true;
     running = false;
+    coreShutdownRequested = false;
+    _onCoreShutdown = null;
     _timer?.cancel();
     _videoTimer?.cancel();
     await _inFlight;
