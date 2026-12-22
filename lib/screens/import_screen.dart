@@ -15,6 +15,7 @@ import '../services/hash_verifier.dart';
 import '../services/scoped_files.dart';
 import '../services/system_labels.dart';
 import '../state/app_state.dart';
+import '../state/input_mode.dart';
 import '../theme/layout.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
@@ -153,10 +154,18 @@ class _ImportScreenState extends State<ImportScreen>
   void initState() {
     super.initState();
     _progress.addStatusListener(_onProgressStatus);
+    // A controller can connect while this route is open; the copy that names
+    // one has to follow it.
+    InputMode.shared.addListener(_onInputMode);
+  }
+
+  void _onInputMode() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    InputMode.shared.removeListener(_onInputMode);
     _progress.removeStatusListener(_onProgressStatus);
     _sweep.dispose();
     _progress.dispose();
@@ -837,7 +846,9 @@ class _ImportScreenState extends State<ImportScreen>
           key: const Key('import-source-folder'),
           icon: Symbols.createNewFolder,
           title: 'Choose another folder…',
-          description: 'Browse this device with your controller',
+          description: InputMode.shared.padConnected
+              ? 'Browse this device with your controller'
+              : 'Browse this device for a games folder',
           focused: _focusedSource == 2,
           onFocus: () => setState(() => _focusedSource = 2),
           phone: phone,
@@ -852,7 +863,8 @@ class _ImportScreenState extends State<ImportScreen>
           focused: _focusedSource == 3,
           onFocus: () => setState(() => _focusedSource = 3),
           phone: phone,
-          onTap: busy ? null : _pickRemovable,
+          onTap: busy || widget.driveRoots().isEmpty ? null : _pickRemovable,
+          enabled: widget.driveRoots().isNotEmpty,
         ),
       ],
     );
@@ -1423,6 +1435,7 @@ class _SourceCard extends StatefulWidget {
     required this.focused,
     required this.onFocus,
     this.phone = false,
+    this.enabled = true,
   });
 
   final IconData icon;
@@ -1433,34 +1446,51 @@ class _SourceCard extends StatefulWidget {
   final VoidCallback onFocus;
   final bool phone;
 
+  /// A card whose source is not there (no removable drive connected) takes no
+  /// focus and shows no halo; its description says why.
+  final bool enabled;
+
   @override
   State<_SourceCard> createState() => _SourceCardState();
 }
 
 class _SourceCardState extends State<_SourceCard> {
+  final FocusNode _node = FocusNode(debugLabel: 'import source card');
   bool _focus = false;
-  bool _hover = false;
+
+  @override
+  void dispose() {
+    _node.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final active = widget.focused || _focus || _hover;
+    final enabled = widget.enabled;
+    // One focus owner: hover requests the focus instead of painting a
+    // second highlight beside it.
+    final active = enabled && _focus;
     final height = widget.phone ? 84.0 : 92.0;
     final tile = widget.phone ? 46.0 : 52.0;
     return Semantics(
       button: true,
+      enabled: enabled,
       label: widget.title,
       hint: widget.description,
       child: FocusableActionDetector(
-        autofocus: widget.focused,
-        onShowFocusHighlight: (v) {
+        focusNode: _node,
+        enabled: enabled,
+        autofocus: widget.focused && enabled,
+        onFocusChange: (v) {
           setState(() => _focus = v);
           if (v) widget.onFocus();
         },
         onShowHoverHighlight: (v) {
-          setState(() => _hover = v);
-          if (v) widget.onFocus();
+          if (v && enabled) _node.requestFocus();
         },
-        mouseCursor: SystemMouseCursors.click,
+        mouseCursor: enabled
+            ? SystemMouseCursors.click
+            : SystemMouseCursors.basic,
         actions: {
           ActivateIntent: CallbackAction<ActivateIntent>(
             onInvoke: (_) {
@@ -1495,59 +1525,62 @@ class _SourceCardState extends State<_SourceCard> {
               ),
               boxShadow: active ? Tokens.halo : null,
             ),
-            child: Row(
-              children: [
-                Container(
-                  width: tile,
-                  height: tile,
-                  decoration: BoxDecoration(
-                    color: const Color(0x1F007BFF),
-                    borderRadius: BorderRadius.circular(14),
+            child: Opacity(
+              opacity: enabled ? 1 : 0.5,
+              child: Row(
+                children: [
+                  Container(
+                    width: tile,
+                    height: tile,
+                    decoration: BoxDecoration(
+                      color: const Color(0x1F007BFF),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Icon(
+                      widget.icon,
+                      size: widget.phone ? 24 : 28,
+                      color: Tokens.iconBlue,
+                    ),
                   ),
-                  child: Icon(
-                    widget.icon,
-                    size: widget.phone ? 24 : 28,
-                    color: Tokens.iconBlue,
-                  ),
-                ),
-                SizedBox(width: widget.phone ? 14 : 20),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        widget.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Tokens.body(
-                          size: widget.phone ? 16 : 18,
-                          weight: FontWeight.w700,
-                          color: Colors.white,
-                          height: 1,
+                  SizedBox(width: widget.phone ? 14 : 20),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Tokens.body(
+                            size: widget.phone ? 16 : 18,
+                            weight: FontWeight.w700,
+                            color: Colors.white,
+                            height: 1,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 7),
-                      Text(
-                        widget.description,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Tokens.body(
-                          size: widget.phone ? 13 : 14,
-                          color: Tokens.muted,
-                          height: 1,
+                        const SizedBox(height: 7),
+                        Text(
+                          widget.description,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Tokens.body(
+                            size: widget.phone ? 13 : 14,
+                            color: Tokens.muted,
+                            height: 1,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                const SizedBox(width: 12),
-                const Icon(
-                  Symbols.chevronRight,
-                  size: 24,
-                  color: Tokens.muted,
-                ),
-              ],
+                  const SizedBox(width: 12),
+                  Icon(
+                    Symbols.chevronRight,
+                    size: 24,
+                    color: enabled ? Tokens.muted : Tokens.separator,
+                  ),
+                ],
+              ),
             ),
           ),
         ),

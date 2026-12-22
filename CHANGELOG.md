@@ -8,6 +8,7 @@ All notable changes to ezCORE are documented here. The format follows
 
 ### Changed
 - Add games shows a back control on every step. It answers a mouse or a finger, a keyboard (focus it and press Enter) and a controller (d-pad to it, A), and during a scan it stops the scan instead of leaving. [ios, android, macos, linux, windows]
+- Add games keeps one focus owner on its source cards: hovering a card moves the single focus glow to it instead of lighting a second one, and the Removable drive card is disabled when no drive is connected. The copy only mentions a controller when one is connected. [ios, android, macos, linux, windows]
 - Add games can take files dropped onto its window on macOS, Windows and Linux: dropping one file, several files or a folder starts one scan of everything dropped, with a ring drawn over the page while the drag is over it. The drop support comes from `desktop_drop` (Apache-2.0), which is listed with its dependencies in `THIRD_PARTY_NOTICES.md`. [macos, linux, windows]
 - The Add games source step offers an "Add files" card for picking one or several game files, next to the folder and drive cards. [ios, android, macos, linux, windows]
 - Add games no longer leaves you on a finished scan when the folder held nothing: the file counter moves while the scan runs, and an empty folder says so and offers another one instead of opening a review page with zero games. [ios, android, macos, linux, windows]
