@@ -1093,6 +1093,12 @@ PY
       core_make "$SRC_DIR/scummvm/backends/platform/libretro" \
         DEBUG_ALLOW_DIRTY_SUBMODULES=1 \
         "LDFLAGS=-shared -Wl,--version-script=$SRC_DIR/scummvm/backends/platform/libretro/link.T -fPIC -static-libstdc++"
+    elif [ "$PLATFORM" = windows ]; then
+      # The makefile knows this target only as "win". Any other name falls back
+      # to the build host's own platform, so a cross build from Linux compiled
+      # the Unix file layer into a Windows library.
+      core_make "$SRC_DIR/scummvm/backends/platform/libretro" \
+        DEBUG_ALLOW_DIRTY_SUBMODULES=1 platform=win
     else
       core_make "$SRC_DIR/scummvm/backends/platform/libretro" \
         DEBUG_ALLOW_DIRTY_SUBMODULES=1
