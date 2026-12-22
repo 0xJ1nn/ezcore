@@ -1,0 +1,12 @@
+diff --git i/Source/FpUtils.cpp w/Source/FpUtils.cpp
+index 5e4ab485..24b14998 100644
+--- i/Source/FpUtils.cpp
++++ w/Source/FpUtils.cpp
+@@ -2,6 +2,7 @@
+ #include "MipsJitter.h"
+ 
+ #ifdef _WIN32
++#include <float.h>  // _controlfp_s and its _MCW_EM/_EM_* masks
+ #define DENORM_X86
+ #elif defined(__APPLE__)
+ #include <TargetConditionals.h>

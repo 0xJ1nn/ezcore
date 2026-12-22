@@ -1,0 +1,18 @@
+#!/bin/sh
+# CMAKE_CXX_COMPILER_LAUNCHER for MinGW cross builds of CMake cores whose
+# upstream CMakeLists append MSVC-only flags when the target is Windows
+# (/EHsc /MP in Play!'s Dependencies Header.cmake), whatever compiler is
+# actually used. Drops those two options and keeps every other argument
+# exactly as given.
+n=$#
+i=0
+while [ "$i" -lt "$n" ]; do
+  a=$1
+  shift
+  case "$a" in
+    /EHsc|/MP) ;;
+    *) set -- "$@" "$a" ;;
+  esac
+  i=$((i + 1))
+done
+exec "$@"

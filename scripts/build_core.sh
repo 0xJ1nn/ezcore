@@ -435,6 +435,27 @@ build_geometry1() {
   stage geometry1 "$SRC_DIR/swanstation/swanstation_libretro.$LIB_SUFFIX"
 }
 
+# Capitalised-spelling header shim for MinGW cross builds. Sources spell
+# Windows.h, Winsock2.h, D3Dcommon.h and friends with capitals, which resolve
+# only on the case-insensitive Windows filesystem; the MinGW sysroot's headers
+# are lowercase. Prints the directory holding one-liner headers of each
+# capitalised spelling that include the real one. Outside the repository.
+win_case_shim() {
+  local shim="$HOME/.cache/ezcore-work/win-case-shim"
+  mkdir -p "$shim"
+  local caps=(
+    AclAPI D3Dcommon D3Dcompiler DirectXMath Errors InitGuid Inspectable
+    SDKDDKVer ShlObj Uxtheme Vssym32 Wbemidl Windows Wincrypt WinInet
+    Windowsx WindowsX WinError Winsock2 WinSock2 WinUser WS2tcpip
+    Ws2ipdef Ws2tcpip XAudio2 XInput
+  )
+  local cap
+  for cap in "${caps[@]}"; do
+    printf '#include <%s.h>\n' "$(echo "$cap" | tr 'A-Z' 'a-z')" > "$shim/$cap.h"
+  done
+  echo "$shim"
+}
+
 # FFmpeg static libraries for a MinGW Windows x64 link, built from the FFmpeg
 # source the ppsspp tree already carries (a submodule) with the feature lists
 # its own linux_x86-64.sh asks for. The tree's prebuilt Windows import
@@ -621,20 +642,11 @@ PY
     #
     # Windows.h, Winsock2.h, D3Dcommon.h and friends are spelled with capitals
     # in the sources, and resolve only on the case-insensitive Windows
-    # filesystem; the MinGW sysroot's headers are lowercase. The shim directory
-    # holds one-liner headers of each capitalised spelling that include the
-    # real one, and lives outside the repository.
-    local shim="$HOME/.cache/ezcore-work/win-case-shim"
-    mkdir -p "$shim"
-    local caps=(
-      AclAPI D3Dcommon D3Dcompiler DirectXMath Errors InitGuid Inspectable
-      SDKDDKVer ShlObj Uxtheme Vssym32 Wbemidl Windows Windowsx WindowsX
-      WinError Winsock2 WinSock2 WinUser WS2tcpip XAudio2 XInput
-    )
-    local cap
-    for cap in "${caps[@]}"; do
-      printf '#include <%s.h>\n' "$(echo "$cap" | tr 'A-Z' 'a-z')" > "$shim/$cap.h"
-    done
+    # filesystem; the MinGW sysroot's headers are lowercase. win_case_shim
+    # makes one-liner headers of each capitalised spelling that include the
+    # real one, outside the repository.
+    local shim
+    shim="$(win_case_shim)"
     # The prebuilt FFmpeg import libraries the libretro Windows branch names
     # are MSVC archives, which lld cannot link against the MinGW runtime, so
     # FFmpeg is built for MinGW from the tree's own FFmpeg source instead (once
@@ -1278,6 +1290,16 @@ build_dualvu() {
   }
   apply_dualvu_patch "$SRC_DIR/play" "$ROOT/patches/play/0001-libretro-teardown-and-ipu-guard.patch"
   apply_dualvu_patch "$SRC_DIR/play/deps/Framework" "$ROOT/patches/play/0002-framework-hex-parse.patch"
+  # Only a MinGW cross build needs this one: Framework's AlignedAlloc.h
+  # branches on _MSC_VER for Windows and otherwise takes the POSIX path,
+  # whose sysconf(_SC_PAGESIZE) MinGW's unistd.h does not have.
+  if [ "$PLATFORM" = windows ]; then
+    apply_dualvu_patch "$SRC_DIR/play/deps/Framework" "$ROOT/patches/play/0003-framework-mingw-pagesize.patch"
+    apply_dualvu_patch "$SRC_DIR/play" "$ROOT/patches/play/0004-gsh-opengl-ssse3-mingw.patch"
+    apply_dualvu_patch "$SRC_DIR/play" "$ROOT/patches/play/0005-fputils-float-h-mingw.patch"
+    apply_dualvu_patch "$SRC_DIR/play" "$ROOT/patches/play/0006-volumestream-std-mingw.patch"
+    apply_dualvu_patch "$SRC_DIR/play/deps/Framework" "$ROOT/patches/play/0007-framework-wfopen-mingw.patch"
+  fi
   # -j2 by default: each PlayCore translation unit is large and the target
   # machine is RAM-bound (the brief pins this). Raise only with RAM free.
   ioscmake=""
@@ -1292,6 +1314,58 @@ build_dualvu() {
     # not found, and the source falls back to its no-ICU stub.
     rm -rf "$SRC_DIR/play/build-libretro"
     ioscmake="-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY"
+  fi
+  if [ "$PLATFORM" = windows ]; then
+    # CMAKE_SYSTEM_NAME makes the target Windows on a Linux host too, and the
+    # compilers are named explicitly: this recipe's CC is the shared-link
+    # wrapper (`bash <script>`), which CMake can run but cannot probe, so
+    # CMAKE_SIZEOF_VOID_P stayed empty and the vendored libzip/zlib type-size
+    # checks failed. A fresh configure: a build directory configured for
+    # another target keeps its cached compiler.
+    rm -rf "$SRC_DIR/play/build-libretro"
+    local cc="$REAL_CC" cxx="$REAL_CXX"
+    # CMake needs a Windows path it can stat; only a Windows shell has
+    # cygpath at all (a Linux cross build passes the POSIX paths through).
+    if command -v cygpath >/dev/null 2>&1; then
+      cc="$(cygpath -w "$REAL_CC")"
+      cxx="$(cygpath -w "$REAL_CXX")"
+    fi
+    ioscmake="-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCMAKE_C_COMPILER=$cc -DCMAKE_CXX_COMPILER=$cxx"
+    if command -v x86_64-w64-mingw32-windres >/dev/null 2>&1; then
+      ioscmake="$ioscmake -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres"
+    fi
+    if [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ]; then
+      # The find root is the MinGW sysroot next to the cross compiler, so
+      # the probes cannot pick this Linux host's headers and libraries
+      # (ICU among them), and pkg-config answers for the target too.
+      local mingw_root
+      mingw_root="$(cd "$(dirname "$(command -v x86_64-w64-mingw32-gcc)")/.." && pwd)/x86_64-w64-mingw32"
+      ioscmake="$ioscmake -DCMAKE_FIND_ROOT_PATH=$mingw_root -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY"
+      # Framework includes <Windows.h> and <Wincrypt.h> with capitals, which
+      # only resolve on a case-insensitive filesystem; the shim directory
+      # holds lowercase-including one-liners. winapifamily.h is pre-included:
+      # PathUtils.cpp tests WINAPI_FAMILY_ONE_PARTITION before including
+      # shlobj.h (the only header that pulls it in here), which works on MSVC
+      # because windows.h already defines it. Through the environment:
+      # CMake seeds CMAKE_CXX_FLAGS from CXXFLAGS with the value kept whole,
+      # while $ioscmake is word-split and the flags contain spaces.
+      export CXXFLAGS="${CXXFLAGS:-} -I$(win_case_shim) -include winapifamily.h"
+      # Play!'s Dependencies Header.cmake appends MSVC-only /EHsc /MP to
+      # CMAKE_CXX_FLAGS whenever the target is Windows, whatever the
+      # compiler; the launcher drops them (a launcher file, not an
+      # executable bit: a Windows checkout has none).
+      ioscmake="$ioscmake -DCMAKE_CXX_COMPILER_LAUNCHER=bash;$ROOT/scripts/win-wrappers/msvc-flags"
+      # The flags also reach the link line, which a compiler launcher does
+      # not wrap.
+      ioscmake="$ioscmake -DCMAKE_CXX_LINKER_LAUNCHER=bash;$ROOT/scripts/win-wrappers/msvc-flags"
+      # The core's link line is a plain CMake shared link (not the
+      # win-wrappers/cc every make core goes through), so without this the
+      # DLL imports libc++.dll and libunwind.dll, which nothing ships for
+      # Windows. CMake seeds the linker flags from LDFLAGS.
+      export LDFLAGS="${LDFLAGS:-} -static"
+      export PKG_CONFIG_LIBDIR="$(mktemp -d)"
+      trap 'rm -rf "$PKG_CONFIG_LIBDIR"' EXIT
+    fi
   fi
   # shellcheck disable=SC2086
   cmake -S "$SRC_DIR/play" -B "$SRC_DIR/play/build-libretro" \
