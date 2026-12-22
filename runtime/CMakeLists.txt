@@ -1124,6 +1124,9 @@ target_include_directories(test_core_boot PRIVATE include)
 # Play harness: a spec-driven session that measures video, audio, speed, save
 # states, battery saves, cheats and fast-forward and prints a JSON result.
 add_executable(ezplay test/ezplay.c)
+# The audio statistics are a shared include: the play harness measures with
+# them and test_play_audio.c compiles the same code to check them.
+target_include_directories(ezplay PRIVATE test)
 if(MSVC)
   target_link_libraries(ezplay PRIVATE ezcore_runtime)
 else()
@@ -1145,6 +1148,20 @@ if(MINGW)
 endif()
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/ezplay-system"
                     "${CMAKE_CURRENT_BINARY_DIR}/ezplay-save")
+
+# The play harness's audio statistics on their own: DC is not sound, a tone on
+# it is, a slow ramp is not, a tone on the ramp is, and the silent run follows
+# the same corrected signal. It compiles the harness's own include, so the
+# measurement checked here is the one a play run makes.
+add_executable(test_play_audio test/test_play_audio.c)
+target_include_directories(test_play_audio PRIVATE include test
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE})
+if(MSVC)
+  target_link_libraries(test_play_audio PRIVATE ezcore_runtime)
+else()
+  target_link_libraries(test_play_audio PRIVATE ezcore_runtime m)
+endif()
+add_test(NAME play_audio COMMAND test_play_audio)
 # The app's self-check reads its plan and synthetic fixture from the harness
 # build directory, so a built harness needs no source tree beside it.
 configure_file(test/ezplay_spec_synth.json
