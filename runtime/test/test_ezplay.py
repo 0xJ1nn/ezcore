@@ -87,7 +87,9 @@ class EzplayTest(unittest.TestCase):
             self.assertGreaterEqual(cp["colours"], 1)
         self.assertGreater(result["audio"]["total_samples"], 0)
         self.assertGreater(result["audio"]["rms"], 0.0)
-        self.assertGreater(result["speed"]["unpaced_fps"], 0.0)
+        # A core cannot fast-forward faster than it runs flat out.
+        self.assertGreater(result["speed"]["unpaced_fps"],
+                           result["fast_forward"]["4x"] * 60)
         self.assertGreater(result["speed"]["realtime_ratio"], 0.0)
         self.assertEqual(result["save_state"]["verdict"], "PASS")
         self.assertEqual(result["save_state"]["mismatches"], 0)
@@ -471,6 +473,112 @@ class EzplayTest(unittest.TestCase):
              "--spec", str(spec)],
             capture_output=True, text=True, timeout=600)
 
+    def _run_battery(self, core: Path, spec: Path, save_dir: Path,
+                     system_dir: Path):
+        """One ezplay run whose save and system directories are separate."""
+        content = save_dir / "fixture.synth"
+        content.write_text("Synthetic harness fixture. Not game content.\n",
+                           encoding="utf-8")
+        return subprocess.run(
+            [str(ezplay_bin()), "--core", str(core), "--content", str(content),
+             "--system-dir", str(system_dir), "--save-dir", str(save_dir),
+             "--spec", str(spec)],
+            capture_output=True, text=True, timeout=600)
+
+    def _no_input_spec(self, tmp: Path) -> Path:
+        """A battery spec whose route presses nothing, so it writes no save."""
+        spec = self._battery_spec(tmp)
+        doc = json.loads(spec.read_text(encoding="utf-8"))
+        doc["input"] = []
+        doc["frames"] = 120
+        spec.write_text(json.dumps(doc), encoding="utf-8")
+        return spec
+
+    def test_battery_check_leaves_the_caller_save_dir_alone(self):
+        """The battery check must not delete or change other saves.
+
+        It proves its evidence in a folder of its own, so an unrelated file
+        and another game's save in --save-dir are still there, byte for
+        byte, after a run that has a battery check.
+        """
+        self.assertTrue(ezplay_bin().is_file(), f"build ezplay first: {ezplay_bin()}")
+        core = self._legacy_core()
+        self.assertTrue(core.is_file(), f"build the legacy-SRAM core first: {core}")
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            save_dir = tmp / "save"
+            save_dir.mkdir()
+            unrelated = save_dir / "notes.txt"
+            unrelated.write_text("not a save\n", encoding="utf-8")
+            other_game = save_dir / "other-game.srm"
+            other_game.write_bytes(bytes(range(256)) * 4)
+            before = {p.name: p.read_bytes() for p in (unrelated, other_game)}
+            proc = self._run_battery(core, self._battery_spec(tmp), save_dir,
+                                     tmp / "system")
+            kept = {p.name: (p.read_bytes() if p.exists() else None)
+                    for p in (unrelated, other_game)}
+        self.assertIn('"battery_save"', proc.stdout,
+                      f"ezplay: {proc.stdout[-1000:]}\n{proc.stderr[-1000:]}")
+        self.assertEqual(before, kept,
+                         "the battery check deleted or changed files it did not create")
+
+    def test_battery_check_ignores_an_inherited_save(self):
+        """A route that writes no save must FAIL, even with a valid .srm there.
+
+        The runtime restores <game>.srm before the core's first frame. If the
+        battery session inherited the caller's save directory, the round trip
+        would pass on that restored save without the route ever saving.
+        """
+        self.assertTrue(ezplay_bin().is_file(), f"build ezplay first: {ezplay_bin()}")
+        # This core's save region is erased until a save runs, so a pass can
+        # only come from a save that was there before the route started.
+        core = build_dir() / f"libsynth_late_sram_libretro{lib_suffix()}"
+        self.assertTrue(core.is_file(), f"build the late-SRAM core first: {core}")
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            save_dir = tmp / "save"
+            save_dir.mkdir()
+            # A save that a previous run of this very game left behind, at the
+            # region's full size so the runtime restores it. Its bytes sit
+            # where this route writes nothing, so the restored region stays
+            # varied and looks like real battery evidence.
+            inherited = bytearray(4096)
+            inherited[2048] = 0x5A
+            inherited[2049] = 0xA5
+            (save_dir / "fixture.srm").write_bytes(bytes(inherited))
+            proc = self._run_battery(core, self._no_input_spec(tmp), save_dir,
+                                     tmp / "system")
+        result = json.loads(proc.stdout)
+        battery = result["battery_save"]
+        self.assertEqual(battery["verdict"], "FAIL",
+                         "a restored save passed as battery evidence")
+        self.assertEqual(result["checks"]["battery_save_roundtrip"], "FAIL")
+
+    def test_battery_check_ignores_inherited_file_saves(self):
+        """The same for a core that keeps its save as files in a per-game folder."""
+        self.assertTrue(ezplay_bin().is_file(), f"build ezplay first: {ezplay_bin()}")
+        core = build_dir() / f"libsynth_file_save_input_libretro{lib_suffix()}"
+        self.assertTrue(core.is_file(), f"build the file-save core first: {core}")
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            save_dir = tmp / "save"
+            folder = save_dir / "fixture"
+            folder.mkdir(parents=True)
+            # What a previous run left behind: the file in the per-game folder
+            # and the runtime's archive of it beside the folder.
+            member = b"EZFS" + bytes(range(60))
+            (folder / "fixture.synth.srm").write_bytes(member)
+            (save_dir / "fixture.srm").write_bytes(
+                len(b"fixture.synth.srm").to_bytes(4, "little") +
+                b"fixture.synth.srm" + len(member).to_bytes(8, "little") + member)
+            proc = self._run_battery(core, self._no_input_spec(tmp), save_dir,
+                                     tmp / "system")
+        result = json.loads(proc.stdout)
+        battery = result["battery_save"]
+        self.assertEqual(battery["verdict"], "FAIL",
+                         "an inherited per-game folder passed as battery evidence")
+        self.assertEqual(result["checks"]["battery_save_roundtrip"], "FAIL")
+
     def test_directory_load_location_reaches_the_core(self):
         """A container's expanded location must be handed to the core."""
         self.assertTrue(ezplay_bin().is_file(), f"build ezplay first: {ezplay_bin()}")
@@ -591,6 +699,36 @@ class EzplayTest(unittest.TestCase):
         battery = result["battery_save"]
         self.assertEqual(battery["verdict"], "PASS",
                          f"battery check skipped the scripted input: {battery.get('reason')}")
+        self.assertGreater(battery["bytes"], 0)
+        self.assertEqual(result["checks"]["battery_save_roundtrip"], "PASS")
+
+    def test_battery_session_runs_the_whole_route(self):
+        """Battery evidence must read the save after the route, not at the release.
+
+        This fixture's save copy starts a few frames after the button is
+        released and takes longer still, so a session that stops at the
+        release reads an erased region. The save file the runtime restores
+        would hide that in a plain round trip, so the check is the region the
+        saving session read: it must hold the finished save.
+        """
+        self.assertTrue(ezplay_bin().is_file(), f"build ezplay first: {ezplay_bin()}")
+        core = build_dir() / f"libsynth_late_sram_libretro{lib_suffix()}"
+        self.assertTrue(core.is_file(), f"build the late-SRAM core first: {core}")
+        spec = RUNTIME / "test" / "ezplay_spec_late_sram.json"
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            content = tmp / "fixture.synth"
+            content.write_text("Synthetic harness fixture. Not game content.\n",
+                               encoding="utf-8")
+            proc = subprocess.run(
+                [str(ezplay_bin()), "--core", str(core), "--content", str(content),
+                 "--system-dir", str(tmp / "system"), "--save-dir", str(tmp / "save"),
+                 "--spec", str(spec)],
+                capture_output=True, text=True, timeout=600)
+        result = json.loads(proc.stdout)
+        battery = result["battery_save"]
+        self.assertEqual(battery["verdict"], "PASS",
+                         f"the battery check did not see the finished save: {battery.get('reason')}")
         self.assertGreater(battery["bytes"], 0)
         self.assertEqual(result["checks"]["battery_save_roundtrip"], "PASS")
 
