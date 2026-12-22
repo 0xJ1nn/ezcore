@@ -683,6 +683,14 @@ class _ImportScreenState extends State<ImportScreen>
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        Padding(
+          padding: EdgeInsets.only(top: phone ? 2 : 8, right: phone ? 12 : 18),
+          child: _BackButton(
+            key: const Key('import-back'),
+            onTap: _back,
+            phone: phone,
+          ),
+        ),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -725,6 +733,16 @@ class _ImportScreenState extends State<ImportScreen>
         ],
       ],
     );
+  }
+
+  /// Leaves the flow. During a scan the first press stops it (nothing has
+  /// been added yet), otherwise it pops the route.
+  void _back() {
+    if (_step == _Step.scan) {
+      _stopScan();
+    } else {
+      Navigator.of(context).maybePop();
+    }
   }
 
   void _selectStep(_Step step) {
@@ -1127,6 +1145,65 @@ class _ImportScreenState extends State<ImportScreen>
 // ---------------------------------------------------------------------------
 // Header pieces
 // ---------------------------------------------------------------------------
+
+/// The flow's way back: one round secondary control that a pointer, a finger,
+/// a keyboard (focus + Enter) and a pad (ActivateIntent) all reach.
+class _BackButton extends StatefulWidget {
+  const _BackButton({super.key, required this.onTap, this.phone = false});
+
+  final VoidCallback onTap;
+  final bool phone;
+
+  @override
+  State<_BackButton> createState() => _BackButtonState();
+}
+
+class _BackButtonState extends State<_BackButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = widget.phone ? 40.0 : 44.0;
+    return Semantics(
+      button: true,
+      label: 'Back',
+      child: Tooltip(
+        message: 'Back',
+        child: FocusableActionDetector(
+          mouseCursor: SystemMouseCursors.click,
+          onShowHoverHighlight: (v) => setState(() => _hover = v),
+          actions: {
+            ActivateIntent: CallbackAction<ActivateIntent>(
+              onInvoke: (_) {
+                widget.onTap();
+                return null;
+              },
+            ),
+          },
+          child: GestureDetector(
+            onTap: widget.onTap,
+            behavior: HitTestBehavior.opaque,
+            child: AnimatedContainer(
+              duration: Tokens.fastDur,
+              curve: Tokens.ease,
+              width: size,
+              height: size,
+              decoration: Tokens.secondaryButton(
+                state: _hover ? OrbitButtonState.hover : OrbitButtonState.rest,
+                radius: Tokens.radiusPill,
+              ),
+              child: Icon(
+                Symbols.arrowBack,
+                size: size * 0.45,
+                color: Tokens.text,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class _StepPills extends StatelessWidget {
   const _StepPills({required this.step, required this.onSelect});
