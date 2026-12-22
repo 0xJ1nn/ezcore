@@ -797,6 +797,10 @@ typedef struct {
   size_t content_size;
   const spec_t *spec;
   frame_input *input;
+  /* What --system-dir and --save-dir named, so a check can point the runtime
+   * at a private folder and put them back. */
+  const char *system_dir;
+  const char *save_dir;
 } context_t;
 
 static ezcore_session *open_session(const context_t *ctx, int *rc) {
@@ -1149,25 +1153,6 @@ static int run_timed(const context_t *ctx, double period_ns, double *ratio) {
 
 typedef struct { unsigned char *data; size_t len; } memblob;
 
-/* Deletes every entry in `dir`, leaving the folder itself. Used by a check
- * that must prove a save comes back from the runtime's backup rather than
- * from the folder the last session left behind. Best effort: a leftover file
- * would only make the following comparison stricter. */
-static void remove_dir_contents(const char *dir) {
-  if (!dir || !dir[0]) return;
-  ezcore_dir_iter *it = ezcore_dir_open(dir);
-  if (!it) return;
-  char name[300];
-  bool is_dir = false;
-  unsigned long long size = 0;
-  while (ezcore_dir_next(it, name, sizeof(name), &is_dir, &size)) {
-    char path[1200];
-    ezcore_path_join(path, sizeof(path), dir, name);
-    ezcore_remove(path);
-  }
-  ezcore_dir_close(it);
-}
-
 /* One 64-bit digest over every regular file in `dir`: each file's name,
  * length and bytes are folded in. Two calls on the same folder match only
  * when the whole save is unchanged; a lost file, a truncated file or a
@@ -1262,22 +1247,104 @@ static memblob collect_memory(ezcore_session *s, uint64_t want_flag) {
   return b;
 }
 
+/* Deletes `dir` and everything in it, sub-folders included, then the folder
+ * itself. Only for a folder this program created: it is used on the battery
+ * check's private save folder, never on one the caller named. Best effort --
+ * a leftover only makes the following run stricter, and the next run uses a
+ * different folder name. */
+static void remove_tree(const char *dir) {
+  if (!dir || !dir[0]) return;
+  ezcore_dir_iter *it = ezcore_dir_open(dir);
+  if (!it) return;
+  char name[300];
+  bool is_dir = false;
+  unsigned long long size = 0;
+  while (ezcore_dir_next(it, name, sizeof(name), &is_dir, &size)) {
+    char path[1200];
+    ezcore_path_join(path, sizeof(path), dir, name);
+    if (is_dir) remove_tree(path);
+    else ezcore_remove(path);
+  }
+  ezcore_dir_close(it);
+#if defined(_WIN32)
+  wchar_t *wide = ezcore_path_wide(dir);
+  if (wide) RemoveDirectoryW(wide);
+  free(wide);
+#else
+  rmdir(dir);
+#endif
+}
+
+/* Makes a fresh, empty folder under `base` for one check's sessions, so the
+ * check never reads a save an earlier session left behind and never deletes
+ * anything it did not create. The name carries the pid and a counter: two
+ * runs at once cannot collide. Returns false when it could not be made. */
+static bool make_private_dir(const char *base, const char *label,
+                             char *out, size_t out_len) {
+  static unsigned serial = 0;
+  if (!base || !base[0]) return false;
+#ifdef _WIN32
+  unsigned long pid = GetCurrentProcessId();
+#else
+  unsigned long pid = (unsigned long)getpid();
+#endif
+  for (unsigned attempt = 0; attempt < 100; attempt++) {
+    snprintf(out, out_len, "%s%sezplay-%s-%lu-%u", base,
+             base[strlen(base) - 1] == '/' || base[strlen(base) - 1] == '\\' ? "" : "/",
+             label, pid, serial++);
+    /* On Windows ezcore_mkdir also succeeds on a folder that already exists,
+     * and one left by an earlier run may hold a save. */
+#if defined(_WIN32)
+    struct _stat st;
+    if (ezcore_stat(out, &st) == 0) continue;
+    int made = ezcore_mkdir(out);
+#else
+    int made = ezcore_mkdir(out, 0755);
+#endif
+    if (made == 0) return true;
+  }
+  return false;
+}
+
 /* Battery save: run, unload (the runtime calls retro_unload_game, which
- * flushes SRAM), reload the same dump and compare the reloaded save memory. */
+ * flushes SRAM), reload the same dump and compare the reloaded save memory.
+ *
+ * Both sessions run with the save directory pointed at a fresh private folder
+ * this check creates and then removes. That is what makes the evidence its
+ * own: the main session's save is not there to be restored into the battery
+ * session, so a route that never saves cannot pass by finding one. The
+ * caller's directories are put back before returning, on every path. */
 static int check_battery(const context_t *ctx, result_t *r) {
   if (!ctx->spec->battery_save) {
     r->battery_verdict = "SKIP";
     return 0;
   }
   /* Battery memory is often written only after scripted input starts
-   * gameplay. Run through the last event's release frame instead of a fixed
-   * boot window, or a real save written after input looks absent. */
-  int frames = save_frame(ctx->spec) + 1;
-  if (frames > ctx->spec->frames) frames = ctx->spec->frames;
+   * gameplay, and the write can outlast the button that started it: µCity's
+   * MBC5 save copies its banks over several frames after the player confirms
+   * the slot, so a session that stopped at the last release read the region
+   * mid-write (or before it) and reported a real save as absent. Replay the
+   * whole scripted route -- the same frames the main session runs -- instead
+   * of guessing a settle window, and read the region once the route is over. */
+  int frames = ctx->spec->frames;
   if (frames < 1) frames = 1;
   int rc = 0;
+  char priv[1200] = {0};
+  if (!make_private_dir(ctx->save_dir, "battery", priv, sizeof(priv))) {
+    r->battery_verdict = "FAIL";
+    r->battery_reason = "no private save folder could be made";
+    return 0;
+  }
+  /* No session is open here, which is the only time the directories may move. */
+  ezcore_set_dirs(ctx->system_dir, priv);
   ezcore_session *s = open_session(ctx, &rc);
-  if (!s) { r->battery_verdict = "FAIL"; r->battery_reason = "session could not be opened"; return rc; }
+  if (!s) {
+    ezcore_set_dirs(ctx->system_dir, ctx->save_dir);
+    remove_tree(priv);
+    r->battery_verdict = "FAIL";
+    r->battery_reason = "session could not be opened";
+    return rc;
+  }
   unsigned prev_keys[MAX_KEYS] = {0};
   for (int i = 0; i < frames; i++) {
     apply_input(s, &ctx->input[i], prev_keys);
@@ -1287,12 +1354,14 @@ static int check_battery(const context_t *ctx, result_t *r) {
   }
   memblob first = collect_memory(s, RETRO_MEMDESC_SAVE_RAM);
   /* The per-game save folder, copied out before the unload frees the session:
-   * a core that saves by file keeps its files there, not in memory. */
+   * a core that saves by file keeps its files there, not in memory. It lives
+   * inside the private folder, so it is this session's alone. */
   char save_dir[1200] = {0};
   const char *dir = ezcore_game_save_dir(s);
   if (dir) snprintf(save_dir, sizeof(save_dir), "%s", dir);
   ezcore_unload(s);
 
+  r->battery_verdict = "FAIL";
   if (!first.len) {
     /* Some cores have no battery memory at all and save by file instead (the
      * SNES core writes <game>.srm). The runtime gives each game its own save
@@ -1305,27 +1374,25 @@ static int check_battery(const context_t *ctx, result_t *r) {
      * back, unchanged, before the second session reads it. */
     free(first.data);
     if (!save_dir[0]) {
-      r->battery_verdict = "FAIL";
       r->battery_reason = "no save folder for a core that saves by file";
-      return 0;
+      goto done;
     }
     uint64_t before = 0;
     size_t before_bytes = 0;
     unsigned before_files = 0;
     if (!save_dir_digest(save_dir, &before, &before_bytes, &before_files)) {
-      r->battery_verdict = "FAIL";
       r->battery_reason = "the core wrote no save file";
-      return 0;
+      goto done;
     }
     /* A restart must not see the folder the last session left behind: wipe it
      * first, exactly as losing the app's data would. The runtime's backup is
-     * what has to bring it back. */
-    remove_dir_contents(save_dir);
+     * what has to bring it back. This folder is inside the private one, so
+     * only this check's own files are deleted. */
+    remove_tree(save_dir);
     s = open_session(ctx, &rc);
     if (!s) {
-      r->battery_verdict = "FAIL";
       r->battery_reason = "reload failed";
-      return rc;
+      goto done;
     }
     ezcore_run_frame(s);
     uint64_t after = 0;
@@ -1338,10 +1405,14 @@ static int check_battery(const context_t *ctx, result_t *r) {
                 before_files == after_files;
     r->battery_verdict = same ? "PASS" : "FAIL";
     if (!same) r->battery_reason = "file-based save differs after unload and reload";
-    return 0;
+    goto done;
   }
   s = open_session(ctx, &rc);
-  if (!s) { free(first.data); r->battery_verdict = "FAIL"; r->battery_reason = "reload failed"; return rc; }
+  if (!s) {
+    free(first.data);
+    r->battery_reason = "reload failed";
+    goto done;
+  }
   ezcore_run_frame(s);
   memblob second = collect_memory(s, RETRO_MEMDESC_SAVE_RAM);
   ezcore_unload(s);
@@ -1357,6 +1428,12 @@ static int check_battery(const context_t *ctx, result_t *r) {
   if (!same) r->battery_reason = "save memory differs after unload and reload";
   free(first.data);
   free(second.data);
+
+done:
+  /* No session is open here either; put the caller's directories back and
+   * delete only the folder this check made. */
+  ezcore_set_dirs(ctx->system_dir, ctx->save_dir);
+  remove_tree(priv);
   return 0;
 }
 
@@ -1922,7 +1999,7 @@ int main(int argc, char **argv) {
   frame_input *input = expand_input(&sp);
   if (!input) { free(data); return 10; }
   context_t ctx = {core, content, load_path ? load_path : content,
-                   data, (size_t)size, &sp, input};
+                   data, (size_t)size, &sp, input, sysdir, savedir};
 
 #ifdef _WIN32
   int code = do_work(&ctx, &result, stdout);
