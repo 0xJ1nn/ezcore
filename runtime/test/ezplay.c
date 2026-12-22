@@ -487,6 +487,7 @@ typedef struct {
   int nevents;
   uint64_t audio_samples;
   double audio_rms;
+  double audio_dc;
   int audio_silent;
   double unpaced_fps, realtime_ratio, ff2, ff4;
   const char *save_verdict;
@@ -874,24 +875,86 @@ static ezcore_session *open_session(const context_t *ctx, int *rc) {
   return s;
 }
 
-typedef struct { uint64_t samples; double sum_sq; int silent, longest; } audio_acc;
+/* Audio statistics of the measured part of a session.
+ *
+ * rms is taken on a high-passed signal, one filter per channel: a
+ * first-order high-pass at 20 Hz, state kept across every window of the
+ * session, so a constant offset (a DC level) and a slow drift of the level
+ * are both removed. A mean removed per 100 ms window does not do that: an
+ * offset that drifts inside the window survives it, and a drift is not
+ * audible, so a core outputting silence with a wandering DC level would pass
+ * a plain mean-square RMS. The filter's own settling time (about 100 ms) is
+ * skipped before anything is measured.
+ *
+ * dc_offset is the plain mean of the unfiltered signal, reported beside the
+ * RMS so a reader can tell a quiet signal from a loud offset.
+ *
+ * longest_silent_run counts, in samples, the longest stretch of the
+ * high-passed signal whose every sample is below SILENCE_FLOOR -- the same
+ * corrected signal the RMS is taken on, so an inaudible offset is not
+ * silence and a quiet passage is. */
+typedef struct {
+  double hp[2];         /* the running filter output, per channel */
+  double prev_in[2];    /* the previous unfiltered sample, per channel */
+  double sum_sq;        /* sum of the high-passed samples' squares */
+  uint64_t measured;    /* high-passed samples measured, after settling */
+  uint64_t seen;        /* samples pushed through the filter */
+  uint64_t total;       /* stereo frames the core produced */
+  double dc_sum;        /* sum of the measured unfiltered samples */
+  uint64_t dc_samples;
+  int silent, longest;
+  double rate;          /* sample rate: the filter and the skip derive from it */
+  uint64_t settle;      /* samples to skip at the start */
+} audio_acc;
+
+/* Below this, a high-passed sample is silence: one 16-bit step is
+ * 1/32768, and dither and resampler ringing sit far below this. */
+#define SILENCE_FLOOR (2.0 / 32768.0)
+#define HP_CUTOFF_HZ 20.0
+/* The settling skip at the start of the measured part: at 20 Hz one time
+ * constant is 8 ms, so 100 ms is more than ten of them and the transient of
+ * the filter starting is gone before the first sample is measured. */
+#define HP_SETTLE_SECONDS 0.1
+
+static void audio_acc_start(audio_acc *a, double rate) {
+  memset(a, 0, sizeof(*a));
+  a->rate = rate > 0 ? rate : 44100.0;
+  a->settle = (uint64_t)(HP_SETTLE_SECONDS * a->rate);
+}
 
 static void drain_audio(ezcore_session *s, audio_acc *a) {
   int16_t buf[AUDIO_BUF_FRAMES * 2];
   size_t n = ezcore_audio_drain(s, buf, AUDIO_BUF_FRAMES);
   if (!n) return;
-  bool allzero = true;
-  for (size_t i = 0; i < n * 2; i++) {
-    double v = (double)buf[i] / 32768.0;
-    a->sum_sq += v * v;
-    if (buf[i]) allzero = false;
-  }
-  a->samples += n * 2;
-  if (allzero) {
-    a->silent++;
-    if (a->silent > a->longest) a->longest = a->silent;
-  } else {
-    a->silent = 0;
+  a->total += n;
+  /* The one-pole high-pass y[n] = c (y[n-1] + x[n] - x[n-1]), with
+   * c = 1 / (1 + 2 pi fc / fs): unity gain well above the corner, zero at DC,
+   * and a slow drift is DC to it. One filter per channel, state kept across
+   * every window of the session.
+   *
+   * A core that repeats one sample also repeats it across the window
+   * boundary, so the filter reaches its steady state within a few samples
+   * and the skipped settling costs nothing of the measured part. */
+  double c = 1.0 / (1.0 + 2.0 * 3.14159265358979323846 * HP_CUTOFF_HZ / a->rate);
+  for (size_t i = 0; i < n; i++) {
+    for (int ch = 0; ch < 2; ch++) {
+      double x = (double)buf[i * 2 + ch] / 32768.0;
+      double y = c * (a->hp[ch] + x - a->prev_in[ch]);
+      a->hp[ch] = y;
+      a->prev_in[ch] = x;
+      a->seen++;
+      if (a->seen <= a->settle) continue;
+      a->sum_sq += y * y;
+      a->measured++;
+      a->dc_sum += x;
+      a->dc_samples++;
+      if (y > -SILENCE_FLOOR && y < SILENCE_FLOOR) {
+        a->silent++;
+        if (a->silent > a->longest) a->longest = a->silent;
+      } else {
+        a->silent = 0;
+      }
+    }
   }
 }
 
@@ -1040,8 +1103,9 @@ static int run_main_session(const context_t *ctx, result_t *r) {
       }
     }
     /* The play spec measures audio from the last event's release frame, not
-     * from boot/menu audio. Discard the earlier window at that boundary. */
-    if (i == F) memset(&acc, 0, sizeof(acc));
+     * from boot/menu audio. Discard the earlier window at that boundary; the
+     * new accumulator's settling skip then discards the filter's transient. */
+    if (i == F) audio_acc_start(&acc, ezcore_sample_rate(s));
     drain_audio(s, &acc);
 
     if (!frame_digest(s, all + (size_t)i * 65, &cols[i])) {
@@ -1149,8 +1213,9 @@ static int run_main_session(const context_t *ctx, result_t *r) {
   if (seconds > 0)
     r->unpaced_fps = (double)(frames - 60) / seconds;
 
-  r->audio_samples = acc.samples;
-  r->audio_rms = acc.samples ? sqrt(acc.sum_sq / (double)acc.samples) : 0.0;
+  r->audio_samples = acc.total;
+  r->audio_rms = acc.measured ? sqrt(acc.sum_sq / (double)acc.measured) : 0.0;
+  r->audio_dc = acc.dc_samples ? acc.dc_sum / (double)acc.dc_samples : 0.0;
   r->audio_silent = acc.longest;
 
   /* Checkpoints: frame 0, every 60th frame, both sides of every input event,
@@ -1981,8 +2046,9 @@ static void print_result(FILE *o, const result_t *r) {
     fputc('}', o);
   }
   fprintf(o, "\n  ],\n  \"audio\": {\"total_samples\": %llu, \"rms\": %.8f, "
-              "\"longest_silent_run\": %d},\n",
-          (unsigned long long)r->audio_samples, r->audio_rms, r->audio_silent);
+              "\"dc_offset\": %.8f, \"longest_silent_run\": %d},\n",
+          (unsigned long long)r->audio_samples, r->audio_rms, r->audio_dc,
+          r->audio_silent);
   fprintf(o, "  \"speed\": {\"unpaced_fps\": %.3f, \"realtime_ratio\": %.4f},\n",
           r->unpaced_fps, r->realtime_ratio);
   fputs("  \"save_state\": {\"verdict\": ", o);
