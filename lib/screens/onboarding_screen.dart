@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../brand/brand_mark.dart';
+import '../services/gamepad.dart';
 import '../state/app_state.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
@@ -228,6 +229,17 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 
   Widget _controller(bool wide) {
+    // Say only what is true: a pad that is connected gets its own name; with
+    // none, list what does work instead of claiming a controller.
+    final pad = GamepadService.shared.connectedPad;
+    final title = pad == null || pad.isEmpty
+        ? 'Ready when you are'
+        : '$pad connected';
+    final body = pad == null || pad.isEmpty
+        ? 'Keys, mouse, touch and a controller all work in ezCORE, '
+              'whenever you reach for one.'
+        : 'Everything in ezCORE works from here. A mouse, keyboard or touch '
+              'screen works too, whenever you reach for one.';
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -261,18 +273,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           ),
         ),
         SizedBox(height: wide ? 34 : 28),
-        Text(
-          'Controller connected',
-          textAlign: TextAlign.center,
-          style: _titleStyle(wide),
-        ),
+        Text(title, textAlign: TextAlign.center, style: _titleStyle(wide)),
         SizedBox(height: wide ? 16 : 12),
         ConstrainedBox(
           constraints: BoxConstraints(maxWidth: wide ? 620 : 340),
           child: Text(
-            'Ready when you are. Everything in ezCORE works from here. '
-            'A mouse, keyboard or touch screen works too, whenever you '
-            'reach for one.',
+            body,
             textAlign: TextAlign.center,
             style: _bodyStyle(wide),
           ),
