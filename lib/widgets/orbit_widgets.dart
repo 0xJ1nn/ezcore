@@ -7,6 +7,7 @@ import '../services/game_art.dart';
 import '../services/system_labels.dart';
 import '../state/input_mode.dart';
 import '../theme/layout.dart';
+import '../theme/symbols.dart';
 import '../theme/tokens.dart';
 import 'orbit_cover.dart';
 import 'space_backdrop.dart';
@@ -243,6 +244,67 @@ class _RailButton extends StatelessWidget {
 }
 
 // ---- Buttons ----
+
+/// A page's way back: an arrow that is a full 48 px touch target with a
+/// spoken label, drawn small enough to sit in a header row. Pages pushed on
+/// top of another (cheats, core options, memory search, sections of Settings,
+/// first run) put it first, so touch, mouse, keys and pad all find the same
+/// exit.
+class OrbitBackButton extends StatelessWidget {
+  const OrbitBackButton({
+    super.key,
+    required this.onPressed,
+    this.label = 'Back',
+    this.tone = Tokens.text,
+  });
+
+  final VoidCallback? onPressed;
+  final String label;
+  final Color tone;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: label,
+      child: Tooltip(
+        message: label,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(Tokens.radiusPill),
+            onTap: onPressed,
+            child: Container(
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              decoration: BoxDecoration(
+                color: Tokens.text.withValues(alpha: 0.05),
+                borderRadius: BorderRadius.circular(Tokens.radiusPill),
+                border: Tokens.ringBorder,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Symbols.arrowBack, size: 20, color: tone),
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: Tokens.body(
+                      size: 14,
+                      weight: FontWeight.w600,
+                      color: tone,
+                      height: null,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class OrbitPrimary extends StatelessWidget {
   const OrbitPrimary({

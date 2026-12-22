@@ -63,6 +63,10 @@ class _CheatsScreenState extends State<CheatsScreen> {
 
   AppState get state => widget.state;
 
+  void _back() {
+    if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+  }
+
   late final CheatLibrary _library = widget.cheatLibrary ?? CheatLibrary();
 
   @override
@@ -224,6 +228,10 @@ class _CheatsScreenState extends State<CheatsScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // Every pushable page needs a visible way back on touch; the header
+        // carries it next to the eyebrow so a thumb does not hunt for it.
+        OrbitBackButton(onPressed: _back, label: 'Back to library'),
+        const SizedBox(height: 10),
         Text(
           'CHEATS · ${systemLabel(game.system).toUpperCase()}',
           style: Tokens.display(
@@ -1026,8 +1034,15 @@ class _CheatRowState extends State<_CheatRow>
               child: AnimatedContainer(
                 duration: Tokens.fastDur,
                 curve: Tokens.ease,
-                height: 80,
-                padding: EdgeInsets.symmetric(horizontal: 24 * widget.scale),
+                // 80 is the design's row; it grows with the text size so a
+                // wrapped name or reason is never squeezed out.
+                constraints: BoxConstraints(
+                  minHeight: 80,
+                ),
+                padding: EdgeInsets.symmetric(
+                  horizontal: 24 * widget.scale,
+                  vertical: 12,
+                ),
                 decoration: BoxDecoration(
                   // Opaque blend so the focus halo's spread shadows (which
                   // Flutter paints beneath the box, unlike CSS) cannot show
@@ -1057,19 +1072,19 @@ class _CheatRowState extends State<_CheatRow>
                         children: [
                           Text(
                             widget.cheat.desc,
-                            maxLines: 1,
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: Tokens.body(
                               size: 17 * widget.scale,
                               weight: FontWeight.w700,
-                              height: 1,
+                              height: 1.2,
                               color: Colors.white,
                             ),
                           ),
                           const SizedBox(height: 7),
                           Text(
                             description,
-                            maxLines: 1,
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: Tokens.body(
                               size: 13.5 * widget.scale,
@@ -1313,6 +1328,7 @@ class _CheatButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(Tokens.radiusPrimary),
         onTap: onPressed,
         child: Container(
+          constraints: const BoxConstraints(minHeight: 48),
           height: 52 * scale,
           padding: EdgeInsets.symmetric(horizontal: 20 * scale),
           decoration: decoration,
