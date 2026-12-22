@@ -57,6 +57,9 @@ const Set<String> kKnownManifestFields = <String>{
   'save_carry_over',
   // The core's own data folders for the system dir (core system data, data only).
   'system_data',
+  // The BIOS and firmware files the core looks for: where each goes, whether
+  // it is needed, and the checksum its documentation publishes (data only).
+  'system_files',
 };
 
 /// Result of validating a core package directory.

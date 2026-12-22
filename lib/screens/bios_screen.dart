@@ -160,15 +160,15 @@ class _BiosScreenState extends State<BiosScreen> {
                         style: Tokens.body(size: 12, color: Tokens.warn),
                       ),
                     ),
-                  for (final id in ids) _coreCard(_reports[id]!),
+                  for (final id in ids)
+                    _coreCard(_reports[id]!, focused: id == widget.focusCoreId),
                 ],
               ),
       ),
     );
   }
 
-  Widget _coreCard(BiosReport report) {
-    final focused = report.coreId == widget.focusCoreId;
+  Widget _coreCard(BiosReport report, {required bool focused}) {
     return Container(
       key: Key('bios-core-${report.coreId}'),
       margin: const EdgeInsets.only(bottom: 16),
