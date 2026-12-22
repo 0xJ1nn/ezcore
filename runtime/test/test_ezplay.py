@@ -732,6 +732,28 @@ class EzplayTest(unittest.TestCase):
         self.assertGreater(battery["bytes"], 0)
         self.assertEqual(result["checks"]["battery_save_roundtrip"], "PASS")
 
+    def test_battery_failure_names_that_nothing_was_kept(self):
+        """A route with no save must say so, and must not claim a mismatch.
+
+        The empty save folder is the same whether the core never saved or
+        saved where the frontend does not persist; the result names the
+        first case instead of "save memory differs", which would send a
+        reader looking for a restore bug that is not there.
+        """
+        self.assertTrue(ezplay_bin().is_file(), f"build ezplay first: {ezplay_bin()}")
+        core = build_dir() / f"libsynth_file_save_input_libretro{lib_suffix()}"
+        self.assertTrue(core.is_file(), f"build the file-save core first: {core}")
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            (tmp / "save").mkdir()
+            proc = self._run_battery(core, self._no_input_spec(tmp), tmp / "save",
+                                     tmp / "system")
+        result = json.loads(proc.stdout)
+        battery = result["battery_save"]
+        self.assertEqual(battery["verdict"], "FAIL")
+        self.assertEqual(battery["reason"],
+                         "the core wrote no save file this route could keep")
+
     def test_watara_sv_content_is_accepted(self):
         """Supervision cartridges use .sv; the manifest lists it as supported."""
         self.assertTrue(ezplay_bin().is_file(), f"build ezplay first: {ezplay_bin()}")
