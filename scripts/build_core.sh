@@ -315,8 +315,8 @@ build_advancebit() {
                 -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY
                 -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY
                 -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY)
-      export PKG_CONFIG_LIBDIR="$(mktemp -d)"
-      trap 'rm -rf "$PKG_CONFIG_LIBDIR"' EXIT
+      win_tmp
+      export PKG_CONFIG_LIBDIR="$WIN_TMP"
     fi
   fi
   # iOS: the libretro target is the only one this recipe stages, and it must
@@ -456,23 +456,58 @@ win_case_shim() {
   echo "$shim"
 }
 
+# Creates the one empty scratch directory a run needs and names it in WIN_TMP;
+# the EXIT trap at the bottom removes it. Call it as a plain command: in a
+# $(...) subshell the name would be lost and the directory left behind.
+WIN_TMP=""
+win_tmp() {
+  [ -n "$WIN_TMP" ] || WIN_TMP="$(mktemp -d "${TMPDIR:-/tmp}/ezcore-win.XXXXXX")"
+}
+
+# Common CMake settings for a Windows x64 cross build of a CMake core. Sets
+# the global win_cmake variable (the caller appends its own options):
+#   - CMAKE_SYSTEM_NAME=Windows, so a Linux host configures a PE target;
+#   - the MinGW compilers by name, because the recipe CC is the shared-link
+#     wrapper (`bash <script>`), which CMake cannot probe;
+#   - find probes rooted at the MinGW sysroot, with an empty pkg-config
+#     search path (win_tmp, removed by the one EXIT trap), so this host's
+#     headers and libraries are never picked.
+# The caller sets `local -x LDFLAGS` / `CXXFLAGS` for its own build: both are
+# inherited by sub-makes and must not leak into the next core of a tier build.
+win_cmake() {
+  local cc="$REAL_CC" cxx="$REAL_CXX"
+  # CMake needs a Windows path it can stat; cygpath only exists in a Windows shell.
+  if command -v cygpath >/dev/null 2>&1; then
+    cc="$(cygpath -w "$REAL_CC")"
+    cxx="$(cygpath -w "$REAL_CXX")"
+  fi
+  win_cmake="-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCMAKE_C_COMPILER=$cc -DCMAKE_CXX_COMPILER=$cxx"
+  if command -v x86_64-w64-mingw32-windres >/dev/null 2>&1; then
+    win_cmake="$win_cmake -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres"
+  fi
+  if [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ]; then
+    local mingw_root
+    mingw_root="$(cd "$(dirname "$(command -v x86_64-w64-mingw32-gcc)")/.." && pwd)/x86_64-w64-mingw32"
+    win_cmake="$win_cmake -DCMAKE_FIND_ROOT_PATH=$mingw_root -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY"
+    win_tmp
+    export PKG_CONFIG_LIBDIR="$WIN_TMP"
+  fi
+}
+
 # FFmpeg static libraries for a MinGW Windows x64 link, built from the FFmpeg
-# source the ppsspp tree already carries (a submodule) with the feature lists
-# its own linux_x86-64.sh asks for. The tree's prebuilt Windows import
-# libraries are MSVC archives, which lld cannot link against the MinGW
-# runtime. Out-of-tree, into a prefix outside any core checkout: core_reset
-# cleans the checkout, the reuse survives. Returns 2 when the source tree has
-# no FFmpeg (submodules not fetched).
+# source the ppsspp tree carries (a submodule) with the feature lists its own
+# linux_x86-64.sh asks for. The prebuilt Windows import libraries are MSVC
+# archives, which lld cannot link against the MinGW runtime. Out of tree, in a
+# prefix keyed by the FFmpeg commit, so a pin change never reuses old
+# libraries. Returns 2 when the tree has no FFmpeg source.
 build_ppsspp_ffmpeg_mingw() { # ffmpeg-src-dir prefix
   local src="$1" prefix="$2"
   [ -f "$src/configure" ] || return 2
-  # Already built: the prefix holds one core's worth of static libraries, and
-  # a rebuild would only re-run configure over them.
   [ -f "$prefix/lib/libavcodec.a" ] && return 0
   local jobs="${JOBS:-4}"
   mkdir -p "$prefix/build"
   (
-    cd "$prefix/build"
+    cd "$prefix/build" &&
     "$src/configure" --prefix="$prefix" --arch=x86_64 --target-os=mingw32 \
       --cross-prefix=x86_64-w64-mingw32- --enable-cross-compile \
       --cc="$REAL_CC" --cxx="$REAL_CXX" \
@@ -501,8 +536,8 @@ build_ppsspp_ffmpeg_mingw() { # ffmpeg-src-dir prefix
       --enable-parser=mpegvideo --enable-parser=aac \
       --enable-parser=aac_latm --enable-parser=mpegaudio \
       --enable-protocol=file --enable-pic --disable-yasm \
-      --extra-cflags="-D__STDC_CONSTANT_MACROS -O2"
-    make -j"$jobs"
+      --extra-cflags="-D__STDC_CONSTANT_MACROS -O2" &&
+    make -j"$jobs" &&
     make install
   )
 }
@@ -649,13 +684,16 @@ PY
     shim="$(win_case_shim)"
     # The prebuilt FFmpeg import libraries the libretro Windows branch names
     # are MSVC archives, which lld cannot link against the MinGW runtime, so
-    # FFmpeg is built for MinGW from the tree's own FFmpeg source instead (once
-    # per prefix; the configure/make is a no-op when nothing changed) and the
-    # branch's FFMPEGINCFLAGS/FFMPEGLDFLAGS point at it. A tree without that
-    # submodule keeps the old empty flags: the link then fails on the FFmpeg
-    # symbols instead of silently building a core without media decoding.
-    local ffprefix="$HOME/.cache/ezcore-work/ffmpeg-win/ppsspp"
-    local ffsrc="$SRC_DIR/ppsspp/ffmpeg"
+    # FFmpeg is built for MinGW from the tree's own source and the branch's
+    # FFMPEGINCFLAGS/FFMPEGLDFLAGS point at it. The prefix is keyed by the
+    # FFmpeg commit, so a pin change rebuilds. A tree without that submodule
+    # keeps the old empty flags: the link then fails on the FFmpeg symbols
+    # instead of silently building a core without media decoding.
+    local ffcommit ffprefix ffsrc
+    ffprefix="$HOME/.cache/ezcore-work/ffmpeg-win/ppsspp"
+    ffsrc="$SRC_DIR/ppsspp/ffmpeg"
+    ffcommit="$(git -C "$ffsrc" rev-parse --short=12 HEAD 2>/dev/null || echo nogit)"
+    ffprefix="$ffprefix-$ffcommit"
     local ffargs=() ffld="" ffinc=""
     if [ -f "$ffsrc/configure" ] && build_ppsspp_ffmpeg_mingw "$ffsrc" "$ffprefix"; then
       ffinc="-I$ffprefix/include"
@@ -663,12 +701,12 @@ PY
     fi
     # MinGW's import libraries the libretro win32 branch does not name:
     # version.lib for Common/OSVersion.cpp (the #pragma comment is MSVC-only)
-    # and iphlpapi.lib for miniupnpc's adapter discovery. Exported, not a make
-    # argument: a command-line LDFLAGS would replace the makefile's own
-    # -shared link line, while an environment value is only the starting point
-    # the makefile appends to (it is placed after the objects, so the import
-    # libraries resolve in order).
-    export LDFLAGS="${LDFLAGS:-} -lversion -liphlpapi"
+    # and iphlpapi.lib for miniupnpc's adapter discovery. In the environment,
+    # not as a make argument: a command-line LDFLAGS would replace the
+    # makefile's own -shared link line, while an environment value is only the
+    # starting point the makefile appends to. `local -x` keeps it out of the
+    # next core of a tier build.
+    local -x LDFLAGS="${LDFLAGS:-} -lversion -liphlpapi"
     # zstd's x86-64 Huffman asm is GAS source that the win32 branch of
     # Makefile.common never assembles, but huf_decompress.c still selects the
     # asm loop whenever __GNUC__ and _WIN32 are both defined (clang is GCC-like,
@@ -700,7 +738,7 @@ build_nesbyte() {
   # makefile's own $(SHARED).
   local extra=()
   if [ "$PLATFORM" = android ]; then
-    export LDFLAGS="${LDFLAGS:-} -static-libstdc++"
+    local -x LDFLAGS="${LDFLAGS:-} -static-libstdc++"
     extra=(LDFLAGS="$LDFLAGS")
   fi
   core_make "$SRC_DIR/Mesen/Libretro" ${extra[@]+"${extra[@]}"}
@@ -798,7 +836,7 @@ build_cardcon() {
     # the core free of a libc++_shared.so dependency nothing provides. In the
     # linker flags rather than on the make command line, which would replace
     # this makefile's own $(SHARED) (an executable link, missing _start).
-    export LDFLAGS="${LDFLAGS:-} -static-libstdc++"
+    local -x LDFLAGS="${LDFLAGS:-} -static-libstdc++"
   fi
   # shellcheck disable=SC2086
   core_make "$SRC_DIR/beetle-pce" $extra
@@ -912,54 +950,25 @@ build_dreamarc() {
   if [ "$PLATFORM" = ios ]; then
     # Without CMAKE_SYSTEM_NAME CMake uses the host macOS SDK and produces a
     # MACOS dylib that the App Store rejects.
-    export CFLAGS="-DIOS -DHAVE_OPENGLES3"
-    export CXXFLAGS="-DIOS -DHAVE_OPENGLES3"
+    local -x CFLAGS="-DIOS -DHAVE_OPENGLES3"
+    local -x CXXFLAGS="-DIOS -DHAVE_OPENGLES3"
     extra="-DIOS=ON -DUSE_GLES=ON -DUSE_VULKAN=OFF -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=$IOSSDK -DCMAKE_OSX_DEPLOYMENT_TARGET=$IOS_MINOS -DCMAKE_OSX_ARCHITECTURES=arm64"
     rm -rf "$SRC_DIR/flycast/build-$PLATFORM-$ARCH"
   fi
   if [ "$PLATFORM" = windows ]; then
-    # CMAKE_SYSTEM_NAME makes the target Windows even on a Linux host (where
-    # CMake would otherwise configure a Linux build with the host compiler
-    # and its libzip type-size probes). The compiler is named explicitly
-    # because this recipe's CC is the shared-link wrapper (`bash <script>`),
-    # which CMake cannot use as an executable.
-    local cc="$REAL_CC" cxx="$REAL_CXX"
-    # CMake needs a Windows path it can stat; only a Windows shell has
-    # cygpath at all (a Linux cross build passes the POSIX paths through).
-    if command -v cygpath >/dev/null 2>&1; then
-      cc="$(cygpath -w "$REAL_CC")"
-      cxx="$(cygpath -w "$REAL_CXX")"
-    fi
-    extra="-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCMAKE_C_COMPILER=$cc -DCMAKE_CXX_COMPILER=$cxx"
-    if command -v x86_64-w64-mingw32-windres >/dev/null 2>&1; then
-      extra="$extra -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres"
-    fi
-    # A fresh configure: a build directory configured for another target
-    # keeps its cached compiler and never re-probes.
     rm -rf "$SRC_DIR/flycast/build-$PLATFORM-$ARCH"
+    win_cmake
+    extra="$win_cmake"
     if [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ]; then
-      # The find root is the MinGW sysroot next to the cross compiler, so
-      # the probes cannot pick this Linux host's headers and libraries, and
-      # pkg-config answers for the target too.
-      local mingw_root
-      mingw_root="$(cd "$(dirname "$(command -v x86_64-w64-mingw32-gcc)")/.." && pwd)/x86_64-w64-mingw32"
-      extra="$extra -DCMAKE_FIND_ROOT_PATH=$mingw_root -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY"
       # OpenMP is dropped: llvm-mingw ships libomp only as a DLL import
-      # library, and the core links -static, so -lomp cannot resolve. The
-      # win32 link then also loses the -lpthread that flycast adds inside its
-      # OpenMP branch, while asio still calls pthread_* (MinGW's winpthreads
-      # header is in the sysroot): name it in the trailing standard libraries
-      # so it comes after the objects, and -static picks libwinpthread.a.
+      # library, and the core links -static. That also drops the -lpthread
+      # flycast adds inside its OpenMP branch, while asio still calls
+      # pthread_*: name winpthreads in the trailing standard libraries.
       extra="$extra -DUSE_OPENMP=OFF -DCMAKE_CXX_STANDARD_LIBRARIES=-lpthread"
-      # The core's own link line is a plain CMake shared link, so it does not
-      # pass through the win-wrappers/cc that makes every other Windows core
-      # -static: without this the DLL imports libc++.dll, libunwind.dll and
-      # libwinpthread-1.dll, which nothing ships for Windows. CMake seeds the
-      # shared-linker flags from the LDFLAGS environment, and flycast appends
-      # -Wl,--no-undefined to that value rather than replacing it.
-      export LDFLAGS="${LDFLAGS:-} -static"
-      export PKG_CONFIG_LIBDIR="$(mktemp -d)"
-      trap 'rm -rf "$PKG_CONFIG_LIBDIR"' EXIT
+      # The link is a plain CMake shared link, not the win-wrappers/cc every
+      # make core goes through; -static keeps libc++/libunwind out of the DLL.
+      # LDFLAGS is inherited by sub-makes, so it stays local to this function.
+      local -x LDFLAGS="${LDFLAGS:-} -static"
     fi
   fi
   # shellcheck disable=SC2086
@@ -972,6 +981,16 @@ build_dreamarc() {
 build_pointclick() {
   clone https://github.com/scummvm/scummvm.git "$SRC_DIR/scummvm"
   core_reset "$SRC_DIR/scummvm"
+  # The libretro port maps setjmp/longjmp to clang's builtins on MinGW for the
+  # GRIM engine, but those take void**, not the jmp_buf clang declares: the
+  # workaround was written for GCC. Keep it only for a GCC compiler.
+  # Idempotent; restored by core_reset.
+  if [ "$PLATFORM" = windows ] && [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ]; then
+    local pdefs="$SRC_DIR/scummvm/backends/platform/libretro/include/portdefs.h"
+    if grep -q '^#if defined __MINGW64__ || defined __MINGW32__$' "$pdefs" 2>/dev/null; then
+      sed -i.bak 's/^#if defined __MINGW64__ || defined __MINGW32__$/#if (defined __MINGW64__ || defined __MINGW32__) \&\& !defined __clang__/' "$pdefs" && rm -f "$pdefs.bak"
+    fi
+  fi
   # Linux libretro build: Makefile.common:344 generates shared_modules.mk by
   # sed-blanking the `-include engines/engines.mk` line, but that line is
   # wrapped in ifeq/endif — the blanking orphans the `endif`, so make fails
@@ -1102,7 +1121,7 @@ build_powercube() {
   # pipe2 exists on our iOS 15 deployment target.
   if [ "$PLATFORM" = ios ]; then
     # iOS forbids Mach exception ports; Dolphin's sigaction path avoids them.
-    export CFLAGS="-Wno-error=unguarded-availability-new -DUSE_SIGACTION_ON_APPLE -DTARGET_OS_IPHONE=1 -march=armv8-a+crc+aes+sha2"
+    local -x CFLAGS="-Wno-error=unguarded-availability-new -DUSE_SIGACTION_ON_APPLE -DTARGET_OS_IPHONE=1 -march=armv8-a+crc+aes+sha2"
     # With the sigaction path the Mach thread-state macros are unused; skip
     # their definition block so a generic (JIT-less) build does not trip the
     # "Unsupported architecture" error or reference JitArm64 symbols.
@@ -1115,7 +1134,7 @@ needle = "#if defined(__APPLE__)\n#include <TargetConditionals.h>"
 if needle in s:
     open(p, "w").write(s.replace(needle, "#if defined(__APPLE__) && !defined(USE_SIGACTION_ON_APPLE)\n#include <TargetConditionals.h>", 1))
 PY
-    export CXXFLAGS="$CFLAGS"
+    local -x CXXFLAGS="$CFLAGS"
     extra="-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_SYSTEM_PROCESSOR=arm64 -DENABLE_GENERIC=ON -DCMAKE_OSX_SYSROOT=$IOSSDK -DCMAKE_OSX_DEPLOYMENT_TARGET=$IOS_MINOS -DCMAKE_OSX_ARCHITECTURES=arm64"
     # The CURL CMake probe enables pipe2, but the SDK availability annotation
     # is enforced as an error after our warning override. Use plain pipe() on
@@ -1156,59 +1175,22 @@ PY
     extra="-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DCMAKE_SYSTEM_PROCESSOR=aarch64 -DCMAKE_CXX_FLAGS=-iquote$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH/shim"
   fi
   if [ "$PLATFORM" = windows ]; then
-    # CMAKE_SYSTEM_NAME makes the target Windows even on a Linux host. The
-    # compiler is named explicitly: this recipe's CC is the shared-link
-    # wrapper (`bash <script>`), which CMake runs but whose compiler probe
-    # leaves CMAKE_SIZEOF_VOID_P empty, and Dolphin then refuses the
-    # platform as "x86_64 with -byte pointers".
-    local cc="$REAL_CC" cxx="$REAL_CXX"
-    # CMake needs a Windows path it can stat; only a Windows shell has
-    # cygpath at all (a Linux cross build passes the POSIX paths through).
-    if command -v cygpath >/dev/null 2>&1; then
-      cc="$(cygpath -w "$REAL_CC")"
-      cxx="$(cygpath -w "$REAL_CXX")"
-    fi
-    extra="-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCMAKE_C_COMPILER=$cc -DCMAKE_CXX_COMPILER=$cxx"
-    if command -v x86_64-w64-mingw32-windres >/dev/null 2>&1; then
-      extra="$extra -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres"
-    fi
-    # A fresh configure: a build directory configured for another target
-    # keeps its cached compiler and never re-probes.
+    # A fresh configure: a build directory configured for another target keeps
+    # its cached compiler and never re-probes.
     rm -rf "$SRC_DIR/dolphin-libretro/build-$PLATFORM-$ARCH"
+    win_cmake
+    extra="$win_cmake"
     if [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ]; then
-      # The find root is the MinGW sysroot next to the cross compiler, so
-      # the probes cannot pick this Linux host's headers and libraries, and
-      # pkg-config answers for the target too.
-      local mingw_root
-      mingw_root="$(cd "$(dirname "$(command -v x86_64-w64-mingw32-gcc)")/.." && pwd)/x86_64-w64-mingw32"
-      extra="$extra -DCMAKE_FIND_ROOT_PATH=$mingw_root -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY"
-      # The D3D backend (compiled for a Windows target) initialises a
-      # D3D11_BOX with expressions of a wider type than its UINT fields;
-      # MSVC and GCC accept it, clang makes list narrowing an error by
-      # default. Keep the code, downgrade the diagnostic.
-      # The MinGW winsock2.h declares its functions __declspec(dllimport), and
-      # clang refuses the address of a dllimport function as a constant
-      # expression (Dolphin's Socket.cpp stores &WSAGetLastError in a
-      # constexpr pointer). MSVC and GCC accept it. An empty
-      # WINSOCK_API_LINKAGE keeps the declarations plain, and MinGW's
-      # auto-import links the calls anyway (checked by running a probe exe
-      # under Wine).
-      # -fexceptions is on for every C++ translation unit: the build passes
-      # -fno-exceptions globally, but Externals/watcher propagates
-      # -fexceptions to whoever links it (common), and clang tags libc++
-      # inline symbols differently with exceptions off ([abi:nn...] vs
-      # [abi:ne...]), so InputCommon's Common::LoadPNG reference did not
-      # match Common's definition (undefined symbol at link). GCC mangles
-      # the same either way, which is why only a clang cross build sees it.
-      # A compiler launcher appends the flag after all others (a launcher
-      # file, not an executable bit: a Windows checkout has none).
-      # Through the environment: CMake seeds CMAKE_CXX_FLAGS from CXXFLAGS
-      # with the value kept whole, while $extra is word-split and the flags
-      # contain a space.
-      export CXXFLAGS="${CXXFLAGS:-} -Wno-c++11-narrowing -DWINSOCK_API_LINKAGE="
+      # The D3D backend's narrowing initialisers are an error for clang only.
+      # The MinGW winsock2.h dllimport declarations cannot have their address
+      # in a constexpr pointer (Socket.cpp) for clang; an empty
+      # WINSOCK_API_LINKAGE keeps them plain and auto-import still links.
+      # -fexceptions is appended by a launcher after the global
+      # -fno-exceptions: watcher propagates it to common, and clang tags
+      # libc++ inline symbols by that flag, which left Common::LoadPNG
+      # undefined at link.
+      local -x CXXFLAGS="${CXXFLAGS:-} -Wno-c++11-narrowing -DWINSOCK_API_LINKAGE="
       extra="$extra -DCMAKE_CXX_COMPILER_LAUNCHER=bash;$ROOT/scripts/win-wrappers/fexceptions"
-      export PKG_CONFIG_LIBDIR="$(mktemp -d)"
-      trap 'rm -rf "$PKG_CONFIG_LIBDIR"' EXIT
     fi
   fi
   # shellcheck disable=SC2086
@@ -1316,55 +1298,24 @@ build_dualvu() {
     ioscmake="-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY"
   fi
   if [ "$PLATFORM" = windows ]; then
-    # CMAKE_SYSTEM_NAME makes the target Windows on a Linux host too, and the
-    # compilers are named explicitly: this recipe's CC is the shared-link
-    # wrapper (`bash <script>`), which CMake can run but cannot probe, so
-    # CMAKE_SIZEOF_VOID_P stayed empty and the vendored libzip/zlib type-size
-    # checks failed. A fresh configure: a build directory configured for
-    # another target keeps its cached compiler.
+    # A fresh configure: a build directory configured for another target keeps
+    # its cached compiler. The vendored libzip/zlib type-size checks also need
+    # a compiler CMake can probe.
     rm -rf "$SRC_DIR/play/build-libretro"
-    local cc="$REAL_CC" cxx="$REAL_CXX"
-    # CMake needs a Windows path it can stat; only a Windows shell has
-    # cygpath at all (a Linux cross build passes the POSIX paths through).
-    if command -v cygpath >/dev/null 2>&1; then
-      cc="$(cygpath -w "$REAL_CC")"
-      cxx="$(cygpath -w "$REAL_CXX")"
-    fi
-    ioscmake="-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCMAKE_C_COMPILER=$cc -DCMAKE_CXX_COMPILER=$cxx"
-    if command -v x86_64-w64-mingw32-windres >/dev/null 2>&1; then
-      ioscmake="$ioscmake -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres"
-    fi
+    win_cmake
+    ioscmake="$win_cmake"
     if [ "${EZCORE_WINDOWS_CROSS:-0}" = 1 ]; then
-      # The find root is the MinGW sysroot next to the cross compiler, so
-      # the probes cannot pick this Linux host's headers and libraries
-      # (ICU among them), and pkg-config answers for the target too.
-      local mingw_root
-      mingw_root="$(cd "$(dirname "$(command -v x86_64-w64-mingw32-gcc)")/.." && pwd)/x86_64-w64-mingw32"
-      ioscmake="$ioscmake -DCMAKE_FIND_ROOT_PATH=$mingw_root -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY"
-      # Framework includes <Windows.h> and <Wincrypt.h> with capitals, which
-      # only resolve on a case-insensitive filesystem; the shim directory
-      # holds lowercase-including one-liners. winapifamily.h is pre-included:
-      # PathUtils.cpp tests WINAPI_FAMILY_ONE_PARTITION before including
-      # shlobj.h (the only header that pulls it in here), which works on MSVC
-      # because windows.h already defines it. Through the environment:
-      # CMake seeds CMAKE_CXX_FLAGS from CXXFLAGS with the value kept whole,
-      # while $ioscmake is word-split and the flags contain spaces.
-      export CXXFLAGS="${CXXFLAGS:-} -I$(win_case_shim) -include winapifamily.h"
-      # Play!'s Dependencies Header.cmake appends MSVC-only /EHsc /MP to
-      # CMAKE_CXX_FLAGS whenever the target is Windows, whatever the
-      # compiler; the launcher drops them (a launcher file, not an
-      # executable bit: a Windows checkout has none).
+      # Framework includes <Windows.h>, <Wincrypt.h> and <WinInet.h> with
+      # capitals (lowercase on disk here), and PathUtils.cpp tests
+      # WINAPI_FAMILY_ONE_PARTITION before the header that defines it.
+      local -x CXXFLAGS="${CXXFLAGS:-} -I$(win_case_shim) -include winapifamily.h"
+      # Play!'s Dependencies module appends MSVC-only /EHsc /MP to every
+      # Windows build; launchers drop them, on the compile and the link line.
       ioscmake="$ioscmake -DCMAKE_CXX_COMPILER_LAUNCHER=bash;$ROOT/scripts/win-wrappers/msvc-flags"
-      # The flags also reach the link line, which a compiler launcher does
-      # not wrap.
       ioscmake="$ioscmake -DCMAKE_CXX_LINKER_LAUNCHER=bash;$ROOT/scripts/win-wrappers/msvc-flags"
-      # The core's link line is a plain CMake shared link (not the
-      # win-wrappers/cc every make core goes through), so without this the
-      # DLL imports libc++.dll and libunwind.dll, which nothing ships for
-      # Windows. CMake seeds the linker flags from LDFLAGS.
-      export LDFLAGS="${LDFLAGS:-} -static"
-      export PKG_CONFIG_LIBDIR="$(mktemp -d)"
-      trap 'rm -rf "$PKG_CONFIG_LIBDIR"' EXIT
+      # The link is a plain CMake shared link, not the win-wrappers/cc every
+      # make core goes through; -static keeps libc++/libunwind out of the DLL.
+      local -x LDFLAGS="${LDFLAGS:-} -static"
     fi
   fi
   # shellcheck disable=SC2086
@@ -1456,7 +1407,7 @@ build_zigzag() {
   # core free of a libc++_shared.so dependency nothing provides. The
   # makefile passes LDFLAGS to its C++ link, so the flag goes there rather
   # than on the make command line, which would replace its own link rule.
-  [ "$PLATFORM" = android ] && export LDFLAGS="${LDFLAGS:-} -static-libstdc++"
+  [ "$PLATFORM" = android ] && local -x LDFLAGS="${LDFLAGS:-} -static-libstdc++"
   # The library version is embedded from `git rev-parse --short HEAD`, which
   # makes two builds of one commit differ when the checkout's HEAD moves; the
   # pinned commit is passed instead so the artifact describes the source.
@@ -1484,6 +1435,8 @@ TIER_ANDROID="pocketbit advancebit nesbyte joystick cardcon realmode pointclick"
 TIER_IOS="pocketbit nesbyte joystick cardcon realmode pointclick"
 # Desktop (linux/windows native): everything shippable.
 TIER_DESKTOP="pocketbit advancebit nesbyte joystick cardcon twinsh pointclick realmode geometry1 rcp64 dualscreen portcomp dreamarc powercube"
+
+trap '[ -z "$WIN_TMP" ] || rm -rf "$WIN_TMP"' EXIT
 
 cmd="${1:-}"
 case "$PLATFORM" in
