@@ -32,9 +32,11 @@
 #if defined(_WIN32)
 #include <direct.h>
 #include <io.h>
+#include <psapi.h>
 #define MAKE_DIR(p) _mkdir(p)
 #define FILE_EXISTS(p) (_access(p, 0) == 0)
 #else
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #define MAKE_DIR(p) mkdir(p, 0755)
@@ -73,6 +75,24 @@ static ezcore_session *run_session(const char *core, const char *savedir,
   }
   for (int i = 0; i < frames; i++) ezcore_run_frame(s);
   return s;
+}
+
+/* Peak resident memory in KiB, 0 where the platform cannot say. */
+static long long peak_rss_kb(void) {
+#if defined(_WIN32)
+  PROCESS_MEMORY_COUNTERS counters;
+  if (GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters)))
+    return (long long)counters.PeakWorkingSetSize / 1024;
+  return 0;
+#else
+  struct rusage usage;
+  if (getrusage(RUSAGE_SELF, &usage) != 0) return 0;
+  long long value = (long long)usage.ru_maxrss;
+#if defined(__APPLE__) || defined(__FreeBSD__)
+  value /= 1024; /* bytes there, KiB on Linux */
+#endif
+  return value;
+#endif
 }
 
 /* Writes exactly len bytes, 0 on success. */
@@ -405,6 +425,80 @@ int main(int argc, char **argv) {
   }
   printf("ok: a symbolic link in the save folder is not kept\n");
 #endif
+
+  /* 9. A big save: two files of 8256 KiB (a PlayStation 2 memory card is
+   * 8 MiB plus its spare area) are kept whole, and keeping them costs no
+   * more memory than the files themselves -- the archive holds one copy of
+   * the bytes, never a second. The files are written by this check, so they
+   * are its own; the fixture's save rides along. */
+  {
+    enum { BIG_FILE = 8650752, BIG_COUNT = 2 };
+    unsigned char *big = malloc(BIG_FILE);
+    if (!big) {
+      fprintf(stderr, "FAIL: out of memory for the big-save check\n");
+      return 1;
+    }
+    char big_dir[1200];
+    snprintf(big_dir, sizeof(big_dir), "%s/big", game_dir);
+    MAKE_DIR(big_dir);
+    for (int k = 0; k < BIG_COUNT; k++) {
+      for (int i = 0; i < BIG_FILE; i++) big[i] = (unsigned char)(i * 7 + k * 31);
+      char big_path[1300];
+      snprintf(big_path, sizeof(big_path), "%s/card-%d.bin", big_dir, k);
+      if (write_bytes(big_path, big, BIG_FILE) != 0) {
+        free(big);
+        fprintf(stderr, "FAIL: cannot write %s\n", big_path);
+        return 1;
+      }
+    }
+    free(big);
+    /* A session packs the folder (16.5 MiB of files), the folder is wiped,
+     * and the next session restores it before its first frame. */
+    s = run_session(core, savedir, content, 1);
+    if (!s) return 1;
+    ezcore_unload(s);
+    long long before_peak_kb = peak_rss_kb();
+    if (remove_tree(game_dir) != 0) {
+      fprintf(stderr, "FAIL: cannot remove %s\n", game_dir);
+      return 1;
+    }
+    s = run_session(core, savedir, content, 1);
+    if (!s) return 1;
+    ezcore_unload(s);
+    long long after_peak_kb = peak_rss_kb();
+    for (int k = 0; k < BIG_COUNT; k++) {
+      char big_path[1300];
+      snprintf(big_path, sizeof(big_path), "%s/card-%d.bin", big_dir, k);
+      FILE *bf = fopen(big_path, "rb");
+      if (!bf) {
+        fprintf(stderr, "FAIL: the big save file %d was not restored\n", k);
+        return 1;
+      }
+      unsigned char *check = malloc(BIG_FILE);
+      bool same = check && fread(check, 1, BIG_FILE, bf) == BIG_FILE &&
+                  fgetc(bf) == EOF;
+      fclose(bf);
+      for (int i = 0; same && i < BIG_FILE; i++)
+        if (check[i] != (unsigned char)(i * 7 + k * 31)) same = false;
+      free(check);
+      if (!same) {
+        fprintf(stderr, "FAIL: the big save file %d came back changed\n", k);
+        return 1;
+      }
+    }
+    /* The peak resident size is a high-water mark, so the difference is what
+     * packing and restoring the files cost at most. Allow the files' own size
+     * plus 8 MiB of allocator slack: a second full copy would exceed that. */
+    long long delta = after_peak_kb - before_peak_kb;
+    long long allowed_kb = (long long)BIG_FILE * BIG_COUNT / 1024 + 8192;
+    if (delta > allowed_kb) {
+      fprintf(stderr,
+              "FAIL: keeping the big save raised peak memory by %lld KiB, "
+              "more than the %lld KiB the files allow\n", delta, allowed_kb);
+      return 1;
+    }
+    printf("ok: two 8256 KiB save files survive a restart (peak +%lld KiB)\n", delta);
+  }
 
   printf("PASS\n");
   return 0;

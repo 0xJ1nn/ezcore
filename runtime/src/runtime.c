@@ -682,7 +682,11 @@ static void ezcore_battery_write(const char *path, const unsigned char *data,
  * end is ignored whole: a damaged archive must never leave a half save.
  */
 
-#define EZCORE_SAVE_ARCHIVE_MAX (16u * 1024u * 1024u)
+/* Two PlayStation 2 memory cards (8 MiB each) plus their spare areas are
+ * more than 16 MiB, and a PSP memory stick holds many saves, so the archive
+ * ceiling is 64 MiB. It bounds what an archive can hold, not what is held in
+ * memory: members are read and written one at a time. */
+#define EZCORE_SAVE_ARCHIVE_MAX (64u * 1024u * 1024u)
 /* A save folder is not a file system, but a memory card is a tree: Dolphin
  * keeps its configuration, caches, logs and the memory card under one user
  * folder, and a PSP memory stick holds many SAVEDATA folders. The ceiling
@@ -773,10 +777,11 @@ static bool valid_member_name(const char *name) {
  * larger than the ceiling, or trailing bytes after the last member -- an
  * archive this function did not write is not one to trust with a save.
  *
- * An archive written here ends with an explicit end record, so a tail cut
- * short is refused instead of being read as a clean end (which would restore
- * a save missing its last member, or none at all). An archive from before the
- * end record simply ends after its last member, and that is still accepted. */
+ * An archive written here ends with an explicit end record, and the reader
+ * requires it: a tail cut short is then refused instead of being read as a
+ * clean end (which would restore a save missing its last member, or none at
+ * all). The format has never been in a release, so no player holds an
+ * archive without the end record. */
 static bool read_archive(const char *archive, save_member *out, unsigned *count) {
   FILE *f = ezcore_fopen(archive, "rb");
   if (!f) return false;
@@ -788,9 +793,7 @@ static bool read_archive(const char *archive, save_member *out, unsigned *count)
     if (!read_u32(f, &name_len)) {
       /* An archive must end with its end record: a tail cut exactly at a
        * member boundary is otherwise indistinguishable from a whole save.
-       * A file written before the end record existed is refused, which
-       * loses nothing -- the core's save folder still holds the files, and
-       * the next unload rewrites the archive. */
+       * Nothing older is ever read: the format has not been released. */
       ok = false;
       break;
     }
