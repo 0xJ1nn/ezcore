@@ -912,6 +912,24 @@ add_test(NAME core_dirs COMMAND test_dirs
          $<TARGET_FILE:synth_write_dirs_libretro>
          ${CMAKE_BINARY_DIR}/core_dirs_work)
 
+# A core asks for every directory call and writes into each answer. The test
+# runs it from an empty working directory with relative folders and with none,
+# and fails if anything appears there or if an answer is relative.
+add_library(synth_dirs_libretro SHARED test/synth_core/synth_dirs_core.c)
+target_include_directories(synth_dirs_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_dirs_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+add_executable(test_core_folders test/test_core_folders.c)
+target_include_directories(test_core_folders PRIVATE include)
+target_link_libraries(test_core_folders PRIVATE ezcore_runtime)
+add_dependencies(test_core_folders synth_dirs_libretro)
+add_test(NAME core_folders COMMAND test_core_folders
+         $<TARGET_FILE:synth_dirs_libretro>
+         ${CMAKE_BINARY_DIR}/core_folders_work)
+
 # Save-state contract: the quirks a core declares come back with only the
 # flags this host can honour kept, and the savestate context is answered.
 add_executable(test_savestate_contract test/test_savestate_contract.c)
