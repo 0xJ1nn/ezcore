@@ -1,0 +1,39 @@
+diff --git i/include/AlignedAlloc.h w/include/AlignedAlloc.h
+index f5dfa9d..9374368 100644
+--- i/include/AlignedAlloc.h
++++ w/include/AlignedAlloc.h
+@@ -1,6 +1,6 @@
+ #pragma once
+ 
+-#ifdef _MSC_VER
++#if defined(_MSC_VER) || defined(_WIN32)
+ #include <malloc.h>
+ #include <Windows.h>
+ #else
+@@ -13,7 +13,7 @@
+ FRAMEWORK_MAYBE_UNUSED
+ static size_t framework_getpagesize()
+ {
+-#if defined(_MSC_VER)
++#if defined(_MSC_VER) || defined(_WIN32)
+ 	SYSTEM_INFO si;
+ 	GetSystemInfo(&si);
+ 	return si.dwPageSize;
+@@ -25,7 +25,7 @@ static size_t framework_getpagesize()
+ FRAMEWORK_MAYBE_UNUSED
+ static void* framework_aligned_alloc(size_t allocSize, size_t alignment)
+ {
+-#if defined(_MSC_VER)
++#if defined(_MSC_VER) || defined(_WIN32)
+ 	return _aligned_malloc(allocSize, alignment);
+ #elif defined(__ANDROID__) || defined(__APPLE__) || defined(__FreeBSD__) || defined(__linux__) || defined(__EMSCRIPTEN__)
+ 	void* result = nullptr;
+@@ -42,7 +42,7 @@ static void* framework_aligned_alloc(size_t allocSize, size_t alignment)
+ FRAMEWORK_MAYBE_UNUSED
+ static void framework_aligned_free(void* ptr)
+ {
+-#if defined(_MSC_VER)
++#if defined(_MSC_VER) || defined(_WIN32)
+ 	_aligned_free(ptr);
+ #else
+ 	free(ptr);

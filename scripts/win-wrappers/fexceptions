@@ -1,0 +1,9 @@
+#!/bin/sh
+# CMAKE_CXX_COMPILER_LAUNCHER for the MinGW cross build of Dolphin.
+# Dolphin passes -fno-exceptions globally, but Externals/watcher propagates
+# -fexceptions to whoever links it (common), and clang tags libc++ inline
+# symbols differently with exceptions off ([abi:nn...] vs [abi:ne...]), so
+# common's definition and inputcommon's reference of the same template did
+# not match. Appending the flag here runs after every other flag, so every
+# translation unit is compiled with exceptions on.
+exec "$@" -fexceptions

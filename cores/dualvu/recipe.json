@@ -33,7 +33,8 @@
   "outputs": {
     "android-arm64": "build-libretro/Source/ui_libretro/play_libretro_android.so",
     "ios-arm64": "build-libretro/Source/ui_libretro/play_libretro_ios.dylib",
-    "linux-x64": "build-libretro/Source/ui_libretro/play_libretro.so"
+    "linux-x64": "build-libretro/Source/ui_libretro/play_libretro.so",
+    "windows-x64": "play_libretro.dll"
   },
   "patches": [
     {
@@ -53,7 +54,8 @@
   "platforms": [
     "ios-arm64",
     "linux-x64",
-    "android-arm64"
+    "android-arm64",
+    "windows-x64"
   ],
   "schema": 1,
   "sign": {},
@@ -61,7 +63,8 @@
   "strip": {
     "android-arm64": "llvm-strip -g",
     "ios-arm64": "strip -x",
-    "linux-x64": "strip -g"
+    "linux-x64": "strip -g",
+    "windows-x64": "llvm-strip -g"
   },
   "submodules": "recursive",
   "upstream": "https://github.com/jpd002/Play-.git"
