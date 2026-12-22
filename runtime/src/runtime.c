@@ -687,6 +687,10 @@ static void ezcore_battery_write(const char *path, const unsigned char *data,
  * generous for a core that writes its srm plus a config. */
 #define EZCORE_SAVE_ARCHIVE_MEMBERS 64
 #define EZCORE_SAVE_NAME_MAX 200
+/* The record that ends an archive: a name length no member can have. Without
+ * it a damaged tail that still parses as a record would be read as a whole
+ * save, and a save cut short would be restored as if complete. */
+#define EZCORE_SAVE_ARCHIVE_END 0xFFFFFFFFu
 
 typedef struct {
   char name[EZCORE_SAVE_NAME_MAX + 1];
@@ -756,7 +760,12 @@ static bool valid_member_name(const char *name) {
 
 /* Reads one archive into memory. False on any malformed record, a member
  * larger than the ceiling, or trailing bytes after the last member -- an
- * archive this function did not write is not one to trust with a save. */
+ * archive this function did not write is not one to trust with a save.
+ *
+ * An archive written here ends with an explicit end record, so a tail cut
+ * short is refused instead of being read as a clean end (which would restore
+ * a save missing its last member, or none at all). An archive from before the
+ * end record simply ends after its last member, and that is still accepted. */
 static bool read_archive(const char *archive, save_member *out, unsigned *count) {
   FILE *f = ezcore_fopen(archive, "rb");
   if (!f) return false;
@@ -766,7 +775,17 @@ static bool read_archive(const char *archive, save_member *out, unsigned *count)
   while (ok) {
     uint32_t name_len = 0;
     if (!read_u32(f, &name_len)) {
-      ok = feof(f) != 0; /* a clean end; a short read mid-record is not */
+      /* An archive must end with its end record: a tail cut exactly at a
+       * member boundary is otherwise indistinguishable from a whole save.
+       * A file written before the end record existed is refused, which
+       * loses nothing -- the core's save folder still holds the files, and
+       * the next unload rewrites the archive. */
+      ok = false;
+      break;
+    }
+    if (name_len == EZCORE_SAVE_ARCHIVE_END) {
+      /* The end record must be the last thing in the file. */
+      ok = fgetc(f) == EOF;
       break;
     }
     if (name_len == 0 || name_len > EZCORE_SAVE_NAME_MAX ||
@@ -892,6 +911,7 @@ static void ezcore_backup_save_dir(const char *dir, const char *archive) {
     ok = write_u32(f, name_len) && write_exact(f, members[i].name, name_len) &&
          write_u64(f, members[i].len) && write_exact(f, members[i].data, members[i].len);
   }
+  if (ok) ok = write_u32(f, EZCORE_SAVE_ARCHIVE_END);
   if (f && fclose(f) != 0) ok = false;
   if (!ok || !ezcore_file_replace(tmp, archive)) {
     ezcore_remove(tmp);

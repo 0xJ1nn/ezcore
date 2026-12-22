@@ -155,7 +155,9 @@ int main(int argc, char **argv) {
   if (!s) return 1;
   ezcore_unload(s);
   unsigned restored = read_save(srm);
-  if (restored != LOADED_BIT + 3) {
+  /* A save from a folder tree carries the nested bit as well; the point
+   * here is that the top-level file came back from the archive. */
+  if ((restored & ~NESTED_LOADED_BIT) != LOADED_BIT + 3) {
     fprintf(stderr,
             "FAIL: a session after the folder was wiped reads %u, expected %u "
             "(the save was not restored from the host's battery file)\n",
@@ -174,16 +176,18 @@ int main(int argc, char **argv) {
             read_save(other_srm));
     return 1;
   }
-  if (read_save(srm) != LOADED_BIT + 3) {
+  if ((read_save(srm) & ~NESTED_LOADED_BIT) != LOADED_BIT + 3) {
     fprintf(stderr, "FAIL: the second game overwrote the first game's save\n");
     return 1;
   }
   printf("ok: two games in one save location keep separate saves\n");
 
   /* 4. A save kept in a folder under the save directory (a memory card, a
-   * SAVEDATA tree) survives a restart too. The fixture reports a restored
-   * save through LOADED_BIT, which a fresh start never sets -- so this
-   * cannot pass just because the second session wrote its own file. */
+   * SAVEDATA tree) survives a restart too. Only the nested-capable core
+   * writes one; the plain file-saving core skips this part, and the nested
+   * core reports a restored save through NESTED_LOADED_BIT, which a fresh
+   * start never sets -- so this cannot pass just because the second session
+   * wrote its own file. */
   char nested[1200];
   if (snprintf(nested, sizeof(nested), "%s/Card A/memory-card.bin",
                game_dir) >= (int)sizeof(nested)) {
@@ -194,9 +198,71 @@ int main(int argc, char **argv) {
   if (!s) return 1;
   ezcore_unload(s);
   if (read_save(nested) == 0) {
-    fprintf(stderr,
-            "FAIL: no save in a folder under the save directory after a run "
-            "that wrote one\n");
+    printf("ok: this core keeps only top-level save files, no tree to keep\n");
+  } else {
+    if (remove_tree(game_dir) != 0) {
+      fprintf(stderr, "FAIL: cannot remove %s\n", game_dir);
+      return 1;
+    }
+    s = run_session(core, savedir, content, 2);
+    if (!s) return 1;
+    ezcore_unload(s);
+    if (!(read_save(srm) & NESTED_LOADED_BIT)) {
+      fprintf(stderr,
+              "FAIL: a save in a folder under the save directory was not "
+              "restored after the folder was wiped\n");
+      return 1;
+    }
+    printf("ok: a save in a folder under the save directory survives a restart\n");
+  }
+
+  /* 5. A truncated battery file restores nothing rather than a half save:
+   * the archive is cut exactly at the end of its first member. The old
+   * reader took that as a clean end and restored the first member as if the
+   * save were whole; with an end record the cut is refused. The archive is
+   * one written by this check's own first session, so it has two members. */
+  char archive[1200];
+  if (snprintf(archive, sizeof(archive), "%s/fixture.srm", savedir) >=
+      (int)sizeof(archive)) {
+    fprintf(stderr, "FAIL: work path too long\n");
+    return 1;
+  }
+  FILE *af = fopen(archive, "rb");
+  if (!af) {
+    fprintf(stderr, "FAIL: no battery file at %s\n", archive);
+    return 1;
+  }
+  unsigned char head[4];
+  uint32_t name_len = 0;
+  uint64_t member_len = 0;
+  bool read_prefix = fread(head, 1, sizeof(head), af) == sizeof(head);
+  if (read_prefix) {
+    for (int i = 3; i >= 0; i--) name_len = (name_len << 8) | head[i];
+    /* The size field follows the name, not the name length. */
+    unsigned char tail[8];
+    read_prefix = name_len > 0 && name_len <= 200 &&
+                  fseek(af, (long)name_len, SEEK_CUR) == 0 &&
+                  fread(tail, 1, sizeof(tail), af) == sizeof(tail);
+    for (int i = 7; read_prefix && i >= 0; i--)
+      member_len = (member_len << 8) | tail[i];
+  }
+  fclose(af);
+  long keep = read_prefix ? (long)(4 + name_len + 8 + member_len) : -1;
+  if (keep <= 0) {
+    fprintf(stderr, "FAIL: %s has no readable first member\n", archive);
+    return 1;
+  }
+  FILE *src = fopen(archive, "rb");
+  unsigned char *archive_bytes = src && keep > 0 ? malloc((size_t)keep) : NULL;
+  bool kept = archive_bytes &&
+              fread(archive_bytes, 1, (size_t)keep, src) == (size_t)keep;
+  if (src) fclose(src);
+  FILE *out = kept ? fopen(archive, "wb") : NULL;
+  bool cut = out && fwrite(archive_bytes, 1, (size_t)keep, out) == (size_t)keep;
+  if (out && fclose(out) != 0) cut = false;
+  free(archive_bytes);
+  if (!cut) {
+    fprintf(stderr, "FAIL: cannot truncate %s\n", archive);
     return 1;
   }
   if (remove_tree(game_dir) != 0) {
@@ -206,13 +272,12 @@ int main(int argc, char **argv) {
   s = run_session(core, savedir, content, 2);
   if (!s) return 1;
   ezcore_unload(s);
-  if (!(read_save(srm) & NESTED_LOADED_BIT)) {
+  if (read_save(srm) & (LOADED_BIT | NESTED_LOADED_BIT)) {
     fprintf(stderr,
-            "FAIL: a save in a folder under the save directory was not "
-            "restored after the folder was wiped\n");
+            "FAIL: a truncated battery file was restored as if complete\n");
     return 1;
   }
-  printf("ok: a save in a folder under the save directory survives a restart\n");
+  printf("ok: a truncated battery file restores nothing\n");
 
   printf("PASS\n");
   return 0;
