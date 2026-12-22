@@ -166,4 +166,35 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     state.dispose();
   });
+
+  testWidgets('an empty scan says so instead of showing a 0-game review',
+      (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final state = await stateWithFolder(tester);
+    await tester.pumpWidget(MaterialApp(
+      home: ImportScreen(
+        state: state,
+        scanFixture: const ImportScanFixture(root: '~/Empty', results: []),
+      ),
+    ));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('import-source-watched')));
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await tester.pumpAndSettle();
+
+    // Nothing found: stay on Choose, say the folder was empty and offer
+    // another one, rather than a Review step with nothing to review.
+    expect(find.text('Here’s what I found'), findsNothing);
+    expect(find.text('No games found in this folder.'), findsOneWidget);
+    expect(find.text('Choose another folder'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox());
+    state.dispose();
+  });
 }

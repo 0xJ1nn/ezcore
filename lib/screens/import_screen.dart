@@ -92,8 +92,15 @@ class _ImportScreenState extends State<ImportScreen>
 
   /// Scanned results waiting for the progress animation to finish.
   List<ImportResult> _pending = [];
+
+  /// Results the running scan has produced so far, so the counter and the
+  /// file log move while the scan runs instead of jumping at the end.
+  List<ImportResult> _live = [];
   String? _scanError;
   bool _scanDone = false;
+
+  /// The last scan found nothing to review; the source step says so.
+  bool _emptyScan = false;
 
   String? rescanSummary;
   String? folderNote;
@@ -215,7 +222,9 @@ class _ImportScreenState extends State<ImportScreen>
       error = null;
       _scanError = null;
       _scanDone = false;
+      _emptyScan = false;
       _pending = [];
+      _live = [];
       results = [];
       _step = _Step.scan;
       _scanInputs = normalized;
@@ -231,6 +240,7 @@ class _ImportScreenState extends State<ImportScreen>
       // the sweep on screen (a long scan); otherwise the normal wait for the
       // progress bar still applies.
       _pending = fixture.results;
+      _live = fixture.results;
       _scanDone = !fixture.hold;
       if (fixture.pct == null) _progress.forward(from: 0);
       _maybeLeaveScan();
@@ -248,6 +258,7 @@ class _ImportScreenState extends State<ImportScreen>
     }
     if (!mounted || generation != _generation) return;
     _pending = scanned ?? [];
+    _live = _pending;
     _scanError = failure?.toString();
     _scanDone = true;
     _maybeLeaveScan();
@@ -265,20 +276,28 @@ class _ImportScreenState extends State<ImportScreen>
     if (state.ezcoreRomsFolder != null) {
       toScan = await state.copyGamesIntoRomsFolder(inputs);
     }
+    // The screen's counter and log follow the scan as it runs; the scan
+    // itself is the only source of these rows, so nothing is invented.
+    void live(ImportResult r) {
+      if (!mounted) return;
+      setState(() => _live = [..._live, r]);
+    }
+
     for (final input in toScan) {
       if (await File(input).exists()) {
-        scanned.add(
-          await importer.importFile(
-            File(input).absolute.path,
-            knownShas: known,
-            catalog: catalog,
-          ),
+        final one = await importer.importFile(
+          File(input).absolute.path,
+          knownShas: known,
+          catalog: catalog,
         );
+        scanned.add(one);
+        live(one);
       } else if (await Directory(input).exists()) {
         final scan = await importer.scanDirectory(
           Directory(input).absolute.path,
           knownShas: known,
           catalog: catalog,
+          onResult: live,
         );
         if (scan.manifestError != null) throw StateError(scan.manifestError!);
         scanned.addAll(scan.results);
@@ -312,6 +331,20 @@ class _ImportScreenState extends State<ImportScreen>
         _step = _Step.source;
         error = failure;
         results = [];
+      });
+      _stopAnimation();
+      return;
+    }
+    // A scan that found nothing has nothing to review: say the folder was
+    // empty and offer another one instead of a Review page of zero rows.
+    final found = _pending.where((r) => _kindOf(r) != _FileKind.notGame);
+    if (found.isEmpty) {
+      setState(() {
+        busy = false;
+        _step = _Step.source;
+        results = [];
+        error = null;
+        _emptyScan = true;
       });
       _stopAnimation();
       return;
@@ -795,6 +828,26 @@ class _ImportScreenState extends State<ImportScreen>
             style: Tokens.body(size: 14, color: Tokens.dangerText),
           ),
         ],
+        if (_emptyScan && error == null) ...[
+          const SizedBox(height: 18),
+          Text(
+            'No games found in this folder.',
+            key: const Key('import-empty-scan'),
+            style: Tokens.body(size: 14, color: Tokens.muted),
+          ),
+          const SizedBox(height: 12),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 320),
+            child: _OrbitAction(
+              key: const Key('import-empty-choose-another'),
+              label: 'Choose another folder',
+              primary: false,
+              compact: phone,
+              enabled: !busy,
+              onTap: _pickFolder,
+            ),
+          ),
+        ],
         if (folderNote != null) ...[
           const SizedBox(height: 18),
           Text(folderNote!, style: Tokens.body(size: 14, color: Tokens.ok)),
@@ -859,7 +912,7 @@ class _ImportScreenState extends State<ImportScreen>
       builder: (context, _) {
         final pct =
             _fixturePct ?? (_progress.isCompleted ? 1.0 : _progress.value * 0.96);
-        final done = _pending;
+        final done = _live;
         final found = done
             .where((r) => _kindOf(r) != _FileKind.notGame)
             .length;

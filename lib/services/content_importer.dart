@@ -192,12 +192,16 @@ class ContentImporter {
   /// Returns an [ImportScan] listing each file's outcome. Does not mutate
   /// the library — the caller decides which results to accept.
   ///
+  /// [onResult] is called for each file as it is checked, so a screen can
+  /// show the count and the log while the scan is still running.
+  ///
   /// Skips hidden directories, caches, SDKs, and other non-ROM dirs
   /// (see [shouldSkipDir]) to keep the scan fast.
   Future<ImportScan> scanDirectory(
     String dirPath, {
     required Set<String> knownShas,
     required Map<String, CoreManifest> catalog,
+    void Function(ImportResult)? onResult,
   }) async {
     final dir = Directory(dirPath);
     if (!dir.existsSync()) {
@@ -208,7 +212,7 @@ class ContentImporter {
     }
 
     final results = <ImportResult>[];
-    await _scanRecursive(dir, knownShas, catalog, results);
+    await _scanRecursive(dir, knownShas, catalog, results, onResult);
     return ImportScan(results: results);
   }
 
@@ -218,12 +222,13 @@ class ContentImporter {
     Set<String> knownShas,
     Map<String, CoreManifest> catalog,
     List<ImportResult> results,
+    void Function(ImportResult)? onResult,
   ) async {
     for (final entity in dir.listSync(followLinks: false)) {
       if (entity is Directory) {
         final dirName = entity.path.split(RegExp(r'[\\/]')).last;
         if (shouldSkipDir(dirName)) continue;
-        await _scanRecursive(entity, knownShas, catalog, results);
+        await _scanRecursive(entity, knownShas, catalog, results, onResult);
       } else if (entity is File) {
         final result = await importFile(
           entity.path,
@@ -231,6 +236,7 @@ class ContentImporter {
           catalog: catalog,
         );
         results.add(result);
+        onResult?.call(result);
         // A file accepted in this pass becomes "known" so a second copy
         // of the same content (same directory or a sibling folder in the
         // same scan) is reported as a duplicate instead of imported

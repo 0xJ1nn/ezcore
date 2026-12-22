@@ -368,6 +368,24 @@ void main() {
       );
       expect(result.importedCount, 0);
     });
+
+    test('reports each file as it is checked', () async {
+      final gbaFile = await createFakeRom(tmpDir, 'game', 'gba');
+      hashVerifier._hashes[gbaFile.path] = 'hash1';
+      await File('${tmpDir.path}/readme.txt').writeAsString('readme');
+
+      final seen = <String>[];
+      final result = await importer.scanDirectory(
+        tmpDir.path,
+        knownShas: {},
+        catalog: _catalog(),
+        onResult: (r) => seen.add(r.filePath),
+      );
+      // The callback is how the screen's counter moves during the scan:
+      // one row per file, in scan order, and the same rows in the result.
+      expect(seen.length, 2);
+      expect(seen, result.results.map((r) => r.filePath).toList());
+    });
   });
 
   group('system-aware identification', () {
