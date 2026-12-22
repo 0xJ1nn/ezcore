@@ -472,7 +472,7 @@ typedef struct {
    * reproducible, and nothing it shows counts as a reaction. */
   bool reacted;
   int first_difference_frame;   /* -1 when there was none */
-  int colours_at_difference;
+  int colours_at_difference;    /* the most colours on any frame that differs */
   const char *control;          /* "PASS", "not reproducible" or "error" */
   const char *control_reason;
 } event_result;
@@ -1232,9 +1232,8 @@ static int run_main_session(const context_t *ctx, result_t *r) {
       const char *m = all + (size_t)i * 65, *c = control + (size_t)i * 65;
       if (!m[0] || !c[0]) continue;
       if (strcmp(m, c) != 0) {
-        er->first_difference_frame = i;
-        er->colours_at_difference = cols[i];
-        break;
+        if (er->first_difference_frame < 0) er->first_difference_frame = i;
+        if (cols[i] > er->colours_at_difference) er->colours_at_difference = cols[i];
       }
     }
     er->reacted = er->first_difference_frame >= 0;
@@ -1880,8 +1879,9 @@ static int check_save_cycles(const context_t *ctx, result_t *r) {
 }
 
 static void compute_verdicts(const spec_t *sp, result_t *r) {
-  /* Every event must react, and the frame before the press and the first
-   * frame that differs must both clear the colour floor. An event a control
+  /* Every event must react, and the frame before the press and at least one
+   * frame that differs must clear the colour floor: a press may start with a
+   * fade, but it has to lead to a real picture. An event a control
    * run could not judge (not reproducible, or the run failed) is not a pass. */
   bool video = true;
   for (int i = 0; i < r->nevents; i++) {
@@ -1966,13 +1966,15 @@ static void print_result(FILE *o, const result_t *r) {
   for (int i = 0; i < r->nevents; i++) {
     fprintf(o, "%s\n    {\"at\": %d, \"hold\": %d, \"port\": %d, \"changed\": %s, "
                "\"colours_before\": %d, \"colours_after\": %d, "
-               "\"reacted\": %s, \"first_difference_frame\": %d, \"control\": ",
+               "\"reacted\": %s, \"first_difference_frame\": %d, "
+               "\"colours_at_difference\": %d, \"control\": ",
             i ? "," : "", r->events[i].at, r->events[i].hold,
             r->events[i].port,
             r->events[i].changed ? "true" : "false",
             r->events[i].colours_before, r->events[i].colours_after,
             r->events[i].reacted ? "true" : "false",
-            r->events[i].first_difference_frame);
+            r->events[i].first_difference_frame,
+            r->events[i].colours_at_difference);
     jout_string(o, r->events[i].control ? r->events[i].control : "error");
     fputs(", \"control_reason\": ", o);
     jout_string(o, r->events[i].control_reason ? r->events[i].control_reason : "");
