@@ -30,7 +30,7 @@
  *       The level ramps from zero to full scale over five seconds: a
  *       slow drift, which is inaudible but carries real power.
  *   EZCORE_PLAY_AUDIO_RAMP_TONE
- *       The same ramp with a 100 Hz tone on top: audible.
+ *       The same ramp with a 440 Hz tone on top: audible.
  *
  * The picture of the input variants encodes its frame counter, so any two
  * frames differ; the tone variants run at 44100 Hz stereo, 60 fps.
@@ -54,6 +54,9 @@
 #define SAMPLE_RATE 44100.0
 #define AUDIO_FRAMES_PER_RUN 735 /* 44100 / 60 */
 #define LATE_FRAMES 5
+/* The tone the "real sound" variants carry, and its level. */
+#define TONE_HZ 440.0
+#define TONE_LEVEL 0.25
 
 static retro_environment_t env_cb;
 static retro_video_refresh_t video_cb;
@@ -190,11 +193,8 @@ void retro_run(void) {
             double pos = g_phase;
             v += pos < total ? pos / total : 1.0;
 #endif
-#if defined(EZCORE_PLAY_AUDIO_DC_TONE)
-            v += 0.25 * sin(g_phase * 2.0 * M_PI * 440.0 / SAMPLE_RATE);
-#endif
-#if defined(EZCORE_PLAY_AUDIO_RAMP_TONE)
-            v += 0.25 * sin(g_phase * 2.0 * M_PI * 100.0 / SAMPLE_RATE);
+#if defined(EZCORE_PLAY_AUDIO_DC_TONE) || defined(EZCORE_PLAY_AUDIO_RAMP_TONE)
+            v += TONE_LEVEL * sin(g_phase * 2.0 * M_PI * TONE_HZ / SAMPLE_RATE);
 #endif
             if (v > 1.0) v = 1.0;
             if (v < -1.0) v = -1.0;
