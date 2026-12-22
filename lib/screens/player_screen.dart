@@ -3173,60 +3173,69 @@ class _PlayerHud extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(compact ? 16 : 12),
-          child: BackdropFilter(
-            filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-            child: Container(
-              height: compact ? 32 : 40,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(
-                color: const Color(0xFF0F2029),
-                borderRadius: BorderRadius.circular(compact ? 16 : 12),
-                border: Border.all(color: const Color(0xFF26343D)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (compact)
-                    const Icon(
-                      Symbols.pause,
-                      size: 14,
-                      color: Tokens.text,
-                      fill: 0,
-                    )
-                  else
-                    Container(
-                      constraints: const BoxConstraints(minWidth: 26),
-                      height: 26,
-                      padding: const EdgeInsets.symmetric(horizontal: 7),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF232F39),
-                        borderRadius: BorderRadius.circular(13),
-                      ),
-                      child: Text(
-                        glyph,
-                        style: Tokens.display(
-                          size: 13,
-                          weight: FontWeight.w600,
-                          ls: 0,
+        // The drawn chip is 32 or 40 high; the hit area keeps the plate's
+        // measured height and grows to a 48 px touch target around it, so a
+        // thumb can hit it without hunting for the exact pill.
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Center(
+            heightFactor: 1,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(compact ? 16 : 12),
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                child: Container(
+                  height: compact ? 32 : 40,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0F2029),
+                    borderRadius: BorderRadius.circular(compact ? 16 : 12),
+                    border: Border.all(color: const Color(0xFF26343D)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (compact)
+                        const Icon(
+                          Symbols.pause,
+                          size: 14,
+                          color: Tokens.text,
+                          fill: 0,
+                        )
+                      else
+                        Container(
+                          constraints: const BoxConstraints(minWidth: 26),
+                          height: 26,
+                          padding: const EdgeInsets.symmetric(horizontal: 7),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF232F39),
+                            borderRadius: BorderRadius.circular(13),
+                          ),
+                          child: Text(
+                            glyph,
+                            style: Tokens.display(
+                              size: 13,
+                              weight: FontWeight.w600,
+                              ls: 0,
+                              color: Colors.white,
+                              height: 1,
+                            ),
+                          ),
+                        ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Menu',
+                        style: Tokens.body(
+                          size: compact ? 13 : 15,
+                          weight: compact ? FontWeight.w600 : FontWeight.w500,
                           color: Colors.white,
-                          height: 1,
+                          height: null,
                         ),
                       ),
-                    ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Menu',
-                    style: Tokens.body(
-                      size: compact ? 13 : 15,
-                      weight: compact ? FontWeight.w600 : FontWeight.w500,
-                      color: Colors.white,
-                      height: null,
-                    ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
