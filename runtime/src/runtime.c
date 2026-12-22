@@ -683,10 +683,16 @@ static void ezcore_battery_write(const char *path, const unsigned char *data,
  */
 
 #define EZCORE_SAVE_ARCHIVE_MAX (16u * 1024u * 1024u)
-/* One archive holds a save folder, not a file system: 64 members is already
- * generous for a core that writes its srm plus a config. */
-#define EZCORE_SAVE_ARCHIVE_MEMBERS 64
+/* A save folder is not a file system, but a memory card is a tree: Dolphin
+ * keeps its configuration, caches, logs and the memory card under one user
+ * folder, and a PSP memory stick holds many SAVEDATA folders. The ceiling
+ * fits those and stays bounded, because the archive is read back into
+ * memory. */
+#define EZCORE_SAVE_ARCHIVE_MEMBERS 512
 #define EZCORE_SAVE_NAME_MAX 200
+/* How deep a member path may go: a save tree is a folder or two under the
+ * save directory, never a file system. Bounds the walk and the restore. */
+#define EZCORE_SAVE_PATH_DEPTH 8
 /* The record that ends an archive: a name length no member can have. Without
  * it a damaged tail that still parses as a record would be read as a whole
  * save, and a save cut short would be restored as if complete. */
@@ -741,16 +747,21 @@ static void free_members(save_member *m, unsigned count) {
 }
 
 /* A member name is a path relative to the save folder: no absolute path, no
- * backslash, no "." or ".." component, no empty component. Anything else
+ * backslash, no ":" (a drive or stream name on Windows, which would turn
+ * "a:b" into a different file), no "." or ".." component, no empty
+ * component, and at most EZCORE_SAVE_PATH_DEPTH components. Anything else
  * could write outside the folder the archive is restored into. */
 static bool valid_member_name(const char *name) {
-  if (!name[0] || name[0] == '/' || strchr(name, '\\')) return false;
+  if (!name[0] || name[0] == '/' || strchr(name, '\\') || strchr(name, ':'))
+    return false;
   const char *p = name;
+  unsigned depth = 0;
   while (*p) {
     const char *end = strchr(p, '/');
     size_t len = end ? (size_t)(end - p) : strlen(p);
     if (len == 0 || (len == 1 && p[0] == '.') ||
-        (len == 2 && p[0] == '.' && p[1] == '.'))
+        (len == 2 && p[0] == '.' && p[1] == '.') ||
+        ++depth > EZCORE_SAVE_PATH_DEPTH)
       return false;
     if (!end) break;
     p = end + 1;
@@ -823,17 +834,35 @@ static bool read_archive(const char *archive, save_member *out, unsigned *count)
   return n > 0;
 }
 
+/* A file that is regenerated rather than saved: a log or a cache. Dolphin
+ * writes its shader pipeline caches and its log under the same per-game save
+ * folder as the memory card (User/Cache/Shaders, User/Cache, User/Logs,
+ * seen in a GameCube run), and a cache that grows can push the real save
+ * over the archive ceiling. Losing a cache costs one slow boot; losing the
+ * save costs the game. */
+static bool is_regenerable(const char *name, size_t name_len) {
+  static const char *const suffixes[] = {".log", ".cache"};
+  for (size_t i = 0; i < sizeof(suffixes) / sizeof(suffixes[0]); i++) {
+    size_t len = strlen(suffixes[i]);
+    if (name_len > len && !strncmp(name + name_len - len, suffixes[i], len))
+      return true;
+  }
+  return false;
+}
+
 /* Every regular file in `dir` and its sub-folders becomes one member, named
  * by its path relative to `dir` with '/' separators. A core's save is often a
  * tree, not one file -- a GameCube memory card lives in <save>/User/GC/EUR/
  * Card A, a PSP save in <save>/PSP/SAVEDATA/<game> -- so keeping only the top
  * level would drop most of the save. Skips the temporary names this code
- * itself uses and anything whose name could not be written back safely.
- * Returns false when the folder is missing, holds no file, or a file cannot
- * be read; the caller then leaves the previous archive in place. */
+ * itself uses, symbolic links (the iterator reports them as neither file nor
+ * folder), folders deeper than EZCORE_SAVE_PATH_DEPTH, and anything whose
+ * name could not be written back safely. Returns false when the folder is
+ * missing, holds no file, or a file cannot be read or be kept; the caller
+ * then leaves the previous archive in place. */
 static bool collect_members_dir(const char *root, const char *dir,
-                                save_member *out, unsigned *count,
-                                uint64_t *total) {
+                                unsigned depth, save_member *out,
+                                unsigned *count, uint64_t *total) {
   ezcore_dir_iter *it = ezcore_dir_open(dir);
   if (!it) return false;
   bool ok = true;
@@ -844,22 +873,36 @@ static bool collect_members_dir(const char *root, const char *dir,
     char path[1200];
     ezcore_path_join(path, sizeof(path), dir, name);
     if (is_dir) {
-      ok = collect_members_dir(root, path, out, count, total);
+      if (depth >= EZCORE_SAVE_PATH_DEPTH) {
+        /* One deep folder is skipped, not the whole save: what sits above
+         * it is still kept, and the line says what was left out. */
+        emit_log(2, "[ezcore] save folder is deeper than %d levels, not kept: %s\n",
+                 EZCORE_SAVE_PATH_DEPTH, path);
+        continue;
+      }
+      ok = collect_members_dir(root, path, depth + 1, out, count, total);
       continue;
     }
+    if (!size) continue;  /* not a regular file (a link, a socket) */
     /* The member name is the path below the root, which is what restore
      * joins back onto a fresh folder. */
     const char *rel = path + strlen(root);
     if (*rel == '/') rel++;
     size_t name_len = strlen(rel);
-    bool usable = name_len > 0 && name_len <= EZCORE_SAVE_NAME_MAX &&
-                  !strstr(name, ".tmp");
-    if (!usable || *count >= EZCORE_SAVE_ARCHIVE_MEMBERS ||
-        *total + name_len + size + 12 > EZCORE_SAVE_ARCHIVE_MAX) {
-      /* Over the ceiling is not a broken save, but it cannot be kept whole:
-       * stop with what was collected so a partial tree is never written. */
-      if (usable) ok = false;
+    if (name_len == 0 || name_len > EZCORE_SAVE_NAME_MAX ||
+        !valid_member_name(rel) || strstr(name, ".tmp")) {
+      emit_log(2, "[ezcore] save file has a name that cannot be kept: %s\n", path);
       continue;
+    }
+    if (is_regenerable(name, strlen(name))) continue;
+    if (*count >= EZCORE_SAVE_ARCHIVE_MEMBERS ||
+        *total + name_len + size + 12 > EZCORE_SAVE_ARCHIVE_MAX) {
+      /* Not a broken save, but it cannot be kept whole, and a partial one
+       * is worse than none: say so once, in plain words. */
+      emit_log(3, "[ezcore] save is too big to keep (%u files, %llu bytes): %s\n",
+               *count, (unsigned long long)*total, root);
+      ok = false;
+      break;
     }
     FILE *in = ezcore_fopen(path, "rb");
     if (!in) {
@@ -887,7 +930,7 @@ static bool collect_members_dir(const char *root, const char *dir,
 static bool collect_members(const char *dir, save_member *out, unsigned *count) {
   *count = 0;
   uint64_t total = 0;
-  if (!collect_members_dir(dir, dir, out, count, &total)) {
+  if (!collect_members_dir(dir, dir, 0, out, count, &total)) {
     free_members(out, *count);
     *count = 0;
     return false;

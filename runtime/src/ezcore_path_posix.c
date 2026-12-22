@@ -69,9 +69,15 @@ bool ezcore_dir_next(ezcore_dir_iter *it, char *name, size_t name_len,
     char full[1300];
     struct stat st;
     snprintf(full, sizeof(full), "%s/%s", it->dir, ent->d_name);
-    if (stat(full, &st) != 0 || !S_ISREG(st.st_mode)) {
+    /* lstat, not stat: a symbolic link is reported as neither a folder nor
+     * a file, because following one could read or write outside the folder
+     * (a save folder is untrusted input). A caller that only walks regular
+     * files and folders therefore skips links.
+     * is_dir stays false and size stays 0 for a link, a device, a socket. */
+    if (lstat(full, &st) != 0) continue;
+    if (S_ISDIR(st.st_mode)) {
       *is_dir = true;
-    } else {
+    } else if (S_ISREG(st.st_mode)) {
       *size = (unsigned long long)st.st_size;
     }
     return true;

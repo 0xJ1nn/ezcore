@@ -31,10 +31,14 @@
 
 #if defined(_WIN32)
 #include <direct.h>
+#include <io.h>
 #define MAKE_DIR(p) _mkdir(p)
+#define FILE_EXISTS(p) (_access(p, 0) == 0)
 #else
 #include <sys/stat.h>
+#include <unistd.h>
 #define MAKE_DIR(p) mkdir(p, 0755)
+#define FILE_EXISTS(p) (access(p, F_OK) == 0)
 #endif
 
 #include "ezcore_runtime.h"
@@ -69,6 +73,15 @@ static ezcore_session *run_session(const char *core, const char *savedir,
   }
   for (int i = 0; i < frames; i++) ezcore_run_frame(s);
   return s;
+}
+
+/* Writes exactly len bytes, 0 on success. */
+static int write_bytes(const char *path, const unsigned char *data, size_t len) {
+  FILE *f = fopen(path, "wb");
+  if (!f) return 1;
+  bool ok = fwrite(data, 1, len, f) == len;
+  if (fclose(f) != 0) ok = false;
+  return ok ? 0 : 1;
 }
 
 /* The count encoded in the fixture's save, or 0 for a missing file or one
@@ -278,6 +291,120 @@ int main(int argc, char **argv) {
     return 1;
   }
   printf("ok: a truncated battery file restores nothing\n");
+
+  /* 6. Many files: a memory card folder holds far more than the old 64-member
+   * ceiling, and every one of them is part of the save. The fixture's own
+   * file goes first, then 70 filler files a real card would also hold. */
+  s = run_session(core, savedir, content, 5);
+  if (!s) return 1;
+  ezcore_unload(s);
+  for (int i = 0; i < 70; i++) {
+    char filler[1300];
+    if (snprintf(filler, sizeof(filler), "%s/many/entry-%02d.bin", game_dir, i) >=
+        (int)sizeof(filler)) {
+      fprintf(stderr, "FAIL: work path too long\n");
+      return 1;
+    }
+    char folder[1200];
+    snprintf(folder, sizeof(folder), "%s/many", game_dir);
+    MAKE_DIR(folder);
+    if (write_bytes(filler, (const unsigned char *)"card entry", 10) != 0) {
+      fprintf(stderr, "FAIL: cannot write %s\n", filler);
+      return 1;
+    }
+  }
+  s = run_session(core, savedir, content, 1);  /* packs 71 files on unload */
+  if (!s) return 1;
+  ezcore_unload(s);
+  if (remove_tree(game_dir) != 0) {
+    fprintf(stderr, "FAIL: cannot remove %s\n", game_dir);
+    return 1;
+  }
+  s = run_session(core, savedir, content, 2);
+  if (!s) return 1;
+  ezcore_unload(s);
+  char last_filler[1300];
+  snprintf(last_filler, sizeof(last_filler), "%s/many/entry-69.bin", game_dir);
+  if (!(read_save(srm) & LOADED_BIT) || !FILE_EXISTS(last_filler)) {
+    fprintf(stderr,
+            "FAIL: a save folder with more than 64 files was not kept whole\n");
+    return 1;
+  }
+  printf("ok: a save folder with more than 64 files is kept whole\n");
+
+  /* 7. A member name with ':' is never restored: on Windows it is a drive or
+   * stream name, so "card:1" would not be a file inside the save folder. The
+   * archive is written by hand here -- this check owns it -- and the session
+   * after it must not find the file. */
+  char colon_archive[1200], colon_path[1300];
+  if (snprintf(colon_archive, sizeof(colon_archive), "%s/fixture.srm", savedir) >=
+          (int)sizeof(colon_archive) ||
+      snprintf(colon_path, sizeof(colon_path), "%s/card:1", game_dir) >=
+          (int)sizeof(colon_path)) {
+    fprintf(stderr, "FAIL: work path too long\n");
+    return 1;
+  }
+  {
+    const char member[] = "card:1";
+    const char payload[4] = {'E', 'Z', 'F', 'S'};
+    FILE *cf = fopen(colon_archive, "wb");
+    bool wrote = cf != NULL;
+    unsigned char word[4] = {(unsigned char)sizeof(member) - 1, 0, 0, 0};
+    if (wrote) wrote = fwrite(word, 1, 4, cf) == 4;
+    if (wrote) wrote = fwrite(member, 1, 4, cf) == 4;
+    unsigned char size_word[8] = {sizeof(payload), 0, 0, 0, 0, 0, 0, 0};
+    if (wrote) wrote = fwrite(size_word, 1, 8, cf) == 8;
+    if (wrote) wrote = fwrite(payload, 1, sizeof(payload), cf) == sizeof(payload);
+    unsigned char end_word[4] = {0xFF, 0xFF, 0xFF, 0xFF};
+    if (wrote) wrote = fwrite(end_word, 1, 4, cf) == 4;
+    if (cf && fclose(cf) != 0) wrote = false;
+    if (!wrote) {
+      fprintf(stderr, "FAIL: cannot write %s\n", colon_archive);
+      return 1;
+    }
+  }
+  s = run_session(core, savedir, content, 1);
+  if (!s) return 1;
+  ezcore_unload(s);
+  if (FILE_EXISTS(colon_path)) {
+    fprintf(stderr, "FAIL: a member name with ':' was restored\n");
+    return 1;
+  }
+  printf("ok: a member name with ':' is not restored\n");
+
+#if !defined(_WIN32)
+  /* 8. A symbolic link in the save folder is neither kept nor followed: the
+   * file it points at is somebody else's. The iterator reports a link as
+   * neither a file nor a folder, so the walk skips it. */
+  char outside[1200], link_path[1300];
+  if (snprintf(outside, sizeof(outside), "%s/outside.txt", work) >=
+          (int)sizeof(outside) ||
+      snprintf(link_path, sizeof(link_path), "%s/escape", game_dir) >=
+          (int)sizeof(link_path)) {
+    fprintf(stderr, "FAIL: work path too long\n");
+    return 1;
+  }
+  if (write_bytes(outside, (const unsigned char *)"not a save", 10) != 0 ||
+      symlink(outside, link_path) != 0) {
+    fprintf(stderr, "FAIL: cannot make a symbolic link\n");
+    return 1;
+  }
+  s = run_session(core, savedir, content, 3);
+  if (!s) return 1;
+  ezcore_unload(s);
+  if (remove_tree(game_dir) != 0) {
+    fprintf(stderr, "FAIL: cannot remove %s\n", game_dir);
+    return 1;
+  }
+  s = run_session(core, savedir, content, 1);
+  if (!s) return 1;
+  ezcore_unload(s);
+  if (FILE_EXISTS(link_path)) {
+    fprintf(stderr, "FAIL: a symbolic link was kept as a save file\n");
+    return 1;
+  }
+  printf("ok: a symbolic link in the save folder is not kept\n");
+#endif
 
   printf("PASS\n");
   return 0;
