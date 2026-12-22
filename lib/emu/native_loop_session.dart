@@ -52,6 +52,7 @@ class NativeLoopStats {
     this.audioOpen = false,
     this.rotation = 0,
     this.fps = 0,
+    this.shutdownRequested = false,
   });
 
   final int framesRun;
@@ -72,6 +73,11 @@ class NativeLoopStats {
 
   /// The frame rate the loop is pacing at now, following the core's changes.
   final double fps;
+
+  /// The core asked the frontend to end the session (RETRO_ENVIRONMENT_SHUTDOWN
+  /// through the runtime, e.g. ScummVM's main loop returning). The player
+  /// closes the game screen; the loop runs no further frame.
+  final bool shutdownRequested;
 
   @override
   String toString() =>
@@ -335,6 +341,8 @@ final class _LoopStats extends Struct {
   external int rotation;
   @Double()
   external double fps;
+  @Uint32()
+  external int shutdownRequested;
 }
 
 typedef _StartNative = Pointer<Void> Function(
@@ -590,6 +598,7 @@ class FfiNativeLoopBinding implements NativeLoopBinding {
         audioOpen: value.ref.audioOpen != 0,
         rotation: value.ref.rotation,
         fps: value.ref.fps,
+        shutdownRequested: value.ref.shutdownRequested != 0,
       );
     } finally {
       _free(value.cast());

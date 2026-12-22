@@ -394,10 +394,27 @@ void ezcore_run_frame(ezcore_session *s);
 
 Runs one frame of emulation. Calls `retro_run`. The video refresh callback updates the frame buffer, and the audio callback appends to the audio ring.
 
+A core can ask the frontend to end the session: `RETRO_ENVIRONMENT_SHUTDOWN`, which ScummVM sends when its main loop returns. The runtime answers it, and from then on this call does nothing for that session -- the core is never entered again -- until a game is loaded into it anew. Read `ezcore_shutdown_requested` to close the game screen.
+
 **Parameters:**
 - `s` — session pointer
 
 **Thread safety:** Not thread-safe. Call from a single emulation thread.
+
+#### `ezcore_shutdown_requested`
+
+```c
+bool ezcore_shutdown_requested(ezcore_session *s);
+```
+
+Whether the core asked the frontend to shut the session down (`RETRO_ENVIRONMENT_SHUTDOWN`). True once the request was made, false again after a game loads. The host closes the game screen when it turns true; `ezcore_run_frame` already stops running the core, and the native run loop stops counting frames for it.
+
+**Parameters:**
+- `s` — session pointer
+
+**Returns:** `true` after the core's request, `false` before it (and for a NULL session).
+
+**Thread safety:** Safe from any thread; the flag is written on the emulation thread and read by the host.
 
 ---
 
