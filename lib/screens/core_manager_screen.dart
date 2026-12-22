@@ -285,11 +285,14 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
     if (list.isEmpty) {
       return Align(alignment: Alignment.topLeft, child: _emptyMessage(compact));
     }
+    // The card's text block grows with the text size, so its fixed height
+    // follows: at 1.0 it is the design's 236 px, and larger text scales it.
+    final textScale = MediaQuery.textScalerOf(context).scale(1);
     return GridView.builder(
       padding: EdgeInsets.only(bottom: compact ? 8 : 24),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: columns,
-        mainAxisExtent: 236,
+        mainAxisExtent: 236 * (textScale > 1 ? textScale : 1),
         mainAxisSpacing: 16,
         crossAxisSpacing: 16,
       ),
@@ -804,7 +807,7 @@ class _CoreRowState extends State<_CoreRow> {
                           children: [
                             Text(
                               widget.title,
-                              maxLines: 1,
+                              maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: Tokens.body(
                                 size: 17,
@@ -967,18 +970,22 @@ class _CoreCardState extends State<_CoreCard> {
                   left: 18,
                   right: 18,
                   top: 146,
+                  bottom: 14,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.start,
                     children: [
-                      Text(
-                        widget.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Tokens.body(
-                          size: 16,
-                          weight: FontWeight.w700,
-                          color: Colors.white,
-                          height: 1.15,
+                      Flexible(
+                        child: Text(
+                          widget.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: Tokens.body(
+                            size: 16,
+                            weight: FontWeight.w700,
+                            color: Colors.white,
+                            height: 1.15,
+                          ),
                         ),
                       ),
                       const SizedBox(height: 7),
