@@ -82,6 +82,37 @@ static int exists(const char *path) {
   return 1;
 }
 
+/* Removes what an earlier run of this test left in the probe's working
+ * directory. The second pass runs with no folders configured, where the
+ * documented answer IS the working directory made absolute, so the core
+ * writes its probes there and they outlive the run. Without this the next
+ * run's first check ("nothing here") would fail on the previous run's files.
+ * Called before and after the passes; a folder that is not empty is left
+ * alone (rmdir refuses) rather than deleted blindly. */
+static void clean_cwd(const char *dir) {
+  const char *files[] = {"dirprobe-system.txt", "dirprobe-save.txt",
+                         "dirprobe-assets.txt", "dirprobe-core.txt",
+                         "save/dirprobe-content.srm",
+                         "save/dirprobe-content/dirprobe-save.txt"};
+  char path[1400];
+  for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+    snprintf(path, sizeof(path), "%s/%s", dir, files[i]);
+    remove(path);
+  }
+  snprintf(path, sizeof(path), "%s/save/dirprobe-content", dir);
+#if defined(_WIN32)
+  _rmdir(path);
+#else
+  rmdir(path);
+#endif
+  snprintf(path, sizeof(path), "%s/save", dir);
+#if defined(_WIN32)
+  _rmdir(path);
+#else
+  rmdir(path);
+#endif
+}
+
 /* Reads one `key=value` line of the core's answer record. */
 static int recorded(const char *record, const char *key, char *out,
                     size_t out_len) {
@@ -168,6 +199,9 @@ int main(int argc, char **argv) {
   }
 
   int failed = 0;
+  /* Nothing from an earlier run may sit in the working directory when the
+   * first check runs. */
+  clean_cwd(cwd);
   /* Pass 1: relative configured folders. */
   ezcore_set_dirs(rel_sys, rel_save);
   ezcore_session *s = ezcore_load(core, answer, sizeof(answer));
@@ -247,6 +281,10 @@ int main(int argc, char **argv) {
     fprintf(stderr, "FAIL: cannot return to %s\n", was);
     return 1;
   }
+  /* The pass-2 probes are expected in the working directory (that is the
+   * answer when no folder is configured); remove them so the run leaves the
+   * next one a clean directory. */
+  clean_cwd(cwd);
   for (int i = 0; i < 4; i++) {
     answer[0] = '\0';
     if (!recorded(record, keys[i], answer, sizeof(answer))) {
