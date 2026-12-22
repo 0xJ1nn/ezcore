@@ -1279,7 +1279,11 @@ static int run_main_session(const context_t *ctx, result_t *r) {
     }
     /* Frames before the press: the two runs took the same route there, so
      * they must be identical. A blank digest is a frame that could not be
-     * read, which proves nothing either way. */
+     * read, which proves nothing either way.
+     *
+     * The core is asked twice on purpose, so a difference here is the
+     * core's own, not the save folder's: the control session starts on a
+     * private, empty one, the main session on the caller's. */
     int first_mismatch = -1;
     for (int i = 0; i < a && i < frames; i++) {
       const char *m = all + (size_t)i * 65, *c = control + (size_t)i * 65;
@@ -1288,7 +1292,7 @@ static int run_main_session(const context_t *ctx, result_t *r) {
     }
     if (first_mismatch >= 0) {
       er->control = "not reproducible";
-      er->control_reason = "the main run and the control run differ before the press";
+      er->control_reason = "the core rendered different frames from the same input in two runs";
       free(control);
       continue;
     }
