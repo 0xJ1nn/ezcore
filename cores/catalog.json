@@ -186,6 +186,9 @@
       "dc_codebreaker"
     ],
     "cheats_supported": true,
+    "default_options": {
+      "reicast_per_content_vmus": "VMU A1"
+    },
     "delivery": {
       "android": "absent",
       "ios": "bundled",

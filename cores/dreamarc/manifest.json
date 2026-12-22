@@ -29,6 +29,9 @@
     "dc_flash.bin"
   ],
   "notes": "WinCE titles excluded at launch (compat note). Interpreter on iOS — flagged slow.",
+  "default_options": {
+    "reicast_per_content_vmus": "VMU A1"
+  },
   "delivery": {
     "macos": "download",
     "windows": "download",
