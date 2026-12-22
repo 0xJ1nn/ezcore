@@ -567,7 +567,8 @@ class _RailsMetrics {
       dotSize = 9 * (scale < 1 ? 0.9 : 1),
       dotTop = 10 * (scale < 1 ? 0.8 : 1),
       labelGap = 8 * (scale < 1 ? 0.8 : 1),
-      tagHeight = 20 * (scale < 1 ? 0.9 : 1),
+      // 12 px is the floor for any text; the tag was 10.5 on phones.
+      tagHeight = 22 * (scale < 1 ? 0.95 : 1),
       tagInset = 7 * scale;
 
   final double rowHeight;
@@ -937,7 +938,7 @@ class _SnapshotCard extends StatelessWidget {
                     width: metrics.cardWidth,
                     child: Text(
                       _when(slot),
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: Tokens.body(
                         size: 12.5 * scale,
@@ -988,7 +989,8 @@ class _TagPill extends StatelessWidget {
         tag,
         style: TextStyle(
           fontFamily: Tokens.bodyFamily,
-          fontSize: 10.5 * scale,
+          // 12 px is the design's floor for any text.
+          fontSize: math.max(12, 10.5 * scale),
           height: 1,
           fontWeight: FontWeight.w700,
           color: color,
