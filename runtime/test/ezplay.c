@@ -1164,6 +1164,12 @@ static int run_main_session(const context_t *ctx, result_t *r) {
     cp->colours = cols[i];
   }
 
+  free(mark);
+  ezcore_unload(s);
+  /* The control runs below move the save directories, which is only allowed
+   * while no session is open (the battery check is written the same way).
+   * The main session's evidence is all in `all` by now. */
+
   /* Input verdicts, per event, against a control run of the same route
    * without that one event.
    *
@@ -1237,8 +1243,6 @@ static int run_main_session(const context_t *ctx, result_t *r) {
 
   r->all_frames = all;
   free(cols);
-  free(mark);
-  ezcore_unload(s);
   return r->exit_code;
 
 done:
