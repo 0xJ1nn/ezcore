@@ -62,5 +62,26 @@
     "relationship": "independent build of upstream source; not affiliated with, endorsed by, or supported by the upstream project",
     "license_note": "Source grants verified: 527 files 'or later', 0 v2-only.",
     "built_from": "https://github.com/flyinghead/flycast (libretro build target)"
-  }
+  },
+  "system_files": [
+    {
+      "path": "dc_boot.bin",
+      "system": "dc",
+      "required": false,
+      "md5": "e10c53c2f8b90bab96ead2d368858623",
+      "note": "Dreamcast BIOS. Without it the core uses its built-in HLE BIOS."
+    },
+    {
+      "path": "dc_flash.bin",
+      "system": "dc",
+      "required": false,
+      "note": "Dreamcast flash memory; the core creates one when it is missing."
+    },
+    {
+      "path": "dc/naomi.zip",
+      "system": "naomi",
+      "required": false,
+      "note": "NAOMI BIOS set from MAME. ezCORE cannot check its contents; NAOMI games need it."
+    }
+  ]
 }

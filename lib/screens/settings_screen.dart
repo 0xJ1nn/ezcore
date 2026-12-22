@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
+import 'bios_screen.dart';
 import '../brand/brand_mark.dart';
 import '../emu/pcm_output.dart';
 import '../services/art_backfill.dart';
@@ -1002,6 +1003,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
         );
         add(
           _row(
+            id: 'store.bios',
+            label: 'BIOS and firmware',
+            description:
+                'Every file a core looks for, whether it is there, and the '
+                'folder it goes in. Add one and it is checked first.',
+            trailing: const _ValuePill(value: 'Check'),
+            onTap: _openBios,
+          ),
+        );
+        add(
+          _row(
             id: 'store.cores',
             label: 'Core directory',
             description:
@@ -1446,6 +1458,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 'game${result.attempted == 1 ? '' : 's'}'
           : 'Added art for ${result.saved} '
                 'game${result.saved == 1 ? '' : 's'}',
+    );
+  }
+
+  Future<void> _openBios() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => BiosScreen(state: _state)),
     );
   }
 

@@ -11,7 +11,19 @@ import '../state/app_state.dart';
 import '../theme/symbols.dart';
 import '../widgets/launch_error.dart';
 import '../widgets/library_looks/look_theme.dart' show designBiosSystems;
+import 'bios_screen.dart';
 import 'player_screen.dart';
+
+/// Opens the one BIOS screen, optionally focused on [focusCoreId].
+Future<void> openBiosScreen(
+  BuildContext context,
+  AppState state, {
+  String? focusCoreId,
+}) => Navigator.of(context).push(
+  MaterialPageRoute<void>(
+    builder: (_) => BiosScreen(state: state, focusCoreId: focusCoreId),
+  ),
+);
 
 /// The one place a game is started from, so every entry point (Resume, a
 /// tile, the detail page) picks the core the same way.
@@ -78,26 +90,33 @@ Future<void> launchGame(
   final designBios = designBiosSystems.contains(game.system);
   final missing = designBios
       ? _missingDumps(effective.biosFiles, bios.systemDir)
-      : bios.missing;
+      : bios.missing.map((f) => f.file.path).toList();
   if (missing.isNotEmpty && (bios.required || designBios)) {
     // The design names the NTSC-U dump when a core accepts several regions.
     const preferred = 'scph5501.bin';
     final file = missing.contains(preferred) ? preferred : missing.first;
     final system = systemLabel(game.system);
+    final wrong = bios.wrong.firstOrNull;
     final route = await showLaunchError<String>(
       context,
       title: 'BIOS file needed',
       body: '${game.title} runs on the $system core, which needs $file. '
-          'ezCORE never downloads BIOS files. Copy the one dumped from your '
-          'own console into your games folder and it will be found '
-          'automatically.',
+          'ezCORE never downloads BIOS files. Add the one dumped from your '
+          'own console and it is checked, then put where the core looks for '
+          'it.'
+          '${wrong != null ? ' The ${wrong.file.path} you have is not the '
+                    'right dump.' : ''}',
       icon: Symbols.memory,
       actions: const [
-        LaunchErrorAction(label: 'Got it', value: 'ok', primary: true),
+        LaunchErrorAction(label: 'Add BIOS file', value: 'bios', primary: true),
+        LaunchErrorAction(label: 'Got it', value: 'ok'),
         LaunchErrorAction(label: 'See core details', value: 'systems'),
       ],
     );
     if (route == 'systems') onOpenSystems?.call();
+    if (route == 'bios' && context.mounted) {
+      await openBiosScreen(context, state, focusCoreId: effective.id);
+    }
     return;
   }
 

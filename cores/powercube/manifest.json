@@ -55,5 +55,13 @@
   },
   "system_data": [
     "dolphin-emu"
+  ],
+  "system_files": [
+    {
+      "path": "IPL.bin",
+      "system": "gc",
+      "required": false,
+      "note": "GameCube IPL. The core starts games without it using its built-in HLE."
+    }
   ]
 }

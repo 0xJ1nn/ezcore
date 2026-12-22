@@ -20,6 +20,53 @@ class SaveCarryOver {
   Map<String, String> toJson() => {'dir': dir, 'file': file, 'to': to};
 }
 
+/// One system file (BIOS or firmware) a core looks for, as its manifest
+/// declares it under `system_files`.
+///
+/// It never carries the file: [md5] and [sha1] are the checksums the core's
+/// own documentation publishes for the dump it accepts, so the app can tell a
+/// player whether the file they have is the right one. [system] is the
+/// libretro system id the file belongs to (`psx`, `saturn`, …); an entry with
+/// no system applies to every system the core plays.
+class SystemFile {
+  const SystemFile({
+    required this.path,
+    this.system = '',
+    this.required = false,
+    this.md5 = '',
+    this.sha1 = '',
+    this.note = '',
+  });
+
+  /// Where the core looks for it, relative to the system folder, '/'
+  /// separated. A directory (`pcsx2/bios`) means "any dump inside it".
+  final String path;
+
+  final String system;
+  final bool required;
+
+  /// Lowercase hex, or empty when the core's documentation gives none.
+  final String md5;
+  final String sha1;
+
+  /// Short, player-facing context ("CD titles only", "optional quality
+  /// upgrade"), or empty.
+  final String note;
+
+  String get fileName => path.split('/').last;
+
+  bool get hasChecksum => md5.isNotEmpty || sha1.isNotEmpty;
+
+  Map<String, dynamic> toJson() => {
+    'path': path,
+    if (system.isNotEmpty) 'system': system,
+    'required': required,
+    if (md5.isNotEmpty) 'md5': md5,
+    if (sha1.isNotEmpty) 'sha1': sha1,
+    if (note.isNotEmpty) 'note': note,
+  };
+}
+
 /// A versioned, signed emulator-core plugin descriptor.
 ///
 /// Mirrors `cores/<id>/manifest.json`. Validation rules live in [validate]
@@ -48,6 +95,8 @@ class CoreManifest {
     this.saveCarryOverErrors = const [],
     this.systemData = const [],
     this.systemDataErrors = const [],
+    this.systemFiles = const [],
+    this.systemFilesErrors = const [],
   });
 
   final String id;
@@ -93,6 +142,23 @@ class CoreManifest {
 
   /// Problems found while parsing `system_data`; surfaced by [validate].
   final List<String> systemDataErrors;
+
+  /// The BIOS and firmware files this core looks for, one entry per file and
+  /// system (`system_files`): where each goes, whether the core needs it, and
+  /// the checksum its documentation publishes. Data only; the BIOS screen
+  /// reads it and the launch gate uses its `required` entries.
+  final List<SystemFile> systemFiles;
+
+  /// Problems found while parsing `system_files`; surfaced by [validate].
+  final List<String> systemFilesErrors;
+
+  /// Entry for [path] (first match), or null.
+  SystemFile? systemFile(String path) {
+    for (final f in systemFiles) {
+      if (f.path == path) return f;
+    }
+    return null;
+  }
 
   /// Caps on `default_options`, shared with the package validator.
   static const int maxDefaultOptions = 128;
@@ -235,10 +301,105 @@ class CoreManifest {
     return (names: names, errors: errors);
   }
 
+  /// Cap on `system_files` entries.
+  static const maxSystemFilesEntries = 16;
+  static final _hexChecksum = RegExp(r'^[0-9a-f]+$');
+
+  /// A relative, '/'-separated path of plain names ('pcsx2/bios', 'disksys.rom').
+  static bool _plainRelativePath(String v) {
+    if (v.isEmpty || v.length > maxSaveCarryOverPart * 4) return false;
+    return v.split('/').every(
+      (part) => _saveCarryOverPart.hasMatch(part) && part != '.' && part != '..',
+    );
+  }
+
+  /// Parses a raw `system_files` value strictly: a list of
+  /// `{path, system?, required?, md5?, sha1?, note?}` objects. A path is a
+  /// plain relative path, a checksum is lowercase hex of the right length, and
+  /// nothing is stringified: every problem is reported instead.
+  static ({List<SystemFile> files, List<String> errors}) parseSystemFiles(
+    Object? raw,
+  ) {
+    if (raw == null) return (files: const [], errors: const []);
+    if (raw is! List) {
+      return (
+        files: const [],
+        errors: const ['"system_files" must be a list of file entries'],
+      );
+    }
+    final errors = <String>[];
+    final files = <SystemFile>[];
+    if (raw.length > maxSystemFilesEntries) {
+      errors.add(
+        '"system_files" has ${raw.length} entries (max $maxSystemFilesEntries)',
+      );
+    }
+    final seen = <String>{};
+    for (final v in raw) {
+      if (v is! Map) {
+        errors.add('"system_files" entry "$v" is not an object');
+        continue;
+      }
+      final path = v['path'];
+      if (path is! String || !_plainRelativePath(path)) {
+        errors.add('"system_files" entry has no plain relative "path"');
+        continue;
+      }
+      final key = '${v['system'] ?? ''}:$path';
+      if (!seen.add(key)) {
+        errors.add('"system_files" repeats "$path" for one system');
+        continue;
+      }
+      String checksum(String field, int length) {
+        final value = v[field];
+        if (value == null) return '';
+        final text = value is String ? value.toLowerCase() : '';
+        if (text.length != length || !_hexChecksum.hasMatch(text)) {
+          errors.add(
+            '"system_files" entry "$path" has a bad $field '
+            '($length lowercase hex characters expected)',
+          );
+          return '';
+        }
+        return text;
+      }
+
+      final md5 = checksum('md5', 32);
+      final sha1 = checksum('sha1', 40);
+      final system = v['system'];
+      final required = v['required'];
+      final note = v['note'];
+      if (system != null && (system is! String || !_saveCarryOverPart.hasMatch(system))) {
+        errors.add('"system_files" entry "$path" has a bad "system"');
+        continue;
+      }
+      if (required != null && required is! bool) {
+        errors.add('"system_files" entry "$path" has a non-boolean "required"');
+        continue;
+      }
+      if (note != null && (note is! String || note.length > maxDefaultOptionLength)) {
+        errors.add('"system_files" entry "$path" has a bad "note"');
+        continue;
+      }
+      files.add(
+        SystemFile(
+          path: path,
+          system: system as String? ?? '',
+          required: required as bool? ?? false,
+          md5: md5,
+          sha1: sha1,
+          note: note as String? ?? '',
+        ),
+      );
+    }
+    return (files: files, errors: errors);
+  }
+
   factory CoreManifest.fromJson(Map<String, dynamic> json) {
     final defaults = parseDefaultOptions(json['default_options']);
     final carryOver = parseSaveCarryOver(json['save_carry_over']);
     final systemData = parseSystemData(json['system_data']);
+    final systemFiles = parseSystemFiles(json['system_files']);
     return CoreManifest(
       id: json['id'] as String? ?? '',
       name: json['name'] as String? ?? '',
@@ -261,6 +422,8 @@ class CoreManifest {
       saveCarryOverErrors: carryOver.errors,
       systemData: systemData.names,
       systemDataErrors: systemData.errors,
+      systemFiles: systemFiles.files,
+      systemFilesErrors: systemFiles.errors,
     );
   }
 
@@ -297,6 +460,8 @@ class CoreManifest {
         if (saveCarryOver.isNotEmpty)
           'save_carry_over': [for (final e in saveCarryOver) e.toJson()],
         if (systemData.isNotEmpty) 'system_data': systemData,
+        if (systemFiles.isNotEmpty)
+          'system_files': [for (final f in systemFiles) f.toJson()],
       };
 
   /// Returns human-readable policy errors. Empty = valid.
@@ -317,6 +482,18 @@ class CoreManifest {
     errors.addAll(defaultOptionsErrors);
     errors.addAll(saveCarryOverErrors);
     errors.addAll(systemDataErrors);
+    errors.addAll(systemFilesErrors);
+    // A required file must be named, so a player is never told "required"
+    // without being told what, and should carry the checksum its core's
+    // documentation publishes so a wrong dump can be refused.
+    for (final f in systemFiles) {
+      if (f.required && !f.hasChecksum) {
+        errors.add(
+          'system_files entry "${f.path}" is required but declares no '
+          'checksum (md5 or sha1)',
+        );
+      }
+    }
     for (final entry in execution.entries) {
       if (entry.value != 'interpreter' && entry.value != 'dynarec') {
         errors.add('bad execution strategy for ${entry.key}');
