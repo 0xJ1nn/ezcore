@@ -247,13 +247,13 @@ class EzCoreRuntime {
         .lookup<
           NativeFunction<
             Bool Function(
-              Pointer<Pointer<Pointer<Uint8>>>,
+              Pointer<Pointer<Uint8>>,
               Uint32,
             )
           >
         >('ezcore_set_save_carry_over')
         .asFunction<
-          bool Function(Pointer<Pointer<Pointer<Uint8>>>, int)
+          bool Function(Pointer<Pointer<Uint8>>, int)
         >();
     _setLanguage = _lib
         .lookup<NativeFunction<Void Function(Uint32)>>('ezcore_set_language')
@@ -520,8 +520,7 @@ class EzCoreRuntime {
   late final void Function(Pointer<Void>) _cheatReset;
   late final bool Function(Pointer<Void>, int, bool, Pointer<Uint8>) _cheatSet;
   late final void Function(Pointer<Uint8>, Pointer<Uint8>) _setDirs;
-  late final bool Function(Pointer<Pointer<Pointer<Uint8>>>, int)
-  _setSaveCarryOver;
+  late final bool Function(Pointer<Pointer<Uint8>>, int) _setSaveCarryOver;
   late final void Function(int) _setLanguage;
   late final void Function(Pointer<Uint8>) _setUsername;
   late final int Function(Pointer<Void>) _serializationFlags;
@@ -701,43 +700,26 @@ class EzCoreRuntime {
   /// the content stem). Returns false when the runtime refused an entry.
   bool setSaveCarryOver(List<({String dir, String file, String to})> entries) {
     if (entries.isEmpty) return _setSaveCarryOver(nullptr, 0);
-    /* The runtime reads a char*[count][3]: built here as plain addresses in
-     * IntPtr arrays, so the three levels are integer arithmetic. A
-     * Pointer<Pointer<...>> would need a cast that only Pointer.cast can do,
-     * and that cast changes the element type, not the pointer's. */
+    // The runtime reads `const char *[count][3]`: one block of count * 3
+    // string pointers, row after row, not a table of row pointers.
     final strings = <Pointer<Uint8>>[];
-    final rows = <Pointer<IntPtr>>[];
-    final rowCount = entries.length;
+    final table = calloc(
+      entries.length * 3 * sizeOf<Pointer<Uint8>>(),
+    ).cast<Pointer<Uint8>>();
     try {
-      for (var i = 0; i < rowCount; i++) {
-        final row = calloc(3 * sizeOf<IntPtr>()).cast<IntPtr>();
-        rows.add(row);
-        final parts = [entries[i].dir, entries[i].file, entries[i].to];
-        for (var j = 0; j < 3; j++) {
-          final p = _toNativeUtf8(parts[j]);
+      for (final e in entries) {
+        for (final part in [e.dir, e.file, e.to]) {
+          final p = _toNativeUtf8(part);
+          table[strings.length] = p;
           strings.add(p);
-          row[j] = p.address;
         }
       }
-      final table = calloc(rowCount * sizeOf<IntPtr>()).cast<IntPtr>();
-      try {
-        for (var i = 0; i < rowCount; i++) {
-          table[i] = rows[i].address;
-        }
-        return _setSaveCarryOver(
-          table.cast<Pointer<Pointer<Uint8>>>(),
-          rowCount,
-        );
-      } finally {
-        _free(table);
-      }
+      return _setSaveCarryOver(table, entries.length);
     } finally {
       for (final p in strings) {
         _free(p);
       }
-      for (final row in rows) {
-        _free(row);
-      }
+      _free(table);
     }
   }
 
