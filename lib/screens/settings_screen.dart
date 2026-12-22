@@ -1930,38 +1930,45 @@ class _TabPill extends StatelessWidget {
       selected: active,
       child: GestureDetector(
         onTap: onTap,
-        child: AnimatedContainer(
-          duration: reduceMotion ? Duration.zero : Tokens.fastDur,
-          curve: Tokens.ease,
-          height: compact ? 36 : 44,
-          padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 14),
-          decoration: BoxDecoration(
-            color: active ? _tabActiveBg : const Color(0x0DDDE6F4),
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(
-              color: active ? _tabActiveRing : const Color(0x1FDDE6F4),
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                data.icon,
-                size: compact ? 16 : 18,
-                weight: 400,
-                color: active ? Colors.white : Tokens.muted,
-              ),
-              SizedBox(width: compact ? 6 : 8),
-              Text(
-                data.label,
-                style: Tokens.body(
-                  size: compact ? 13 : 15,
-                  weight: FontWeight.w600,
-                  height: 1,
-                  color: active ? Colors.white : Tokens.muted,
+        // The pill is drawn 36 or 44 high; its touch area is 48.
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Center(
+            heightFactor: 1,
+            child: AnimatedContainer(
+              duration: reduceMotion ? Duration.zero : Tokens.fastDur,
+              curve: Tokens.ease,
+              height: compact ? 36 : 44,
+              padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 14),
+              decoration: BoxDecoration(
+                color: active ? _tabActiveBg : const Color(0x0DDDE6F4),
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(
+                  color: active ? _tabActiveRing : const Color(0x1FDDE6F4),
                 ),
               ),
-            ],
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    data.icon,
+                    size: compact ? 16 : 18,
+                    weight: 400,
+                    color: active ? Colors.white : Tokens.muted,
+                  ),
+                  SizedBox(width: compact ? 6 : 8),
+                  Text(
+                    data.label,
+                    style: Tokens.body(
+                      size: compact ? 13 : 15,
+                      weight: FontWeight.w600,
+                      height: 1,
+                      color: active ? Colors.white : Tokens.muted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -2188,33 +2195,40 @@ class _Toggle extends StatelessWidget {
       toggled: value,
       child: GestureDetector(
         onTap: () => onChanged(!value),
-        child: AnimatedContainer(
-          duration: reduceMotion ? Duration.zero : Tokens.fastDur,
-          curve: Tokens.ease,
+        // The switch is drawn 56x32; the target around it is 48 high.
+        child: Container(
           width: Tokens.toggleWidth,
-          height: Tokens.toggleHeight,
-          padding: const EdgeInsets.all(Tokens.togglePad),
-          alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-          decoration: BoxDecoration(
-            color: value ? Tokens.accent : Tokens.toggleOff,
-            borderRadius: BorderRadius.circular(Tokens.toggleRadius),
-            border: Border.all(color: const Color(0x1AFFFFFF)),
-          ),
+          height: 48,
+          alignment: Alignment.center,
+          color: Colors.transparent,
           child: AnimatedContainer(
             duration: reduceMotion ? Duration.zero : Tokens.fastDur,
             curve: Tokens.ease,
-            width: Tokens.toggleKnob,
-            height: Tokens.toggleKnob,
+            width: Tokens.toggleWidth,
+            height: Tokens.toggleHeight,
+            padding: const EdgeInsets.all(Tokens.togglePad),
+            alignment: value ? Alignment.centerRight : Alignment.centerLeft,
             decoration: BoxDecoration(
-              color: value ? Colors.white : Tokens.toggleKnobOff,
-              shape: BoxShape.circle,
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x66000000),
-                  blurRadius: 6,
-                  offset: Offset(0, 2),
-                ),
-              ],
+              color: value ? Tokens.accent : Tokens.toggleOff,
+              borderRadius: BorderRadius.circular(Tokens.toggleRadius),
+              border: Border.all(color: const Color(0x1AFFFFFF)),
+            ),
+            child: AnimatedContainer(
+              duration: reduceMotion ? Duration.zero : Tokens.fastDur,
+              curve: Tokens.ease,
+              width: Tokens.toggleKnob,
+              height: Tokens.toggleKnob,
+              decoration: BoxDecoration(
+                color: value ? Colors.white : Tokens.toggleKnobOff,
+                shape: BoxShape.circle,
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x66000000),
+                    blurRadius: 6,
+                    offset: Offset(0, 2),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

@@ -534,9 +534,11 @@ class OrbitToggle extends StatelessWidget {
       toggled: value,
       child: GestureDetector(
         onTap: () => onChanged(!value),
+        // The switch is drawn 56x32; the row it sits in gives it 48 px of
+        // height to be hit in.
         child: Container(
           width: Tokens.toggleWidth,
-          height: 44,
+          height: 48,
           alignment: Alignment.center,
           color: Colors.transparent,
           child: AnimatedContainer(
