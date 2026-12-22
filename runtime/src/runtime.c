@@ -28,6 +28,7 @@
 #include "ezcore_content_map.h"
 #include "ezcore_file_replace.h"
 #include "ezcore_path.h"
+#include <stdatomic.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -197,6 +198,12 @@ struct ezcore_session {
   uint64_t serialization_quirks;
   bool game_loaded;
   bool inited;
+  /* The core asked the frontend to shut the session down
+   * (RETRO_ENVIRONMENT_SHUTDOWN). It is a request, not a teardown: the host
+   * closes the game screen, and no further frame is run for this session.
+   * The core writes it on the emulation thread, the host reads it from its
+   * UI thread, so it is atomic. */
+  atomic_bool shutdown_requested;
   /* --- Live AV record, kept while a game runs ---
    * What the picture and the sound are now, which is not what the core
    * reported at load: a core may switch resolution, aspect, frame rate or
@@ -2353,6 +2360,14 @@ static bool env_cb(unsigned cmd, void *data) {
       g_active->core_proc_iface = *iface;
       return true;
     }
+    case RETRO_ENVIRONMENT_SHUTDOWN:
+      /* The core is done: its main loop returned, or it hit a fatal error it
+       * cannot recover from. Answer true (libretro: the request was seen) and
+       * remember it, so the host closes the game screen and the run loop
+       * stops feeding the core instead of calling into a dead emulator
+       * (ScummVM's emulation thread has already exited when it asks). */
+      if (g_active) atomic_store(&g_active->shutdown_requested, true);
+      return true;
     default:
       env_declined(cmd);
       return false;
@@ -2782,6 +2797,9 @@ bool ezcore_load_game(ezcore_session *s, const char *rom_path, const void *data,
   ezcore_carry_over_saves(rom_path, s->game_save_dir);
   struct retro_game_info info = {rom_path, data, size, NULL};
   bool ok = s->retro_load_game(&info);
+  /* Loading a game is what clears a previous session's shutdown request: a
+   * core that asked to stop is replaced by the new one, which has not. */
+  if (ok) atomic_store(&s->shutdown_requested, false);
   if (ok) clear_input(s);
   /* The core may have reset its ports while loading (a fresh console starts
    * with its defaults), so every port gets its device again now: the one the
@@ -2879,6 +2897,11 @@ bool ezcore_load_game_from_file(ezcore_session *s, const char *rom_path,
 
 void ezcore_run_frame(ezcore_session *s) {
   if (!s) return;
+  /* A core that asked to shut down is not run again: its emulation thread
+   * may already be gone (ScummVM returns from its main loop and asks), and
+   * calling retro_run into that is undefined. The host reads
+   * ezcore_shutdown_requested and closes the game screen. */
+  if (atomic_load(&s->shutdown_requested)) return;
   g_active = s;
   /* One mouse snapshot per frame: every read inside retro_run sees the same
    * delta, and motion reported meanwhile waits for the next frame. */
@@ -2944,6 +2967,10 @@ void ezcore_set_throttle(ezcore_session *s, ezcore_throttle_mode mode,
   if (!s) return;
   s->throttle.mode = (unsigned)mode;
   s->throttle.rate = rate > 0.0f ? rate : 0.0f;
+}
+
+bool ezcore_shutdown_requested(ezcore_session *s) {
+  return s && atomic_load(&s->shutdown_requested);
 }
 
 bool ezcore_last_fastforwarding_answer(ezcore_session *s, bool *out) {

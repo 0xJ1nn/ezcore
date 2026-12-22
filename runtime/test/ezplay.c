@@ -508,6 +508,9 @@ typedef struct {
   const char *v_video, *v_colours, *v_audio, *v_speed, *v_save, *v_battery,
               *v_ff, *v_cheat, *v_reset, *v_option, *v_cycles;
   const char *verdict;
+  /* The core asked the frontend to end the session; the result is still
+   * written and the run ends cleanly. */
+  bool shutdown_requested;
   char error[512];
   int exit_code;
 } result_t;
@@ -1137,6 +1140,14 @@ static int run_main_session(const context_t *ctx, result_t *r) {
   double seconds = core_ns / 1e9;
   if (seconds > 0)
     r->unpaced_fps = (double)(frames - 60) / seconds;
+
+  /* The core asked the frontend to end the session (RETRO_ENVIRONMENT_SHUTDOWN,
+   * as ScummVM does when its main loop returns). The runtime ran no frame after
+   * it, so the frames past that point are the same picture repeated: the checks
+   * that need the core to keep running are reported as skipped, and the reason
+   * is in the result instead of a silent pass.
+   */
+  r->shutdown_requested = ezcore_shutdown_requested(s);
 
   r->audio_samples = acc.total;
   r->audio_rms = acc.measured ? sqrt(acc.sum_sq / (double)acc.measured) : 0.0;
@@ -1926,6 +1937,16 @@ static void compute_verdicts(const spec_t *sp, result_t *r) {
   r->v_option = r->option_verdict ? r->option_verdict : "SKIP";
   r->v_cycles = r->cycles_verdict ? r->cycles_verdict : "SKIP";
 
+  /* A core that asked to shut down is not run again, so a check that needs it
+   * to keep running cannot be judged: it is SKIP with the request in
+   * "core_shutdown", never a silent PASS on repeated frames. */
+  if (r->shutdown_requested) {
+    const char **slots[] = {&r->v_video, &r->v_audio, &r->v_speed,
+                            &r->v_ff, &r->v_cheat};
+    for (size_t i = 0; i < sizeof(slots) / sizeof(slots[0]); i++)
+      if (*slots[i] && strcmp(*slots[i], "FAIL")) *slots[i] = "SKIP";
+  }
+
   bool fail = false;
   const char *vs[] = {r->v_video, r->v_colours, r->v_audio, r->v_speed,
                       r->v_save, r->v_battery, r->v_ff, r->v_cheat,
@@ -2044,7 +2065,9 @@ static void print_result(FILE *o, const result_t *r) {
     fprintf(o, "%s\n    ", i ? "," : "");
     jout(o, names[i], vals[i] ? vals[i] : "SKIP");
   }
-  fputs("\n  },\n  \"error\": ", o);
+  fputs("\n  },\n  \"core_shutdown\": ", o);
+  fputs(r->shutdown_requested ? "true" : "false", o);
+  fputs(",\n  \"error\": ", o);
   jout_string(o, r->error);
   fputs("\n}\n", o);
   fflush(o);
