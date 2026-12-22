@@ -1,0 +1,23 @@
+diff --git i/Source/Core/VideoCommon/Fifo.cpp w/Source/Core/VideoCommon/Fifo.cpp
+index d40bd0e8db..988025040d 100644
+--- i/Source/Core/VideoCommon/Fifo.cpp
++++ w/Source/Core/VideoCommon/Fifo.cpp
+@@ -299,7 +299,18 @@ void FifoManager::RunGpuLoop()
+ 
+         // Do nothing while paused
+         if (!m_emu_running_state.IsSet())
++        {
++          // The field this loop was armed for is already over. The CPU thread
++          // stops the loop at the end of a field (StopGpuLoop), but that stop
++          // can arrive before this Run() armed the loop: BlockingLoop::Prepare
++          // then clears it, and the loop idles forever while the CPU thread
++          // waits in its stepping condition variable for the next frame --
++          // a hang that depends only on scheduling, hence load-dependent.
++          // Seeing the emulator stopped here means no field is left to run,
++          // so stop the loop again, exactly as the CPU thread asked.
++          m_gpu_mainloop.Stop(Common::BlockingLoop::StopMode::NonBlock);
+           return;
++        }
+ 
+         if (m_use_deterministic_gpu_thread)
+         {
