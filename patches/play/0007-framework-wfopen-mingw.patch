@@ -1,0 +1,13 @@
+diff --git i/src/StdStream.cpp w/src/StdStream.cpp
+index ddd8df1..6a9b618 100644
+--- i/src/StdStream.cpp
++++ w/src/StdStream.cpp
+@@ -30,7 +30,7 @@ CStdStream::CStdStream(const char* path, const char* options)
+ 
+ CStdStream::CStdStream(const wchar_t* path, const wchar_t* options)
+ {
+-#ifdef _MSC_VER
++#if defined(_MSC_VER) || defined(_WIN32)
+ 	m_file = _wfopen(path, options);
+ #else
+ 	m_file = nullptr;

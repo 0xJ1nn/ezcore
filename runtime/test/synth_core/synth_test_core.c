@@ -9,9 +9,14 @@
  *   - 256x240 @ 60fps, stereo s16 @ 44100 Hz
  *   - Requests XRGB8888 pixel format from the host
  *   - Frame: R channel = frame_counter & 0xFF, G = (frame_counter/2) & 0x3F,
- *     B increments every 16 frames
- *   - Audio: sample = 0x1000 ^ (button_state & 0x00FF) — deterministic,
- *     so button presses are verifiable in the audio output
+ *     B increments every 16 frames -- except the 64x48 block at (192, 96),
+ *     which lights up only while a joypad button is held, so a play check
+ *     sees a reaction to input rather than the picture's own animation
+ *   - Audio: a quiet 440 Hz tone at 0x1000/32768 amplitude plus
+ *     (button_state & 0x00FF)/32768 -- deterministic, so button presses are
+ *     verifiable in the audio output, and the output is a real tone rather
+ *     than a DC level (a constant sample carries no sound a listener hears,
+ *     and the play harness measures the sound, not the offset)
  *   - Reset: zeroes frame_counter, audio_sample_counter
  *   - Green high bits expose optional cheat-hook dispatch to the test
  *   - Serialize: 16-byte state blob
@@ -30,6 +35,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #ifndef _WIN32
 #include <pthread.h>
 #include <sys/stat.h>
@@ -48,6 +54,9 @@
 #define SAMPLE_RATE 44100.0
 #define FRAME_CAP (WIDTH * HEIGHT)
 #define AUDIO_FRAMES_PER_RUN 480
+/* The tone the synthetic core's audio is carried on. */
+#define TONE_HZ 440.0
+#define TONE_AMPLITUDE 1024.0
 #define CHEAT_RESET_MARK 0x40u
 #define CHEAT_SET_MARK 0x80u
 
@@ -231,6 +240,16 @@ static void render_frame(uint32_t *buf) {
 #endif
     for (int i = 0; i < FRAME_CAP; i++) {
         buf[i] = pixel;
+    }
+    /* A block that only lights up while a joypad button is held: the
+     * picture's own animation never stops, so this is the only part a play
+     * check can attribute to input. */
+    if (g_state.button_state) {
+        for (int y = 96; y < 96 + 48; y++) {
+            for (int x = 192; x < 192 + 64; x++) {
+                buf[y * WIDTH + x] = 0x00FFFFFFu;
+            }
+        }
     }
 #if defined(EZCORE_SYNTH_OPTION_TINT)
     /* The option's live value, read every frame through GET_VARIABLE, so a
@@ -1083,15 +1102,26 @@ void retro_run(void) {
 #endif
     static int16_t audio_buf[2048];
     for (size_t i = 0; i < AUDIO_FRAMES_PER_RUN; i++) {
-        audio_buf[i * 2]     = sample;
-        audio_buf[i * 2 + 1] = sample;
+        /* The probe value rides on a quiet tone instead of being the whole
+         * output. A constant sample is a DC level: it carries no sound a
+         * listener hears, and a frontend that measures sound (as the play
+         * harness does) rightly reports it as silence whatever its value.
+         *
+         * The tone restarts at every frame, so its first sample is exactly
+         * zero and sample 0 of each frame is still the probe value the
+         * native tests read -- while the rest of the frame is a real tone
+         * they would not mistake for silence. */
+        double tone = TONE_AMPLITUDE * sin((double)i * 2.0 * 3.14159265358979323846 *
+                                          TONE_HZ / SAMPLE_RATE);
+        int16_t v = (int16_t)((double)sample + tone);
+        audio_buf[i * 2]     = v;
+        audio_buf[i * 2 + 1] = v;
     }
     if (audio_batch_cb) audio_batch_cb(audio_buf, AUDIO_FRAMES_PER_RUN);
     else if (audio_sample_cb) {
         for (size_t i = 0; i < AUDIO_FRAMES_PER_RUN; i++)
             audio_sample_cb(audio_buf[i * 2], audio_buf[i * 2 + 1]);
     }
-    g_state.audio_sample_counter += AUDIO_FRAMES_PER_RUN;
 
     if (video_cb) {
         static uint32_t frame_buf[FRAME_CAP];

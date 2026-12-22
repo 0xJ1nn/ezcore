@@ -14,7 +14,7 @@ by the maintainers, not published here.
 | IDENTIFIES | Loads and initialises; the harness prints the reported name and version. |
 | BOOTS | Loads real content, survives a save-state round trip and draws a nonzero frame that was not kept. |
 | RENDERS | BOOTS, plus a recorded frame that differs from the same build fed another system's file, or that the core refuses. |
-| PLAYS | A scripted session in the play harness or the in-app selftest passed every checkpoint. |
+| PLAYS | A scripted session in the play harness or the in-app selftest passed every checkpoint, and every press was shown to have an effect. |
 
 PINNED (a SHA-256 in the manifest) and SHIPPED (present in a release bundle) are
 recorded in the maintainers' evidence, not as cells below. A `holds` cell marks
