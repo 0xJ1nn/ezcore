@@ -797,8 +797,8 @@ if(PYTHON3_EXECUTABLE)
   add_test(NAME env_coverage_docs
            COMMAND ${PYTHON3_EXECUTABLE}
                    ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_env_coverage_docs.py)
-  # On a clean checkout the header was fetched into the build tree, not the
-  # vendored path the script defaults to. Hand it the path the build used.
+  # The header this build used: the vendored tree when one was there, else the
+  # pinned commit fetched into the build tree.
   set_tests_properties(env_coverage_docs PROPERTIES
     ENVIRONMENT "EZCORE_LIBRETRO_HEADER=${EZCORE_LIBRETRO_COMMON_INCLUDE}/libretro.h")
 endif()
