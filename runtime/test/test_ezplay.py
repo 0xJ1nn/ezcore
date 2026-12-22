@@ -393,6 +393,115 @@ class EzplayTest(unittest.TestCase):
         self.assertEqual(result["audio"]["rms"], 0.0)
         self.assertEqual(result["checks"]["audio_rms"], "FAIL")
 
+    def _spec_result(self, core_name, checks=None, input_events=None,
+                     spec_frames=240):
+        """Run ezplay on one fixture core with a spec built here.
+
+        The default route presses one button for six frames at frame 20 and
+        another at frame 120, so an event's reaction window ends well before
+        the route does.
+        """
+        core = build_dir() / f"lib{core_name}_libretro{lib_suffix()}"
+        self.assertTrue(core.is_file(), f"build the {core_name} core: {core}")
+        base = {"video_changes_after_input": False, "min_colours": 1,
+                "audio_rms_min": "n/a", "speed_min": 0,
+                "save_state_roundtrip": "n/a",
+                "battery_save_roundtrip": "n/a",
+                "fast_forward": {}, "cheat": False}
+        base.update(checks or {})
+        spec = {
+            "system": "synth",
+            "frames": spec_frames,
+            "input": input_events if input_events is not None else [
+                {"at": 20, "press": ["a"], "hold": 6},
+                {"at": 120, "press": ["start"], "hold": 6}],
+            "checks": base,
+        }
+        with tempfile.TemporaryDirectory() as d:
+            spec_path = Path(d) / "spec.json"
+            spec_path.write_text(json.dumps(spec), encoding="utf-8")
+            content = Path(d) / "fixture.synth"
+            content.write_text("Synthetic harness fixture. Not game content.\n",
+                               encoding="utf-8")
+            proc = subprocess.run(
+                [str(ezplay_bin()), "--core", str(core), "--content", str(content),
+                 "--system-dir", d, "--save-dir", d, "--spec", str(spec_path)],
+                capture_output=True, text=True, timeout=600)
+        return proc, json.loads(proc.stdout)
+
+    def test_an_animated_picture_that_ignores_input_does_not_react(self):
+        """Every frame differs from the last, so "changed" alone proves nothing."""
+        _, result = self._spec_result(
+            "synth_play_animated_ignores_input",
+            {"video_changes_after_input": True})
+        for event in result["input_events"]:
+            self.assertFalse(event["reacted"], event)
+            self.assertEqual(event["first_difference_frame"], -1)
+            self.assertEqual(event["control"], "PASS")
+        self.assertEqual(result["checks"]["video_changes_after_input"], "FAIL")
+        self.assertEqual(result["verdict"], "FAIL")
+
+    def test_a_reaction_five_frames_after_the_release_passes(self):
+        """The reaction window covers frames after the release, not just one."""
+        _, result = self._spec_result(
+            "synth_play_reacts_late", {"video_changes_after_input": True})
+        first = result["input_events"][0]
+        self.assertTrue(first["reacted"], first)
+        # Five frames after the release at frame 26, which is past the one
+        # frame the old check looked at.
+        self.assertEqual(first["first_difference_frame"], 20 + 6 + 5)
+        self.assertGreater(first["first_difference_frame"], 20 + 6)
+        self.assertEqual(first["control"], "PASS")
+        self.assertEqual(result["checks"]["video_changes_after_input"], "PASS")
+
+    def test_a_still_picture_that_reacts_at_once_passes(self):
+        _, result = self._spec_result(
+            "synth_play_reacts_at_once", {"video_changes_after_input": True})
+        first = result["input_events"][0]
+        self.assertTrue(first["reacted"], first)
+        self.assertEqual(first["first_difference_frame"], 20)
+        self.assertEqual(result["checks"]["video_changes_after_input"], "PASS")
+
+    def test_a_core_that_differs_from_run_to_run_is_not_reproducible(self):
+        """Two runs of the same input must agree before a reaction is judged."""
+        _, result = self._spec_result(
+            "synth_play_run_varies", {"video_changes_after_input": True})
+        for event in result["input_events"]:
+            self.assertEqual(event["control"], "not reproducible", event)
+            self.assertFalse(event["reacted"], event)
+            self.assertTrue(event["control_reason"])
+        self.assertEqual(result["checks"]["video_changes_after_input"], "FAIL")
+        self.assertEqual(result["verdict"], "FAIL")
+
+    def test_a_pure_dc_output_fails_the_sound_check(self):
+        """A constant offset is silence with a level, not sound."""
+        _, result = self._spec_result(
+            "synth_play_audio_dc", {"audio_rms_min": 0.005})
+        self.assertLess(result["audio"]["rms"], 0.005)
+        self.assertGreater(result["audio"]["dc_offset"], 0.4)
+        self.assertEqual(result["checks"]["audio_rms"], "FAIL")
+
+    def test_a_dc_output_with_a_real_tone_passes(self):
+        _, result = self._spec_result(
+            "synth_play_audio_dc_tone", {"audio_rms_min": 0.005})
+        self.assertGreater(result["audio"]["rms"], 0.005)
+        self.assertGreater(result["audio"]["dc_offset"], 0.4)
+        self.assertEqual(result["checks"]["audio_rms"], "PASS")
+
+    def test_a_slow_ramp_of_the_level_fails_the_sound_check(self):
+        """A drift carries power but is not audible, so a mean-removed window
+        is not enough: the offset moves inside every window."""
+        _, result = self._spec_result(
+            "synth_play_audio_ramp", {"audio_rms_min": 0.005})
+        self.assertLess(result["audio"]["rms"], 0.005)
+        self.assertEqual(result["checks"]["audio_rms"], "FAIL")
+
+    def test_a_tone_on_top_of_the_ramp_passes(self):
+        _, result = self._spec_result(
+            "synth_play_audio_ramp_tone", {"audio_rms_min": 0.005})
+        self.assertGreater(result["audio"]["rms"], 0.005)
+        self.assertEqual(result["checks"]["audio_rms"], "PASS")
+
     def test_binary_finds_runtime_staged_beside_it(self):
         """The adb driver stages the runtime next to ezplay; no absolute path exists on device."""
         binary = ezplay_bin()

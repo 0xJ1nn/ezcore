@@ -466,6 +466,15 @@ typedef struct {
   int at, hold, port;
   bool changed;
   int colours_before, colours_after;
+  /* What a control run of the same route without this event proved. reacted
+   * is false when no frame from the press to the window's end differs; a
+   * run that does not match the main one before the press is not
+   * reproducible, and nothing it shows counts as a reaction. */
+  bool reacted;
+  int first_difference_frame;   /* -1 when there was none */
+  int colours_at_difference;    /* the most colours on any frame that differs */
+  const char *control;          /* "PASS", "not reproducible" or "error" */
+  const char *control_reason;
 } event_result;
 
 typedef struct {
@@ -478,6 +487,7 @@ typedef struct {
   int nevents;
   uint64_t audio_samples;
   double audio_rms;
+  double audio_dc;
   int audio_silent;
   double unpaced_fps, realtime_ratio, ff2, ff4;
   const char *save_verdict;
@@ -748,6 +758,33 @@ static bool parse_spec(const char *path, spec_t *sp, char *err, size_t errlen) {
 
 typedef struct { uint16_t btn[4]; unsigned key[MAX_KEYS]; } frame_input;
 
+/* Builds one frame's input from the spec's events, skipping event `skip`, so
+ * a control run replays the same route without that one event. A frame the
+ * skipped event does not touch is the expanded route's own frame. */
+static void input_without(const spec_t *sp, const frame_input *route, int f,
+                          int skip, frame_input *out) {
+  *out = route[f];
+  const input_event *sk = &sp->events[skip];
+  if (f < sk->at || f >= sk->at + sk->hold) return;
+  /* Another event may hold the same button or key at the same time;
+   * expand_input ORs them, so rebuild the frame from the other events
+   * alone rather than clearing the whole mask. */
+  memset(out, 0, sizeof(*out));
+  for (int e = 0; e < sp->nevents; e++) {
+    const input_event *ev = &sp->events[e];
+    if (e == skip) continue;
+    if (f < ev->at || f >= ev->at + ev->hold) continue;
+    for (int b = 0; b < ev->npress; b++) {
+      if (ev->is_key[b]) {
+        for (int k = 0; k < MAX_KEYS; k++)
+          if (!out->key[k]) { out->key[k] = ev->id[b]; break; }
+      } else if (ev->id[b] < 16) {
+        out->btn[ev->port] |= (uint16_t)(1u << ev->id[b]);
+      }
+    }
+  }
+}
+
 /* Expand the event list into a per-frame input mask. Later events add to,
  * rather than replace, earlier ones: the spec reader says there is no
  * implicit release. */
@@ -838,25 +875,12 @@ static ezcore_session *open_session(const context_t *ctx, int *rc) {
   return s;
 }
 
-typedef struct { uint64_t samples; double sum_sq; int silent, longest; } audio_acc;
+#include "ezplay_audio.inc"
 
 static void drain_audio(ezcore_session *s, audio_acc *a) {
   int16_t buf[AUDIO_BUF_FRAMES * 2];
   size_t n = ezcore_audio_drain(s, buf, AUDIO_BUF_FRAMES);
-  if (!n) return;
-  bool allzero = true;
-  for (size_t i = 0; i < n * 2; i++) {
-    double v = (double)buf[i] / 32768.0;
-    a->sum_sq += v * v;
-    if (buf[i]) allzero = false;
-  }
-  a->samples += n * 2;
-  if (allzero) {
-    a->silent++;
-    if (a->silent > a->longest) a->longest = a->silent;
-  } else {
-    a->silent = 0;
-  }
+  if (n) audio_push(buf, n, a);
 }
 
 static bool frame_digest(ezcore_session *s, char sha[65], int *colours) {
@@ -881,6 +905,63 @@ static int save_frame(const spec_t *sp) {
 
 static const char *ff_verdict(double v, double threshold) {
   return threshold > 0 && v >= threshold ? "PASS" : "FAIL";
+}
+
+/* How far after an event's release the control run keeps looking: a core
+ * may react a few frames late, and the frame it reacted on is the evidence. */
+#define REACTION_WINDOW 30
+
+/* Defined with the battery check's helpers, further down. */
+static bool make_private_dir(const char *base, const char *label,
+                             char *out, size_t out_len);
+static void remove_tree(const char *dir);
+
+/* Replays the spec's route without event `skip` and keeps the digest of
+ * every frame up to `until` (inclusive). The session runs with the save
+ * directory pointed at a private folder, exactly like check_battery: a save
+ * the main session wrote must not be restored into the control run, or the
+ * two runs would differ for a reason that is not the event. The caller's
+ * directories are put back before returning, on every path.
+ *
+ * Returns NULL when the run could not be made; *reason says why. */
+static char *run_control_session(const context_t *ctx, int skip, int until,
+                                 const char **reason) {
+  char priv[1200] = {0};
+  if (!make_private_dir(ctx->save_dir, "control", priv, sizeof(priv))) {
+    *reason = "no private save folder could be made";
+    return NULL;
+  }
+  ezcore_set_dirs(ctx->system_dir, priv);
+  int rc = 0;
+  ezcore_session *s = open_session(ctx, &rc);
+  if (!s) {
+    ezcore_set_dirs(ctx->system_dir, ctx->save_dir);
+    remove_tree(priv);
+    *reason = "control session could not be opened";
+    return NULL;
+  }
+  char *frames = calloc((size_t)until + 1, 65);
+  if (!frames) {
+    ezcore_unload(s);
+    ezcore_set_dirs(ctx->system_dir, ctx->save_dir);
+    remove_tree(priv);
+    *reason = "out of memory for the control run";
+    return NULL;
+  }
+  unsigned prev_keys[MAX_KEYS] = {0};
+  for (int i = 0; i <= until; i++) {
+    frame_input in;
+    input_without(ctx->spec, ctx->input, i, skip, &in);
+    apply_input(s, &in, prev_keys);
+    ezcore_run_frame(s);
+    int16_t sink[AUDIO_BUF_FRAMES * 2];
+    ezcore_audio_drain(s, sink, AUDIO_BUF_FRAMES);
+    if (!frame_digest(s, frames + (size_t)i * 65, NULL)) frames[i * 65] = '\0';
+  }
+  ezcore_unload(s);
+  ezcore_set_dirs(ctx->system_dir, ctx->save_dir);
+  remove_tree(priv);
+  return frames;
 }
 
 /* The main session: one pass over the spec's frames, with frame hashes,
@@ -947,8 +1028,9 @@ static int run_main_session(const context_t *ctx, result_t *r) {
       }
     }
     /* The play spec measures audio from the last event's release frame, not
-     * from boot/menu audio. Discard the earlier window at that boundary. */
-    if (i == F) memset(&acc, 0, sizeof(acc));
+     * from boot/menu audio. Discard the earlier window at that boundary; the
+     * new accumulator's settling skip then discards the filter's transient. */
+    if (i == F) audio_acc_start(&acc, ezcore_sample_rate(s));
     drain_audio(s, &acc);
 
     if (!frame_digest(s, all + (size_t)i * 65, &cols[i])) {
@@ -1056,8 +1138,9 @@ static int run_main_session(const context_t *ctx, result_t *r) {
   if (seconds > 0)
     r->unpaced_fps = (double)(frames - 60) / seconds;
 
-  r->audio_samples = acc.samples;
-  r->audio_rms = acc.samples ? sqrt(acc.sum_sq / (double)acc.samples) : 0.0;
+  r->audio_samples = acc.total;
+  r->audio_rms = acc.measured ? sqrt(acc.sum_sq / (double)acc.measured) : 0.0;
+  r->audio_dc = acc.dc_samples ? acc.dc_sum / (double)acc.dc_samples : 0.0;
   r->audio_silent = acc.longest;
 
   /* Checkpoints: frame 0, every 60th frame, both sides of every input event,
@@ -1081,29 +1164,84 @@ static int run_main_session(const context_t *ctx, result_t *r) {
     cp->colours = cols[i];
   }
 
-  /* Input verdicts: frame at+hold+1 must differ from frame max(0,at-1) and
-   * both must clear the colour floor. */
+  free(mark);
+  ezcore_unload(s);
+  /* The control runs below move the save directories, which is only allowed
+   * while no session is open (the battery check is written the same way).
+   * The main session's evidence is all in `all` by now. */
+
+  /* Input verdicts, per event, against a control run of the same route
+   * without that one event.
+   *
+   * The old check compared the frame before a press with the frame after
+   * its release: any animation in between counted as a reaction, and a core
+   * that reacted a few frames after the release failed. Now every frame
+   * from the press to REACTION_WINDOW frames after the release (never past
+   * the route's end) is compared with the control run's same frame. The
+   * game reacted when at least one of them differs.
+   *
+   * The two runs must agree on every frame before the press. If they do
+   * not, the core does not run the same way twice and the event cannot be
+   * judged: it is reported "not reproducible", which is not a pass. */
   for (int e = 0; e < sp->nevents && r->nevents < MAX_INPUTS; e++) {
     int a = sp->events[e].at;
     int before = a > 0 ? a - 1 : 0;
-    int after = a + sp->events[e].hold + 1;
+    int release = a + sp->events[e].hold;
+    int until = release + REACTION_WINDOW;
+    if (until >= frames) until = frames - 1;
     event_result *er = &r->events[r->nevents++];
     er->at = a;
     er->hold = sp->events[e].hold;
     er->port = sp->events[e].port;
-    if (after >= frames || !all[before * 65] || !all[after * 65]) {
-      er->changed = false;
-    } else {
-      er->changed = strcmp(all + (size_t)before * 65, all + (size_t)after * 65) != 0;
-    }
+    er->first_difference_frame = -1;
     er->colours_before = cols[before];
-    er->colours_after = after < frames ? cols[after] : 0;
+    er->colours_after = release < frames ? cols[release] : 0;
+    /* The old field, kept for the scripts that read it: the frame after the
+     * release differs from the frame before the press. */
+    er->changed = release < frames && all[before * 65] && all[release * 65] &&
+                  strcmp(all + (size_t)before * 65, all + (size_t)release * 65) != 0;
+
+    const char *reason = NULL;
+    char *control = run_control_session(ctx, e, until, &reason);
+    if (!control) {
+      er->control = "error";
+      er->control_reason = reason ? reason : "the control run could not be made";
+      continue;
+    }
+    /* Frames before the press: the two runs took the same route there, so
+     * they must be identical. A blank digest is a frame that could not be
+     * read, which proves nothing either way.
+     *
+     * The core is asked twice on purpose, so a difference here is the
+     * core's own, not the save folder's: the control session starts on a
+     * private, empty one, the main session on the caller's. */
+    int first_mismatch = -1;
+    for (int i = 0; i < a && i < frames; i++) {
+      const char *m = all + (size_t)i * 65, *c = control + (size_t)i * 65;
+      if (!m[0] || !c[0]) continue;
+      if (strcmp(m, c) != 0) { first_mismatch = i; break; }
+    }
+    if (first_mismatch >= 0) {
+      er->control = "not reproducible";
+      er->control_reason = "the core rendered different frames from the same input in two runs";
+      free(control);
+      continue;
+    }
+    er->control = "PASS";
+    for (int i = a; i <= until; i++) {
+      const char *m = all + (size_t)i * 65, *c = control + (size_t)i * 65;
+      if (!m[0] || !c[0]) continue;
+      if (strcmp(m, c) != 0) {
+        if (er->first_difference_frame < 0) er->first_difference_frame = i;
+        if (cols[i] > er->colours_at_difference) er->colours_at_difference = cols[i];
+      }
+    }
+    er->reacted = er->first_difference_frame >= 0;
+    free(control);
   }
 
   r->all_frames = all;
   free(cols);
-  free(mark);
-  ezcore_unload(s);
   return r->exit_code;
 
 done:
@@ -1741,12 +1879,17 @@ static int check_save_cycles(const context_t *ctx, result_t *r) {
 }
 
 static void compute_verdicts(const spec_t *sp, result_t *r) {
-  /* README: every event must change the frame AND both frames around it must
-   * clear the colour floor. */
+  /* Every event must react, and the frame before the press and at least one
+   * frame that differs must clear the colour floor: a press may start with a
+   * fade, but it has to lead to a real picture. An event a control
+   * run could not judge (not reproducible, or the run failed) is not a pass. */
   bool video = true;
-  for (int i = 0; i < r->nevents; i++)
-    if (!r->events[i].changed || r->events[i].colours_before < sp->min_colours ||
-        r->events[i].colours_after < sp->min_colours) video = false;
+  for (int i = 0; i < r->nevents; i++) {
+    const event_result *er = &r->events[i];
+    if (!er->reacted || !er->control || strcmp(er->control, "PASS") != 0 ||
+        er->colours_before < sp->min_colours ||
+        er->colours_at_difference < sp->min_colours) video = false;
+  }
   r->v_video = !sp->video_changes ? "SKIP" : video ? "PASS" : "FAIL";
 
   /* README: the floor is met when at least one sampled frame has that many
@@ -1822,15 +1965,25 @@ static void print_result(FILE *o, const result_t *r) {
   fputs("\n  ],\n  \"input_events\": [", o);
   for (int i = 0; i < r->nevents; i++) {
     fprintf(o, "%s\n    {\"at\": %d, \"hold\": %d, \"port\": %d, \"changed\": %s, "
-                "\"colours_before\": %d, \"colours_after\": %d}",
+               "\"colours_before\": %d, \"colours_after\": %d, "
+               "\"reacted\": %s, \"first_difference_frame\": %d, "
+               "\"colours_at_difference\": %d, \"control\": ",
             i ? "," : "", r->events[i].at, r->events[i].hold,
             r->events[i].port,
             r->events[i].changed ? "true" : "false",
-            r->events[i].colours_before, r->events[i].colours_after);
+            r->events[i].colours_before, r->events[i].colours_after,
+            r->events[i].reacted ? "true" : "false",
+            r->events[i].first_difference_frame,
+            r->events[i].colours_at_difference);
+    jout_string(o, r->events[i].control ? r->events[i].control : "error");
+    fputs(", \"control_reason\": ", o);
+    jout_string(o, r->events[i].control_reason ? r->events[i].control_reason : "");
+    fputc('}', o);
   }
   fprintf(o, "\n  ],\n  \"audio\": {\"total_samples\": %llu, \"rms\": %.8f, "
-              "\"longest_silent_run\": %d},\n",
-          (unsigned long long)r->audio_samples, r->audio_rms, r->audio_silent);
+              "\"dc_offset\": %.8f, \"longest_silent_run\": %d},\n",
+          (unsigned long long)r->audio_samples, r->audio_rms, r->audio_dc,
+          r->audio_silent);
   fprintf(o, "  \"speed\": {\"unpaced_fps\": %.3f, \"realtime_ratio\": %.4f},\n",
           r->unpaced_fps, r->realtime_ratio);
   fputs("  \"save_state\": {\"verdict\": ", o);
