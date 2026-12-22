@@ -83,6 +83,14 @@ def verify(dest: Path, pin: dict[str, str]) -> None:
                 f"not the pinned {pin['commit']}")
 
 
+def replaceable(dest: Path, pin: dict[str, str]) -> bool:
+    """Whether dest may be deleted: empty, or a tree an earlier fetch made."""
+    if not dest.is_dir():
+        return False
+    entries = {entry.name for entry in dest.iterdir()}
+    return entries <= {".git"} or header_path(dest, pin).is_file()
+
+
 def fetch(dest: Path, pin: dict[str, str], repository: str | None = None) -> bool:
     """Check out the pinned commit into dest. Returns False when it was there.
 
@@ -98,6 +106,10 @@ def fetch(dest: Path, pin: dict[str, str], repository: str | None = None) -> boo
             return False
         except PinError as err:
             print(f"fetch_headers: replacing {dest}: {err}", file=sys.stderr)
+    if dest.exists() and not replaceable(dest, pin):
+        raise PinError(
+            f"{dest} exists and is not a libretro-common tree; it is left "
+            f"untouched. Name an empty or new directory")
     if shutil.which("git") is None:
         raise PinError("git is required to fetch the pinned libretro-common")
     url = repository or pin["repository"]

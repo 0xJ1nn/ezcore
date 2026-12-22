@@ -134,6 +134,16 @@ class FetchHeadersTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(sha256(header), self.pinned_header)
 
+    def test_a_folder_with_other_files_is_never_erased(self):
+        self.write_pin(self.pinned)
+        self.dest.mkdir(parents=True)
+        keep = self.dest / "notes.txt"
+        keep.write_text("mine", encoding="utf-8")
+        result = self.run_fetch()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("left untouched", result.stderr)
+        self.assertEqual(keep.read_text(encoding="utf-8"), "mine")
+
     def test_the_real_pin_names_one_full_commit(self):
         pin = json.loads(REAL_PIN.read_text(encoding="utf-8"))["libretro_common"]
         self.assertRegex(pin["commit"], r"^[0-9a-f]{40}$")

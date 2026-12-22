@@ -49,7 +49,7 @@ if(NOT DEFINED EZCORE_LIBRETRO_COMMON_INCLUDE)
     else()
       find_program(EZCORE_PYTHON3 NAMES python3 python)
       if(NOT EZCORE_PYTHON3)
-        set(EZCORE_LIBRETRO_COMMON_ERROR
+        string(CONCAT EZCORE_LIBRETRO_COMMON_ERROR
           "libretro.h is not vendored and no python3 was found to fetch the "
           "pinned commit with. Run scripts/build_core.sh --fetch-headers.")
       else()
