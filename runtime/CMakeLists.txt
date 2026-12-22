@@ -579,6 +579,29 @@ if(APPLE)
   set_target_properties(synth_options_libretro PROPERTIES SUFFIX ".dylib")
 endif()
 
+# --- Synthetic cores for the play harness's own checks: one behaviour each of
+# what a video or audio check must tell apart (see synth_play_core.c). An
+# animated picture that ignores input, a late reaction, an immediate one, a
+# core that differs from run to run, and audio variants for DC output, DC with
+# a tone, a level ramp and a ramp with a tone. No game content is involved.
+foreach(variant
+    animated_ignores_input reacts_late reacts_at_once run_varies
+    audio_dc audio_dc_tone audio_ramp audio_ramp_tone)
+  string(TOUPPER ${variant} VARIANT_UPPER)
+  add_library(synth_play_${variant}_libretro SHARED
+    test/synth_core/synth_play_core.c
+  )
+  target_compile_definitions(synth_play_${variant}_libretro PRIVATE
+    EZCORE_PLAY_${VARIANT_UPPER}
+  )
+  target_include_directories(synth_play_${variant}_libretro PRIVATE
+    ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+  )
+  if(APPLE)
+    set_target_properties(synth_play_${variant}_libretro PROPERTIES SUFFIX ".dylib")
+  endif()
+endforeach()
+
 # --- Synthetic core that reads every input device (P3) ---
 add_library(synth_input_libretro SHARED
   test/synth_core/synth_input_core.c
