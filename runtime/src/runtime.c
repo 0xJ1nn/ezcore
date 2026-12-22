@@ -1768,15 +1768,18 @@ static void dir_or_cwd(char *dir, size_t len) {
 static void ezcore_abs_dir(char *out, size_t out_len, const char *dir) {
   out[0] = '\0';
   if (!dir || !dir[0]) return;
-  char joined[1400];
+  /* An absolute folder is kept exactly as given: a Windows network (UNC)
+   * path must keep its two leading separators. */
   if (ezcore_is_abs_path(dir)) {
-    snprintf(joined, sizeof(joined), "%s", dir);
-  } else {
-    char *cwd = ezcore_getcwd_abs();
-    if (!cwd) { snprintf(out, out_len, "%s", dir); return; }
-    snprintf(joined, sizeof(joined), "%s/%s", cwd, dir);
-    free(cwd);
+    snprintf(out, out_len, "%s", dir);
+    return;
   }
+  char joined[1400];
+  char *cwd = ezcore_getcwd_abs();
+  if (!cwd) { snprintf(out, out_len, "%s", dir); return; }
+  int jn = snprintf(joined, sizeof(joined), "%s/%s", cwd, dir);
+  free(cwd);
+  if (jn < 0 || (size_t)jn >= sizeof(joined)) { snprintf(out, out_len, "%s", dir); return; }
   size_t used = 0;
   char norm[1400];
   norm[0] = '\0';
@@ -1806,7 +1809,11 @@ static void ezcore_abs_dir(char *out, size_t out_len, const char *dir) {
       norm[used] = '\0';
       continue;
     }
-    if (used + n + 2 >= sizeof(norm)) break;
+    if (used + n + 2 >= sizeof(norm)) {
+      /* Too long to resolve: keep the folder as given rather than cut it. */
+      snprintf(out, out_len, "%s", dir);
+      return;
+    }
     norm[used++] = '/';
     memcpy(norm + used, start, n);
     used += n;
