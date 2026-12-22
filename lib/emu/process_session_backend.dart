@@ -211,6 +211,7 @@ class ProcessSessionBackend implements CoreSessionBackend {
     required String systemDir,
     required String saveDir,
     Map<String, String> coreOptions = const {},
+    List<({String dir, String file, String to})> saveCarryOver = const [],
     int language = 0,
     String username = '',
   }) async {
@@ -226,6 +227,13 @@ class ProcessSessionBackend implements CoreSessionBackend {
         ..str(k)
         ..str(v),
     );
+    w.u32(saveCarryOver.length);
+    for (final e in saveCarryOver) {
+      w
+        ..str(e.dir)
+        ..str(e.file)
+        ..str(e.to);
+    }
     final r = await _call(w, limit: openWatchdog);
     final name = r.str();
     final width = r.u32(), height = r.u32();

@@ -23,6 +23,30 @@ int ezcore_abi_version(void);
  * system/save paths (mupen64plus crashes without them). */
 void ezcore_set_dirs(const char *system_dir, const char *save_dir);
 
+/* The folder a core gets for one game: <save_dir>/<content stem>, which is
+ * what RET_ENVIRONMENT_GET_SAVE_DIRECTORY answers once a game is loaded. It is
+ * the frontend's own rule, so a caller that needs to place a file where the
+ * core will look asks here instead of repeating the rule. [content_path] is
+ * the path the game is loaded from. Returns false (and writes nothing) when no
+ * save directory is configured or the path does not fit. Safe to call before
+ * ezcore_load_game: it derives the path and creates nothing. */
+bool ezcore_game_save_dir_for(const char *content_path, char *out,
+                              size_t out_len);
+
+/* Saves to carry over from a place an older version wrote them to, declared
+ * by the app from its core catalog. Each entry is the file [file] in the
+ * folder [dir] (relative to the system directory), copied to [to] in the
+ * game's own save folder (the folder ezcore_game_save_dir returns) when that
+ * game has no copy yet. [to] may hold %s, replaced by the content's file name
+ * without its extension. The copy runs before the core is given the game and
+ * only into a folder that is empty, so a save the runtime restored from the
+ * game's battery archive always wins. The old file is copied, never moved or
+ * changed. Call before ezcore_load (it belongs to the session's setup, like
+ * ezcore_set_dirs); entries are copied up to
+ * EZCORE_SAVE_CARRY_OVER_MAX, and longer ones are ignored. */
+#define EZCORE_SAVE_CARRY_OVER_MAX 4
+bool ezcore_set_save_carry_over(const char *const (*entries)[3], unsigned count);
+
 /* The rate this host's audio device runs at, reported to cores that ask for
  * the frontend's target sample rate (RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE).
  * A core that is not answered resamples nothing and hands over its own

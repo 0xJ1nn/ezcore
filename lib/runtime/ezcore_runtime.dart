@@ -243,6 +243,18 @@ class EzCoreRuntime {
           'ezcore_set_dirs',
         )
         .asFunction<void Function(Pointer<Uint8>, Pointer<Uint8>)>();
+    _setSaveCarryOver = _lib
+        .lookup<
+          NativeFunction<
+            Bool Function(
+              Pointer<Pointer<Uint8>>,
+              Uint32,
+            )
+          >
+        >('ezcore_set_save_carry_over')
+        .asFunction<
+          bool Function(Pointer<Pointer<Uint8>>, int)
+        >();
     _setLanguage = _lib
         .lookup<NativeFunction<Void Function(Uint32)>>('ezcore_set_language')
         .asFunction<void Function(int)>();
@@ -508,6 +520,7 @@ class EzCoreRuntime {
   late final void Function(Pointer<Void>) _cheatReset;
   late final bool Function(Pointer<Void>, int, bool, Pointer<Uint8>) _cheatSet;
   late final void Function(Pointer<Uint8>, Pointer<Uint8>) _setDirs;
+  late final bool Function(Pointer<Pointer<Uint8>>, int) _setSaveCarryOver;
   late final void Function(int) _setLanguage;
   late final void Function(Pointer<Uint8>) _setUsername;
   late final int Function(Pointer<Void>) _serializationFlags;
@@ -678,6 +691,35 @@ class EzCoreRuntime {
     } finally {
       _free(sysPtr);
       _free(savePtr);
+    }
+  }
+
+  /// Declares the shared saves an older version kept in the system folder, so
+  /// the runtime carries each into a game's own save folder when the game
+  /// starts ([entries] of folder, file and target name; `%s` in the target is
+  /// the content stem). Returns false when the runtime refused an entry.
+  bool setSaveCarryOver(List<({String dir, String file, String to})> entries) {
+    if (entries.isEmpty) return _setSaveCarryOver(nullptr, 0);
+    // The runtime reads `const char *[count][3]`: one block of count * 3
+    // string pointers, row after row, not a table of row pointers.
+    final strings = <Pointer<Uint8>>[];
+    final table = calloc(
+      entries.length * 3 * sizeOf<Pointer<Uint8>>(),
+    ).cast<Pointer<Uint8>>();
+    try {
+      for (final e in entries) {
+        for (final part in [e.dir, e.file, e.to]) {
+          final p = _toNativeUtf8(part);
+          table[strings.length] = p;
+          strings.add(p);
+        }
+      }
+      return _setSaveCarryOver(table, entries.length);
+    } finally {
+      for (final p in strings) {
+        _free(p);
+      }
+      _free(table);
     }
   }
 

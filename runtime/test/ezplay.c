@@ -1526,6 +1526,19 @@ static int check_battery(const context_t *ctx, result_t *r) {
       r->battery_reason = "no save folder for a core that saves by file";
       goto done;
     }
+    char archive_path[1300];
+    snprintf(archive_path, sizeof(archive_path), "%s.srm", save_dir);
+    FILE *archive_file = ezcore_fopen(archive_path, "rb");
+    if (archive_file) fclose(archive_file);
+    if (!archive_file) {
+      /* A FAIL with the real cause: the core wrote nothing this route could
+       * keep. It may never have saved (no save in this route for this dump),
+       * or it saved somewhere the frontend does not persist -- a bare
+       * system folder, for one. Both leave the same empty folder, and the
+       * system folder is named so the reader can tell which. */
+      r->battery_reason = "the core wrote no save file this route could keep";
+      goto done;
+    }
     uint64_t before = 0;
     size_t before_bytes = 0;
     unsigned before_files = 0;

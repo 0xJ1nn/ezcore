@@ -290,6 +290,7 @@ static int open_engine(host_t *h, uint8_t **resp, uint32_t *len) {
   put_str(&m, ".");
   put_str(&m, ".");
   put_u32(&m, 0);
+  put_u32(&m, 0); /* no save carry-over entries */
   return call(h, &m, resp, len);
 }
 
