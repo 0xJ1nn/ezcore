@@ -441,6 +441,13 @@ class _PlayerScreenState extends State<PlayerScreen>
             coreId: manifest.id,
             gameId: game.id,
           ),
+          // A core that used to keep every game's saves in the system folder
+          // gets them copied into this game's own folder by the runtime, so an
+          // update does not look like a lost save. The old files stay.
+          saveCarryOver: [
+            for (final e in manifest.saveCarryOver)
+              (dir: e.dir, file: e.file, to: e.to),
+          ],
           // The game's text language and the name it greets the player with.
           // English and no name until the player sets them.
           language:

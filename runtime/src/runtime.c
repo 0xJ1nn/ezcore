@@ -570,8 +570,8 @@ static bool ezcore_make_dirs(const char *path) {
  * there, so two games never share a file name and the whole folder is what a
  * backup copies. Empty when no save directory is configured, which leaves
  * GET_SAVE_DIRECTORY answering with the working directory, as before. */
-static void ezcore_game_save_dir_for(char *out, size_t out_len,
-                                     const char *rom_path) {
+static void game_save_dir_derive(char *out, size_t out_len,
+                                 const char *rom_path) {
   out[0] = '\0';
   if (!rom_path || !rom_path[0] || !g_save_dir[0]) return;
   const char *base = rom_path;
@@ -588,6 +588,136 @@ static void ezcore_game_save_dir_for(char *out, size_t out_len,
   if (stem > 200) stem = 200;
   int n = snprintf(out, out_len, "%s/%.*s", g_save_dir, (int)stem, base);
   if (n < 0 || (size_t)n >= out_len) out[0] = '\0';
+}
+
+bool ezcore_game_save_dir_for(const char *content_path, char *out,
+                              size_t out_len) {
+  if (!out || out_len == 0) return false;
+  game_save_dir_derive(out, out_len, content_path);
+  return out[0] != '\0';
+}
+
+/* ---- Carrying old shared saves into a game's own folder ---------------- */
+
+typedef struct {
+  char dir[300];
+  char file[201];
+  char to[201];
+} carry_entry;
+
+static carry_entry g_carry[EZCORE_SAVE_CARRY_OVER_MAX];
+static unsigned g_carry_count;
+
+bool ezcore_set_save_carry_over(const char *const (*entries)[3],
+                                unsigned count) {
+  g_carry_count = 0;
+  if (!entries) return true;
+  if (count > EZCORE_SAVE_CARRY_OVER_MAX) return false;
+  for (unsigned i = 0; i < count; i++) {
+    for (int part = 0; part < 3; part++) {
+      const char *v = entries[i][part];
+      if (!v || !v[0]) return false;
+    }
+    if (strlen(entries[i][0]) >= sizeof(g_carry[i].dir) ||
+        strlen(entries[i][1]) >= sizeof(g_carry[i].file) ||
+        strlen(entries[i][2]) >= sizeof(g_carry[i].to))
+      return false;
+  }
+  for (unsigned i = 0; i < count; i++) {
+    snprintf(g_carry[i].dir, sizeof(g_carry[i].dir), "%s", entries[i][0]);
+    snprintf(g_carry[i].file, sizeof(g_carry[i].file), "%s", entries[i][1]);
+    snprintf(g_carry[i].to, sizeof(g_carry[i].to), "%s", entries[i][2]);
+  }
+  g_carry_count = count;
+  return true;
+}
+
+/* Writes [data] to [path] through a temporary name and a rename, so an
+ * interrupted write never leaves a half file that later looks complete. */
+static bool carry_write(const char *path, const unsigned char *data, size_t len) {
+  char tmp[1300];
+  int n = snprintf(tmp, sizeof(tmp), "%s.ezcarry", path);
+  if (n <= 0 || (size_t)n >= sizeof(tmp)) return false;
+  FILE *f = ezcore_fopen(tmp, "wb");
+  if (!f) return false;
+  bool ok = fwrite(data, 1, len, f) == len;
+  if (fclose(f) != 0) ok = false;
+  if (!ok || !ezcore_file_replace(tmp, path)) {
+    ezcore_remove(tmp);
+    return false;
+  }
+  return true;
+}
+
+/* Copies each declared old shared save into the game's own save folder.
+ *
+ * Runs after the per-game folder exists and after the game's battery archive
+ * was restored, and only when the core's folder holds nothing yet: a save the
+ * runtime restored for this game always wins over the shared one. Every game
+ * may receive the same copy, because the old file holds all games' saves and
+ * the core picks its own out of it. The old file is only read. */
+static void ezcore_carry_over_saves(const char *rom_path, const char *game_dir) {
+  if (!g_carry_count || !rom_path || !game_dir[0]) return;
+  /* A restored save is in the folder before the core starts; do not touch it. */
+  ezcore_dir_iter *it = ezcore_dir_open(game_dir);
+  if (!it) return;
+  char name[300];
+  bool is_dir = false;
+  unsigned long long size = 0;
+  bool empty = !ezcore_dir_next(it, name, sizeof(name), &is_dir, &size);
+  ezcore_dir_close(it);
+  if (!empty) return;
+
+  const char *base = rom_path;
+  for (const char *p = rom_path; *p; p++)
+    if (*p == '/' || *p == '\\') base = p + 1;
+  size_t stem = strlen(base);
+  for (size_t i = stem; i > 0; i--) {
+    if (base[i - 1] == '.') {
+      if (i > 1) stem = i - 1;
+      break;
+    }
+  }
+  if (stem > 200) stem = 200;
+
+  for (unsigned i = 0; i < g_carry_count; i++) {
+    char source[1300], target[1300], name_out[400];
+    snprintf(source, sizeof(source), "%s/%s/%s", g_system_dir, g_carry[i].dir,
+             g_carry[i].file);
+    FILE *in = ezcore_fopen(source, "rb");
+    if (!in) continue;  /* nothing to carry for this game */
+    /* The target name: %s becomes the content stem, the name these cores
+     * give their per-game files. */
+    const char *fmt = g_carry[i].to;
+    const char *mark = strstr(fmt, "%s");
+    if (mark) {
+      snprintf(name_out, sizeof(name_out), "%.*s%.*s%s", (int)(mark - fmt), fmt,
+               (int)stem, base, mark + 2);
+    } else {
+      snprintf(name_out, sizeof(name_out), "%s", fmt);
+    }
+    int n = snprintf(target, sizeof(target), "%s/%s", game_dir, name_out);
+    if (n <= 0 || (size_t)n >= sizeof(target)) {
+      fclose(in);
+      continue;
+    }
+    FILE *existing = ezcore_fopen(target, "rb");
+    if (existing) {
+      fclose(existing);
+      fclose(in);
+      continue;
+    }
+    fseek(in, 0, SEEK_END);
+    long len = ftell(in);
+    fseek(in, 0, SEEK_SET);
+    unsigned char *data = len > 0 ? (unsigned char *)malloc((size_t)len) : NULL;
+    bool got = len > 0 && data && fread(data, 1, (size_t)len, in) == (size_t)len;
+    fclose(in);
+    if (!got || !carry_write(target, data, (size_t)len)) {
+      emit_log(3, "[ezcore] cannot carry over a save into: %s\n", game_dir);
+    }
+    free(data);
+  }
 }
 
 /* The session's battery-backed region, through whichever interface the core
@@ -682,11 +812,25 @@ static void ezcore_battery_write(const char *path, const unsigned char *data,
  * end is ignored whole: a damaged archive must never leave a half save.
  */
 
-#define EZCORE_SAVE_ARCHIVE_MAX (16u * 1024u * 1024u)
-/* One archive holds a save folder, not a file system: 64 members is already
- * generous for a core that writes its srm plus a config. */
-#define EZCORE_SAVE_ARCHIVE_MEMBERS 64
+/* Two PlayStation 2 memory cards (8 MiB each) plus their spare areas are
+ * more than 16 MiB, and a PSP memory stick holds many saves, so the archive
+ * ceiling is 64 MiB. It bounds what an archive can hold, not what is held in
+ * memory: members are read and written one at a time. */
+#define EZCORE_SAVE_ARCHIVE_MAX (64u * 1024u * 1024u)
+/* A save folder is not a file system, but a memory card is a tree: Dolphin
+ * keeps its configuration, caches, logs and the memory card under one user
+ * folder, and a PSP memory stick holds many SAVEDATA folders. The ceiling
+ * fits those and stays bounded, because the archive is read back into
+ * memory. */
+#define EZCORE_SAVE_ARCHIVE_MEMBERS 512
 #define EZCORE_SAVE_NAME_MAX 200
+/* How deep a member path may go: a save tree is a folder or two under the
+ * save directory, never a file system. Bounds the walk and the restore. */
+#define EZCORE_SAVE_PATH_DEPTH 8
+/* The record that ends an archive: a name length no member can have. Without
+ * it a damaged tail that still parses as a record would be read as a whole
+ * save, and a save cut short would be restored as if complete. */
+#define EZCORE_SAVE_ARCHIVE_END 0xFFFFFFFFu
 
 typedef struct {
   char name[EZCORE_SAVE_NAME_MAX + 1];
@@ -736,9 +880,38 @@ static void free_members(save_member *m, unsigned count) {
   for (unsigned i = 0; i < count; i++) free(m[i].data);
 }
 
+/* A member name is a path relative to the save folder: no absolute path, no
+ * backslash, no ":" (a drive or stream name on Windows, which would turn
+ * "a:b" into a different file), no "." or ".." component, no empty
+ * component, and at most EZCORE_SAVE_PATH_DEPTH components. Anything else
+ * could write outside the folder the archive is restored into. */
+static bool valid_member_name(const char *name) {
+  if (!name[0] || name[0] == '/' || strchr(name, '\\') || strchr(name, ':'))
+    return false;
+  const char *p = name;
+  unsigned depth = 0;
+  while (*p) {
+    const char *end = strchr(p, '/');
+    size_t len = end ? (size_t)(end - p) : strlen(p);
+    if (len == 0 || (len == 1 && p[0] == '.') ||
+        (len == 2 && p[0] == '.' && p[1] == '.') ||
+        ++depth > EZCORE_SAVE_PATH_DEPTH)
+      return false;
+    if (!end) break;
+    p = end + 1;
+  }
+  return true;
+}
+
 /* Reads one archive into memory. False on any malformed record, a member
  * larger than the ceiling, or trailing bytes after the last member -- an
- * archive this function did not write is not one to trust with a save. */
+ * archive this function did not write is not one to trust with a save.
+ *
+ * An archive written here ends with an explicit end record, and the reader
+ * requires it: a tail cut short is then refused instead of being read as a
+ * clean end (which would restore a save missing its last member, or none at
+ * all). The format has never been in a release, so no player holds an
+ * archive without the end record. */
 static bool read_archive(const char *archive, save_member *out, unsigned *count) {
   FILE *f = ezcore_fopen(archive, "rb");
   if (!f) return false;
@@ -748,7 +921,15 @@ static bool read_archive(const char *archive, save_member *out, unsigned *count)
   while (ok) {
     uint32_t name_len = 0;
     if (!read_u32(f, &name_len)) {
-      ok = feof(f) != 0; /* a clean end; a short read mid-record is not */
+      /* An archive must end with its end record: a tail cut exactly at a
+       * member boundary is otherwise indistinguishable from a whole save.
+       * Nothing older is ever read: the format has not been released. */
+      ok = false;
+      break;
+    }
+    if (name_len == EZCORE_SAVE_ARCHIVE_END) {
+      /* The end record must be the last thing in the file. */
+      ok = fgetc(f) == EOF;
       break;
     }
     if (name_len == 0 || name_len > EZCORE_SAVE_NAME_MAX ||
@@ -758,8 +939,7 @@ static bool read_archive(const char *archive, save_member *out, unsigned *count)
     }
     if (!read_exact(f, out[n].name, name_len)) { ok = false; break; }
     out[n].name[name_len] = '\0';
-    if (strchr(out[n].name, '/') || strchr(out[n].name, '\\') ||
-        !strcmp(out[n].name, ".") || !strcmp(out[n].name, "..")) {
+    if (!valid_member_name(out[n].name)) {
       ok = false;
       break;
     }
@@ -787,55 +967,108 @@ static bool read_archive(const char *archive, save_member *out, unsigned *count)
   return n > 0;
 }
 
-/* Every regular file in `dir` becomes one member. Skips directories, the
- * temporary names this code itself uses, and anything whose name could not be
- * written back safely. Returns false when the folder is missing, empty or
- * over the ceiling; the caller then leaves the previous archive in place. */
-static bool collect_members(const char *dir, save_member *out, unsigned *count) {
-  unsigned n = 0;
-  uint64_t total = 0;
-  bool ok = true;
+/* A file that is regenerated rather than saved: a log or a cache. Dolphin
+ * writes its shader pipeline caches and its log under the same per-game save
+ * folder as the memory card (User/Cache/Shaders, User/Cache, User/Logs,
+ * seen in a GameCube run), and a cache that grows can push the real save
+ * over the archive ceiling. Losing a cache costs one slow boot; losing the
+ * save costs the game. */
+static bool is_regenerable(const char *name, size_t name_len) {
+  static const char *const suffixes[] = {".log", ".cache"};
+  for (size_t i = 0; i < sizeof(suffixes) / sizeof(suffixes[0]); i++) {
+    size_t len = strlen(suffixes[i]);
+    if (name_len > len && !strncmp(name + name_len - len, suffixes[i], len))
+      return true;
+  }
+  return false;
+}
+
+/* Every regular file in `dir` and its sub-folders becomes one member, named
+ * by its path relative to `dir` with '/' separators. A core's save is often a
+ * tree, not one file -- a GameCube memory card lives in <save>/User/GC/EUR/
+ * Card A, a PSP save in <save>/PSP/SAVEDATA/<game> -- so keeping only the top
+ * level would drop most of the save. Skips the temporary names this code
+ * itself uses, symbolic links (the iterator reports them as neither file nor
+ * folder), folders deeper than EZCORE_SAVE_PATH_DEPTH, and anything whose
+ * name could not be written back safely. Returns false when the folder is
+ * missing, holds no file, or a file cannot be read or be kept; the caller
+ * then leaves the previous archive in place. */
+static bool collect_members_dir(const char *root, const char *dir,
+                                unsigned depth, save_member *out,
+                                unsigned *count, uint64_t *total) {
   ezcore_dir_iter *it = ezcore_dir_open(dir);
   if (!it) return false;
+  bool ok = true;
   char name[300];
   bool is_dir = false;
   unsigned long long size = 0;
   while (ok && ezcore_dir_next(it, name, sizeof(name), &is_dir, &size)) {
-    size_t name_len = strlen(name);
-    bool usable = !is_dir && name_len > 0 && name_len <= EZCORE_SAVE_NAME_MAX &&
-                  !strchr(name, '/') && !strchr(name, '\\') &&
-                  !strstr(name, ".tmp");
-    if (usable && n < EZCORE_SAVE_ARCHIVE_MEMBERS &&
-        total + name_len + size + 12 <= EZCORE_SAVE_ARCHIVE_MAX) {
-      char path[1200];
-      ezcore_path_join(path, sizeof(path), dir, name);
-      FILE *in = ezcore_fopen(path, "rb");
-      if (!in) {
-        ok = false;
-        break;
+    char path[1200];
+    ezcore_path_join(path, sizeof(path), dir, name);
+    if (is_dir) {
+      if (depth >= EZCORE_SAVE_PATH_DEPTH) {
+        /* One deep folder is skipped, not the whole save: what sits above
+         * it is still kept, and the line says what was left out. */
+        emit_log(2, "[ezcore] save folder is deeper than %d levels, not kept: %s\n",
+                 EZCORE_SAVE_PATH_DEPTH, path);
+        continue;
       }
-      unsigned char *buf = (unsigned char *)malloc(size ? (size_t)size : 1);
-      bool got = buf && read_exact(in, buf, (size_t)size) && fgetc(in) == EOF;
-      fclose(in);
-      if (!got) {
-        free(buf);
-        ok = false;
-        break;
-      }
-      snprintf(out[n].name, sizeof(out[n].name), "%s", name);
-      out[n].data = buf;
-      out[n].len = (size_t)size;
-      total += name_len + size + 12;
-      n++;
+      ok = collect_members_dir(root, path, depth + 1, out, count, total);
+      continue;
     }
+    if (!size) continue;  /* not a regular file (a link, a socket) */
+    /* The member name is the path below the root, which is what restore
+     * joins back onto a fresh folder. */
+    const char *rel = path + strlen(root);
+    if (*rel == '/') rel++;
+    size_t name_len = strlen(rel);
+    if (name_len == 0 || name_len > EZCORE_SAVE_NAME_MAX ||
+        !valid_member_name(rel) || strstr(name, ".tmp")) {
+      emit_log(2, "[ezcore] save file has a name that cannot be kept: %s\n", path);
+      continue;
+    }
+    if (is_regenerable(name, strlen(name))) continue;
+    if (*count >= EZCORE_SAVE_ARCHIVE_MEMBERS ||
+        *total + name_len + size + 12 > EZCORE_SAVE_ARCHIVE_MAX) {
+      /* Not a broken save, but it cannot be kept whole, and a partial one
+       * is worse than none: say so once, in plain words. */
+      emit_log(3, "[ezcore] save is too big to keep (%u files, %llu bytes): %s\n",
+               *count, (unsigned long long)*total, root);
+      ok = false;
+      break;
+    }
+    FILE *in = ezcore_fopen(path, "rb");
+    if (!in) {
+      ok = false;
+      break;
+    }
+    unsigned char *buf = (unsigned char *)malloc(size ? (size_t)size : 1);
+    bool got = buf && read_exact(in, buf, (size_t)size) && fgetc(in) == EOF;
+    fclose(in);
+    if (!got) {
+      free(buf);
+      ok = false;
+      break;
+    }
+    snprintf(out[*count].name, sizeof(out[*count].name), "%s", rel);
+    out[*count].data = buf;
+    out[*count].len = (size_t)size;
+    *total += name_len + size + 12;
+    (*count)++;
   }
   ezcore_dir_close(it);
-  if (!ok) {
-    free_members(out, n);
+  return ok;
+}
+
+static bool collect_members(const char *dir, save_member *out, unsigned *count) {
+  *count = 0;
+  uint64_t total = 0;
+  if (!collect_members_dir(dir, dir, 0, out, count, &total)) {
+    free_members(out, *count);
+    *count = 0;
     return false;
   }
-  *count = n;
-  return n > 0;
+  return *count > 0;
 }
 
 /* Packs the core's save folder into the host's battery file, atomically.
@@ -854,6 +1087,7 @@ static void ezcore_backup_save_dir(const char *dir, const char *archive) {
     ok = write_u32(f, name_len) && write_exact(f, members[i].name, name_len) &&
          write_u64(f, members[i].len) && write_exact(f, members[i].data, members[i].len);
   }
+  if (ok) ok = write_u32(f, EZCORE_SAVE_ARCHIVE_END);
   if (f && fclose(f) != 0) ok = false;
   if (!ok || !ezcore_file_replace(tmp, archive)) {
     ezcore_remove(tmp);
@@ -888,6 +1122,15 @@ static void ezcore_restore_save_dir(const char *dir, const char *archive) {
     if (existing) {
       fclose(existing);
       continue;
+    }
+    /* The member may sit in a folder the archive kept but this fresh folder
+     * does not have yet: make its parents before writing the file. */
+    char parents[1200];
+    snprintf(parents, sizeof(parents), "%s", path);
+    char *slash = strrchr(parents, '/');
+    if (slash) {
+      *slash = '\0';
+      ezcore_make_dirs(parents);
     }
     FILE *f = ezcore_fopen(tmp, "wb");
     bool wrote = f && write_exact(f, members[i].data, members[i].len);
@@ -2531,9 +2774,12 @@ bool ezcore_load_game(ezcore_session *s, const char *rom_path, const void *data,
    * not run a frame yet, so a saved image can only be loaded now. The folder
    * is created first, so a core that saves at any point finds somewhere. */
   ezcore_save_path_for(s->save_path, sizeof(s->save_path), rom_path);
-  ezcore_game_save_dir_for(s->game_save_dir, sizeof(s->game_save_dir), rom_path);
+  game_save_dir_derive(s->game_save_dir, sizeof(s->game_save_dir), rom_path);
   if (s->game_save_dir[0]) ezcore_make_dirs(s->game_save_dir);
   ezcore_restore_save_dir(s->game_save_dir, s->save_path);
+  /* After the restore, so a save this game already had always wins over an
+   * old shared one, and before the core starts, so it sees the card. */
+  ezcore_carry_over_saves(rom_path, s->game_save_dir);
   struct retro_game_info info = {rom_path, data, size, NULL};
   bool ok = s->retro_load_game(&info);
   if (ok) clear_input(s);

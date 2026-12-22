@@ -65,6 +65,10 @@ class EmulationWorker implements CoreSessionBackend {
     required String saveDir,
     Map<String, String> coreOptions = const {},
 
+    /// Shared saves an older version kept in the system folder, carried into
+    /// the game's own save folder by the runtime when the game starts.
+    List<({String dir, String file, String to})> saveCarryOver = const [],
+
     /// The player's identity, answered to the core through GET_LANGUAGE and
     /// GET_USERNAME while the game loads.
     int language = 0,
@@ -84,6 +88,10 @@ class EmulationWorker implements CoreSessionBackend {
               'system': systemDir,
               'save': saveDir,
               'options': coreOptions,
+              'carryOver': [
+                for (final e in saveCarryOver)
+                  {'dir': e.dir, 'file': e.file, 'to': e.to},
+              ],
               'language': language,
               'username': username,
             })
@@ -255,6 +263,14 @@ Future<void> _workerMain(SendPort ready) async {
           Map<String, String?>.from(args['runtime'] as Map),
         );
         rt.setDirs(args['system'] as String, args['save'] as String);
+        rt.setSaveCarryOver([
+          for (final e in (args['carryOver'] as List?) ?? const [])
+            (
+              dir: (e as Map)['dir'] as String,
+              file: e['file'] as String,
+              to: e['to'] as String,
+            ),
+        ]);
         service = EmulationService(runtime: rt);
         await service.start(
           corePath: args['core'] as String,

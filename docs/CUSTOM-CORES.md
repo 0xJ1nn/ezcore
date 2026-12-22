@@ -61,6 +61,7 @@ any other top-level key fails validation.
 | `blocked_reason` | string | hold cores | Why a core is under a legal or IP hold |
 | `notes` | string | optional | Free-form operator notes |
 | `default_options` | object | optional | Starting values for the core's own options |
+| `save_carry_over` | object[] | optional | Where an older version kept a shared save, so a game with none of its own starts from it: `{dir, file, to}`, `to` naming the file in the game's save folder (`%s` is the content stem) |
 | `system_data` | string[] | optional | Core-owned folders supplied under `system/` |
 
 A complete example, using only accepted fields:

@@ -22,7 +22,8 @@
  *
  * Ops (arguments -> results on EZH_OK):
  *   OPEN       str core, str content, str system_dir, str save_dir,
- *              u32 n, n x (str key, str value)
+ *              u32 n, n x (str key, str value),
+ *              u32 c, c x (str dir, str file, str to)
  *              -> str core_name, u32 w, u32 h, f64 fps, f64 sample_rate,
  *                 u32 n_rejected, n_rejected x str key, u8 can_save
  *

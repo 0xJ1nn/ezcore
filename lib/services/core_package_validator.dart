@@ -52,6 +52,9 @@ const Set<String> kKnownManifestFields = <String>{
   'notes',
   // Recommended starting values for the core's own options (data only).
   'default_options',
+  // Where an older version kept a shared save, so a game with none of its
+  // own starts from it (data only).
+  'save_carry_over',
   // The core's own data folders for the system dir (core system data, data only).
   'system_data',
 };

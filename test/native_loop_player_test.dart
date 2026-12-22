@@ -47,6 +47,7 @@ class _FakeBackend implements CoreSessionBackend {
     required String systemDir,
     required String saveDir,
     Map<String, String> coreOptions = const {},
+    List<({String dir, String file, String to})> saveCarryOver = const [],
     int language = 0,
     String username = '',
   }) async {

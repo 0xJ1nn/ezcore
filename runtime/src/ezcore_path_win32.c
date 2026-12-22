@@ -128,9 +128,14 @@ bool ezcore_dir_next(ezcore_dir_iter *it, char *name, size_t name_len,
     int n = WideCharToMultiByte(CP_UTF8, 0, wname, -1, name, (int)name_len,
                                NULL, NULL);
     if (n <= 0) name[0] = '\0';
-    *is_dir = (it->fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-    *size = ((unsigned long long)it->fd.nFileSizeHigh << 32) |
-            it->fd.nFileSizeLow;
+    /* A reparse point (a junction or a symbolic link) is reported as
+     * neither a folder nor a file: following it could read or write outside
+     * the folder. A caller that only walks regular files and folders skips
+     * it, the same rule the POSIX iterator follows with lstat. */
+    bool link = (it->fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+    *is_dir = !link && (it->fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    *size = link ? 0 : ((unsigned long long)it->fd.nFileSizeHigh << 32) |
+                        it->fd.nFileSizeLow;
     if (*is_dir) *size = 0;
     return true;
   }
