@@ -1036,22 +1036,28 @@ class _PlayerScreenState extends State<PlayerScreen>
         ),
       );
     }
-    // Phone landscape: the largest integer scale that fits, clear of the
-    // bottom control row.
+    // Phone landscape: the picture keeps the centre at the largest whole
+    // scale that fits, and the controls live in the side gutters. When the
+    // two cannot both fit (a notch narrows the stage), the picture gives way
+    // first: it is slid inside the free band, and only a band too narrow for
+    // it drops the scale. Without controls (a pad) the whole stage is free.
     if (family == OrbitLayout.phoneLandscape) {
-      final fit = math.min(
-        size.width / frameWidth,
-        size.height / frameHeight,
-      );
+      final band = showControls
+          ? _sideGutters(layout, size)
+          : (left: 0.0, right: size.width);
+      final fit = math.min(size.width / frameWidth, size.height / frameHeight);
       final scale = fit >= 1 ? fit.floorToDouble() : fit;
+      final w = frameWidth * scale;
       final h = frameHeight * scale;
       final top = math.max(0.0, (size.height - h - 26) / 2);
-      final box = Rect.fromLTWH(
-        (size.width - frameWidth * scale) / 2,
-        top,
-        frameWidth * scale,
-        h,
-      );
+      var left = (size.width - w) / 2;
+      final room = band.right - band.left;
+      if (left < band.left || left + w > band.right) {
+        left = room >= w
+            ? left.clamp(band.left, band.right - w)
+            : band.left + (room - w) / 2;
+      }
+      final box = Rect.fromLTWH(left, top, w, h);
       return (
         box: box,
         screen: specFor(
@@ -1078,6 +1084,27 @@ class _PlayerScreenState extends State<PlayerScreen>
       height: frameHeight * scale,
     );
     return (box: box, screen: specFor(box));
+  }
+
+  /// The free band between the touch controls on a sideways phone, in stage
+  /// coordinates: right of the d-pad (and shoulders), left of the face
+  /// cluster. The controls keep the gutters; the picture gets the middle.
+  ({double left, double right}) _sideGutters(ControlLayout layout, Size size) {
+    double rightEdge = 0, leftEdge = size.width;
+    for (final c in layout.controls) {
+      final r = c.rect.resolve(size.width, size.height);
+      switch (c.id) {
+        case 'dpad' || 'l' || 'l2' || 'z' || 'select':
+          rightEdge = math.max(rightEdge, r.right);
+        case 'a' || 'b' || 'x' || 'y' || 'r' || 'r2' ||
+            'triangle' || 'square' || 'circle' || 'cross' ||
+            'ga' || 'gb' || 'gc' || 'i' || 'ii' || 'fire' || 'start':
+          leftEdge = math.min(leftEdge, r.left);
+      }
+    }
+    // A little breathing room so a thumb resting on the d-pad's edge does
+    // not also land on the picture.
+    return (left: rightEdge + 8, right: leftEdge - 8);
   }
 
   Widget _stage(GameEntry game, Size size) {
@@ -2428,7 +2455,7 @@ class _PauseCompactPanel extends StatelessWidget {
       autofocus: autofocus,
       focusNode: autofocus ? resumeFocus : null,
       shortLabel: true,
-      height: 46,
+      height: 48,
       iconSize: 20,
       labelSize: 15,
       hintSize: 12,
