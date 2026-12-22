@@ -87,7 +87,9 @@ class EzplayTest(unittest.TestCase):
             self.assertGreaterEqual(cp["colours"], 1)
         self.assertGreater(result["audio"]["total_samples"], 0)
         self.assertGreater(result["audio"]["rms"], 0.0)
-        self.assertGreater(result["speed"]["unpaced_fps"], 0.0)
+        # A core cannot fast-forward faster than it runs flat out.
+        self.assertGreater(result["speed"]["unpaced_fps"],
+                           result["fast_forward"]["4x"] * 60)
         self.assertGreater(result["speed"]["realtime_ratio"], 0.0)
         self.assertEqual(result["save_state"]["verdict"], "PASS")
         self.assertEqual(result["save_state"]["mismatches"], 0)
