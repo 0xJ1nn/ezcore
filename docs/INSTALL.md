@@ -117,7 +117,7 @@ with the catalog id in parentheses:
 | DS | DualScreen (`dualscreen`) | `bios7.bin`, `bios9.bin`, `firmware.bin` | optional — FreeBIOS fallback built in |
 | GameCube/Wii | PowerCube (`powercube`) | `dolphin-emu/Sys/GC/<region>/IPL.bin` | optional (HLE default) |
 | NES (FDS) | NesByte (`nesbyte`) | `disksys.rom` | FDS titles only, optional |
-| PlayStation 2 | PlayStation 2 (`lrps2`) | a folder `pcsx2/bios` with your dump | required (boot gate) |
+| PlayStation 2 | PlayStation 2 (LRPS2) (`lrps2`) | a folder `pcsx2/bios` with your dump | required (boot gate) |
 
 > **Mobile note (v0.2.x):** on Android and iOS the `system/` folder lives in
 > the app's private storage and is not reachable from a normal file manager.
