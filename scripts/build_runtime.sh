@@ -10,18 +10,15 @@
 #   scripts/build_runtime.sh ios          # arm64 device (EFFECTIVE_PLATFORM_NAME)
 #
 # Outputs land in runtime/build-<platform>/ (never the Flutter build/ dir).
-# Requires: scripts/build_core.sh --fetch-headers (vendored libretro.h).
+# The libretro-common headers come from runtime/external when vendored, and
+# are otherwise fetched at the pinned commit by scripts/fetch_headers.py
+# (cmake/ezcore_libretro_common.cmake does it at configure time).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PLATFORM="${1:-macos}"
 BUILD_DIR="$ROOT/runtime/build-$PLATFORM"
 GENERATOR="${CMAKE_GENERATOR:-Ninja}"
-
-if [ ! -f "$ROOT/runtime/external/libretro-common/include/libretro.h" ]; then
-  echo "libretro.h not vendored. Run scripts/build_core.sh --fetch-headers first." >&2
-  exit 2
-fi
 
 cmake_args=(-S "$ROOT/runtime" -B "$BUILD_DIR" -G "$GENERATOR" -DCMAKE_BUILD_TYPE=Release)
 

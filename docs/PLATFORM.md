@@ -76,7 +76,7 @@ it.
    answers "no" to almost everything a core asks.
 
 **The keystone gap (count re-measured against the pinned header
-`LIBRETRO_COMMON_PIN` in `scripts/build_core.sh`; `scripts/check_env_coverage_docs.py`
+`runtime/libretro-common.json`; `scripts/check_env_coverage_docs.py`
 recomputes it from `runtime/external/libretro-common/include/libretro.h` and
 `runtime/src/runtime.c`):** `env_cb` implements **44 of the 104** `RETRO_ENVIRONMENT_*` commands;
 everything else hits `default: return false` (`runtime/src/runtime.c:197`).

@@ -36,20 +36,11 @@ clone() { # repo dest (shallow, pinned branch/tag when known)
   git clone --depth 1 ${ref:+--branch "$ref"} "$repo" "$dest"
 }
 
-# The documented environment coverage counts commands in this header, so the
-# header must not move by itself.
-LIBRETRO_COMMON_PIN=0dba3604873f41c37cd166dfb700a335743cc343
-
+# The pin and the fetch itself live in scripts/fetch_headers.py (one commit for
+# every build path); --fetch-headers keeps its documented meaning: put the
+# pinned libretro-common into runtime/external/libretro-common.
 fetch_headers() {
-  local dest="$ROOT/runtime/external/libretro-common"
-  [ -d "$dest/.git" ] || git init -q "$dest"
-  if [ "$(git -C "$dest" rev-parse -q --verify HEAD || true)" != "$LIBRETRO_COMMON_PIN" ]; then
-    git -C "$dest" fetch -q --depth 1 \
-      https://github.com/libretro/libretro-common.git "$LIBRETRO_COMMON_PIN"
-    git -C "$dest" checkout -q --detach FETCH_HEAD
-  fi
-  test -f "$dest/include/libretro.h"
-  echo "OK: libretro.h vendored"
+  python3 "$ROOT/scripts/fetch_headers.py"
 }
 
 stage() { # id file [destname]

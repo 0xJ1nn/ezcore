@@ -44,11 +44,10 @@ session is paused so a held game produces no underruns.
 
 ## Build and verify
 
-Every target uses the same CMake sources. Fetch the libretro header once, then
-use the row for the host:
+Every target uses the same CMake sources. The pinned libretro header is
+fetched by the build when it is absent, so this is enough:
 
 ```bash
-scripts/build_core.sh --fetch-headers
 scripts/build_runtime.sh linux      # or macos, windows, android, ios
 ```
 

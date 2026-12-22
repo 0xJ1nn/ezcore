@@ -20,6 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 GUARD = ROOT / "cmake" / "ezcore_bundle.cmake"
+COMMON = ROOT / "cmake" / "ezcore_libretro_common.cmake"
 PROJECT = """\
 cmake_minimum_required(VERSION 3.14)
 project(ezcore_bundle_guard NONE)
@@ -29,9 +30,11 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ezcore_bundle.cmake")
 """
 LIB = "libezcore_runtime.dll" if os.name == "nt" else "libezcore_runtime.so"
 MISSING_RUNTIME = (
-    "runtime headers are not vendored (runtime/external/libretro-common), "
-    f"so the bundle gets no {LIB}. "
-    "Run scripts/build_core.sh --fetch-headers."
+    "the runtime headers are unavailable (libretro.h is not vendored "
+    "(runtime/external/libretro-common) and EZCORE_FETCH_HEADERS is OFF. "
+    "Run scripts/build_core.sh --fetch-headers, or configure with "
+    "-DEZCORE_FETCH_HEADERS=ON to let the build fetch the pinned commit.), "
+    f"so the bundle gets no {LIB}."
 )
 
 
@@ -50,12 +53,15 @@ class BundleGuardTest(unittest.TestCase):
         self.root = Path(tmp.name)
         (self.root / "cmake").mkdir()
         shutil.copy(GUARD, self.root / "cmake" / GUARD.name)
+        shutil.copy(COMMON, self.root / "cmake" / COMMON.name)
         (self.root / "CMakeLists.txt").write_text(PROJECT)
 
     def configure(self, build_dir, generator="Ninja", *args):
+        # No network here: the header is refused rather than fetched, which is
+        # the case the guard is about (what a build without it does).
         return subprocess.run(
             ["cmake", "-S", str(self.root), "-B", str(self.root / build_dir),
-             "-G", generator, *args],
+             "-G", generator, "-DEZCORE_FETCH_HEADERS=OFF", *args],
             capture_output=True, text=True,
         )
 
