@@ -920,6 +920,105 @@ void main() {
     await _dispose(tester, state);
   });
 
+  group('touch overlay and a controller', () {
+    // The shared pad service outlives each test, so a pad an earlier test
+    // left connected would decide this group's first frame.
+    setUp(() => GamepadService.shared.connectedPad = null);
+
+    Future<void> pumpPhone(
+      WidgetTester tester,
+      AppState state, {
+      bool touch = true,
+    }) => _pumpPlayer(
+      tester,
+      state: state,
+      size: const Size(390, 844),
+      frameSize: const Size(130, 194),
+      touch: touch,
+    );
+
+    /// One method call on the pad channel, as a platform runner sends it.
+    Future<void> send(
+      WidgetTester tester,
+      String method,
+      Map<String, Object?> args,
+    ) async {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'ezcore/gamepad',
+        const StandardMethodCodec().encodeMethodCall(MethodCall(method, args)),
+        (_) {},
+      );
+      await tester.pump();
+    }
+
+    testWidgets('a connected controller hides the touch overlay', (
+      tester,
+    ) async {
+      final state = _state();
+      await pumpPhone(tester, state);
+      expect(find.byType(ControlOverlay), findsOneWidget);
+
+      await send(tester, 'connection', {'connected': true, 'name': 'Test Pad'});
+      expect(find.byType(ControlOverlay), findsNothing);
+      await _dispose(tester, state);
+    });
+
+    testWidgets('a disconnected controller brings the overlay back', (
+      tester,
+    ) async {
+      final state = _state();
+      await pumpPhone(tester, state);
+      await send(tester, 'connection', {'connected': true, 'name': 'Test Pad'});
+      expect(find.byType(ControlOverlay), findsNothing);
+
+      await send(tester, 'connection', {
+        'connected': false,
+        'name': 'Test Pad',
+      });
+      expect(find.byType(ControlOverlay), findsOneWidget);
+      await _dispose(tester, state);
+    });
+
+    testWidgets('a touch on the picture shows the overlay again', (
+      tester,
+    ) async {
+      final state = _state();
+      await pumpPhone(tester, state);
+      await send(tester, 'connection', {'connected': true, 'name': 'Test Pad'});
+      expect(find.byType(ControlOverlay), findsNothing);
+
+      await tester.tap(find.byKey(const Key('player-frame')));
+      await tester.pump();
+      expect(find.byType(ControlOverlay), findsOneWidget);
+      await _dispose(tester, state);
+    });
+
+    testWidgets('with the setting off the overlay stays while a pad is on', (
+      tester,
+    ) async {
+      final state = _state();
+      await state.setSetting('hideTouchWithPad', false);
+      await pumpPhone(tester, state);
+
+      await send(tester, 'connection', {'connected': true, 'name': 'Test Pad'});
+      expect(find.byType(ControlOverlay), findsOneWidget);
+      await _dispose(tester, state);
+    });
+
+    testWidgets('the first controller input counts as a connected pad', (
+      tester,
+    ) async {
+      final state = _state();
+      await pumpPhone(tester, state);
+      expect(find.byType(ControlOverlay), findsOneWidget);
+
+      // No connection announced: a platform that only reports the press.
+      await send(tester, 'button', {'code': 'a', 'pressed': true});
+      expect(find.byType(ControlOverlay), findsNothing);
+      await _dispose(tester, state);
+    });
+  });
+
   testWidgets('reduced motion holds the flash at 40% and drops the fade', (
     tester,
   ) async {

@@ -95,6 +95,18 @@ class GamepadService {
     return _counted(sub.cancel);
   }
 
+  /// Subscribes to "a physical controller is in use": any button or stick
+  /// event from a pad. Returns a cancel function.
+  ///
+  /// Some platforms only announce a pad when its first input arrives, so the
+  /// first event is the connection signal there. A caller that also listens
+  /// for [onConnection] gets both, and treats either as connected.
+  void Function() onActivity(void Function() handler) {
+    _ensureListening();
+    final sub = _activityCtrl.stream.listen((_) => handler());
+    return _counted(sub.cancel);
+  }
+
   /// Device polling runs only while someone is subscribed: the last cancel
   /// stops it, the next subscription starts it again.
   int _subscribers = 0;
@@ -128,6 +140,13 @@ class GamepadService {
   final _buttonCtrl = StreamController<GamepadEvent>.broadcast(sync: true);
 
   Stream<GamepadEvent> _events() => _buttonCtrl.stream;
+
+  /// Fires on every button or stick event from a pad; see [onActivity].
+  final _activityCtrl = StreamController<void>.broadcast(sync: true);
+
+  void _emitActivity() {
+    if (!_activityCtrl.isClosed) _activityCtrl.add(null);
+  }
 
   void _ensureListening() {
     if (_listening) return;
@@ -166,6 +185,7 @@ class GamepadService {
   }
 
   void _emitAxis(String axis, double value, {int port = 0}) {
+    _emitActivity();
     if (!_axisCtrl.isClosed) {
       _axisCtrl.add(GamepadAxisEvent(axis, applyDeadZone(value), port: port));
     }
@@ -173,6 +193,7 @@ class GamepadService {
 
 
   void _emitButton(String code, bool pressed, {int port = 0}) {
+    _emitActivity();
     if (!_buttonCtrl.isClosed) {
       _buttonCtrl.add(GamepadEvent(code, pressed, port: port));
     }
@@ -197,7 +218,7 @@ class GamepadService {
         final pressed = args['pressed'] as bool?;
         final port = args['port'] as int? ?? 0;
         if (code != null && pressed != null) {
-          _buttonCtrl.add(GamepadEvent(code, pressed, port: port));
+          _emitButton(code, pressed, port: port);
         }
       case 'axis':
         // Native backends (Android, Apple) report sticks the same way.
@@ -219,6 +240,7 @@ class GamepadService {
     _channel.setMethodCallHandler(null);
     _buttonCtrl.close();
     _connectionCtrl.close();
+    _activityCtrl.close();
   }
 }
 
