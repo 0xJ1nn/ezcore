@@ -120,9 +120,12 @@ bool retro_load_game(const struct retro_game_info *game) {
     g_change_at = 0;
     g_phase = 0.0;
 #if defined(EZCORE_PLAY_RUN_VARIES)
-    /* Seeded from the clock, never serialized: two sessions in one process
-     * render different pictures from the same input. */
-    g_run_seed = (uint32_t)time(NULL) ^ (uint32_t)(uintptr_t)&g_run_seed;
+    /* Seeded from the clock and from the address of a global, never
+     * serialized: two sessions in one process render different pictures
+     * from the same input. */
+    g_run_seed = (uint32_t)time(NULL) * 2654435761u ^
+                 (uint32_t)(uintptr_t)&g_run_seed ^ (uint32_t)clock();
+    g_run_seed |= 1u;
 #endif
     return true;
 }
@@ -144,12 +147,17 @@ void retro_run(void) {
     if (input_poll_cb) input_poll_cb();
     bool held = button_held();
 #if defined(EZCORE_PLAY_REACTS_LATE) || defined(EZCORE_PLAY_REACTS_AT_ONCE)
+    /* reacts_at_once changes on the frame the press is read. reacts_late
+     * changes five frames after the button is released, the way a game
+     * finishes an animation it started on the press: the release frame
+     * itself still shows the old picture, so a check that only compares
+     * that frame with the one before the press must miss the reaction. */
     if (held && !g_pressed) {
 #if defined(EZCORE_PLAY_REACTS_AT_ONCE)
         g_change_at = g_frame;
-#else
-        g_change_at = g_frame + LATE_FRAMES;
 #endif
+    } else if (!held && g_pressed) {
+        g_change_at = g_frame + LATE_FRAMES;
     }
     g_pressed = held;
 #else
