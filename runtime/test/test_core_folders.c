@@ -145,15 +145,11 @@ int main(int argc, char **argv) {
 
   /* Relative folders, as a launcher that was started one level up passes
    * them. Every answer built from them is relative unless the runtime makes
-   * it absolute. */
+   * it absolute. One level up from the working directory is the work root,
+   * so the folders are reached as "../system" and "../save". */
   char rel_sys[1300], rel_save[1300];
-  snprintf(rel_sys, sizeof(rel_sys), "%s/system", work);
-  snprintf(rel_save, sizeof(rel_save), "%s/save", work);
-  char *slash = strrchr(rel_sys, '/');
-  if (slash) memmove(rel_sys, slash + 1, strlen(slash + 1) + 1);
-  slash = strrchr(rel_save, '/');
-  if (slash) memmove(rel_save, slash + 1, strlen(slash + 1) + 1);
-
+  snprintf(rel_sys, sizeof(rel_sys), "../system");
+  snprintf(rel_save, sizeof(rel_save), "../save");
   char was[1200];
   if (!getcwd(was, sizeof(was))) {
     fprintf(stderr, "FAIL: cannot read the working directory\n");
@@ -220,6 +216,16 @@ int main(int argc, char **argv) {
     }
   }
 
+  /* Everything the core wrote has to be inside the folders that were
+   * configured, not merely out of the working directory. */
+  {
+    char probe[1400];
+    snprintf(probe, sizeof(probe), "%s/dirprobe-system.txt", sysdir);
+    if (!exists(probe)) {
+      fprintf(stderr, "FAIL: no file in the system folder (%s)\n", probe);
+      failed = 1;
+    }
+  }
   /* Pass 2: no folders configured. The answers must be absolute paths, not
    * "." and not the working directory itself (a core that writes there stays
    * put only if the process never changes directory). */
