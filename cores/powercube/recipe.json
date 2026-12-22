@@ -45,7 +45,12 @@
     "macos-arm64": "build-macos-arm64/dolphin_libretro.dylib",
     "windows-x64": "build-windows-x64/dolphin_libretro.dll"
   },
-  "patches": [],
+  "patches": [
+    {
+      "repo": "https://github.com/libretro/dolphin.git",
+      "path": "patches/powercube/0001-gpu-loop-respect-early-stop.patch"
+    }
+  ],
   "pin": "fad480aced85403350597c5914540a97f6f53549",
   "pin_verified": true,
   "pinned_targets": [
