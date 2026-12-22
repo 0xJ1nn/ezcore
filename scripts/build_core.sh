@@ -1113,6 +1113,16 @@ build_powercube() {
   clone https://github.com/libretro/dolphin.git "$SRC_DIR/dolphin-libretro"
   core_reset "$SRC_DIR/dolphin-libretro"
   (cd "$SRC_DIR/dolphin-libretro" && git submodule update --init --depth 1 --recursive)
+  # The GPU thread can idle forever when it is stopped at the end of a field
+  # before it has armed itself for that field: the stop is then cleared by the
+  # loop's own Prepare and the CPU thread waits for a frame nobody runs. See
+  # patches/powercube/.
+  local patch="$ROOT/patches/powercube/0001-gpu-loop-respect-early-stop.patch"
+  if git -C "$SRC_DIR/dolphin-libretro" apply --reverse --check "$patch" >/dev/null 2>&1; then
+    echo "-- patch already applied: $(basename "$patch")"
+  else
+    git -C "$SRC_DIR/dolphin-libretro" apply "$patch"
+  fi
   # Dolphin has no JIT backend on iOS at all (manifest execution.ios is
   # unset); the platform's dynarec is simply not compiled in this build.
   require_interpreter_ios powercube "no JIT backend on iOS"
