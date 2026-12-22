@@ -41,7 +41,7 @@ if(NOT DEFINED EZCORE_LIBRETRO_COMMON_INCLUDE)
     option(EZCORE_FETCH_HEADERS
       "Fetch the pinned libretro-common when no vendored tree is present" ON)
     if(NOT EZCORE_FETCH_HEADERS)
-      set(EZCORE_LIBRETRO_COMMON_ERROR
+      string(CONCAT EZCORE_LIBRETRO_COMMON_ERROR
         "libretro.h is not vendored (runtime/external/libretro-common) and "
         "EZCORE_FETCH_HEADERS is OFF. Run scripts/build_core.sh "
         "--fetch-headers, or configure with -DEZCORE_FETCH_HEADERS=ON to let "
@@ -64,7 +64,7 @@ if(NOT DEFINED EZCORE_LIBRETRO_COMMON_INCLUDE)
           set(EZCORE_LIBRETRO_COMMON_INCLUDE
               "${CMAKE_BINARY_DIR}/libretro-common/include")
         else()
-          set(EZCORE_LIBRETRO_COMMON_ERROR
+          string(CONCAT EZCORE_LIBRETRO_COMMON_ERROR
             "fetching the pinned libretro-common failed (scripts/fetch_headers.py "
             "exit ${_ezcore_fetch_result}): ${_ezcore_fetch_out}${_ezcore_fetch_err}")
         endif()
