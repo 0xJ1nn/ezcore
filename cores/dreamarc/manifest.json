@@ -32,6 +32,13 @@
   "default_options": {
     "reicast_per_content_vmus": "VMU A1"
   },
+  "save_carry_over": [
+    {
+      "dir": "dc",
+      "file": "vmu_save_A1.bin",
+      "to": "%s.A1.bin"
+    }
+  ],
   "delivery": {
     "macos": "download",
     "windows": "download",

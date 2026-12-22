@@ -1,5 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
+/// One `save_carry_over` entry: the file [file] in the system folder [dir]
+/// holds saves an older version wrote there for every game. [to] is the name
+/// it is copied under in the game's save folder, where `%s` stands for the
+/// content's file name without its extension (the name these cores give their
+/// per-game files).
+class SaveCarryOver {
+  const SaveCarryOver({required this.dir, required this.file, required this.to});
+
+  /// Folder under the system directory, relative, '/' separated.
+  final String dir;
+
+  /// File inside it.
+  final String file;
+
+  /// Target file name in the game's save folder; `%s` is the content stem.
+  final String to;
+
+  Map<String, String> toJson() => {'dir': dir, 'file': file, 'to': to};
+}
+
 /// A versioned, signed emulator-core plugin descriptor.
 ///
 /// Mirrors `cores/<id>/manifest.json`. Validation rules live in [validate]
@@ -24,6 +44,8 @@ class CoreManifest {
     this.execution = const {},
     this.defaultOptions = const {},
     this.defaultOptionsErrors = const [],
+    this.saveCarryOver = const [],
+    this.saveCarryOverErrors = const [],
     this.systemData = const [],
     this.systemDataErrors = const [],
   });
@@ -54,6 +76,16 @@ class CoreManifest {
 
   /// Problems found while parsing `default_options`; surfaced by [validate].
   final List<String> defaultOptionsErrors;
+
+  /// Saves to carry over from a location an older version wrote them to
+  /// (`save_carry_over`): each entry names a folder (under the system
+  /// directory, relative) and the file in it that holds every game's saves,
+  /// so a game that has no save of its own yet starts from the shared one.
+  /// Data only, like `default_options`.
+  final List<SaveCarryOver> saveCarryOver;
+
+  /// Problems found while parsing `save_carry_over`; surfaced by [validate].
+  final List<String> saveCarryOverErrors;
 
   /// The core's own data folders for the system dir (`system_data`, core system data),
   /// e.g. `["dolphin-emu"]`. Shipped under `system/<name>/` in the package.
@@ -112,6 +144,66 @@ class CoreManifest {
   static const maxSystemDataEntries = 4;
   static final _systemDataName = RegExp(r'^[A-Za-z0-9._-]+$');
 
+  /// Cap on `save_carry_over` entries, and on the length of each path part.
+  static const maxSaveCarryOverEntries = 4;
+  static const maxSaveCarryOverPart = 128;
+  static final _saveCarryOverPart = RegExp(r'^[A-Za-z0-9._-]+$');
+
+  /// Parses a raw `save_carry_over` value strictly: a short list of
+  /// `{"dir": ..., "file": ...}` entries, each a plain relative path made of
+  /// plain names. Nothing is stringified and every problem is reported.
+  static ({List<SaveCarryOver> entries, List<String> errors})
+  parseSaveCarryOver(Object? raw) {
+    if (raw == null) return (entries: const [], errors: const []);
+    if (raw is! List) {
+      return (
+        entries: const [],
+        errors: const ['"save_carry_over" must be a list of {dir, file} objects'],
+      );
+    }
+    final errors = <String>[];
+    final entries = <SaveCarryOver>[];
+    if (raw.length > maxSaveCarryOverEntries) {
+      errors.add(
+        '"save_carry_over" has ${raw.length} entries (max $maxSaveCarryOverEntries)',
+      );
+    }
+    bool plainPath(String v) {
+      if (v.isEmpty || v.length > maxSaveCarryOverPart * 4) return false;
+      return v.split('/').every(
+        (part) => _saveCarryOverPart.hasMatch(part) && part != '.' && part != '..',
+      );
+    }
+
+    for (final v in raw.take(maxSaveCarryOverEntries)) {
+      if (v is! Map) {
+        errors.add('"save_carry_over" entry "$v" is not an object');
+        continue;
+      }
+      final dir = v['dir'];
+      final file = v['file'];
+      final to = v['to'];
+      if (dir is! String || !plainPath(dir)) {
+        errors.add('"save_carry_over" entry has no plain relative "dir"');
+        continue;
+      }
+      if (file is! String || !plainPath(file)) {
+        errors.add('"save_carry_over" entry has no plain "file" name');
+        continue;
+      }
+      /* The target name may hold one %s (the content stem) and nothing else
+       * the file system could object to. */
+      if (to is! String || to.replaceFirst('%s', 'x').split('/').any(
+            (part) => part.isEmpty || !_saveCarryOverPart.hasMatch(part),
+          ) || '%s'.allMatches(to).length > 1) {
+        errors.add('"save_carry_over" entry has no plain "to" name');
+        continue;
+      }
+      entries.add(SaveCarryOver(dir: dir, file: file, to: to));
+    }
+    return (entries: entries, errors: errors);
+  }
+
   /// Parses a raw `system_data` value strictly: a short list of plain folder
   /// names. Returns the names (empty when absent) and any errors.
   static ({List<String> names, List<String> errors}) parseSystemData(
@@ -145,6 +237,7 @@ class CoreManifest {
 
   factory CoreManifest.fromJson(Map<String, dynamic> json) {
     final defaults = parseDefaultOptions(json['default_options']);
+    final carryOver = parseSaveCarryOver(json['save_carry_over']);
     final systemData = parseSystemData(json['system_data']);
     return CoreManifest(
       id: json['id'] as String? ?? '',
@@ -164,6 +257,8 @@ class CoreManifest {
       execution: _strMap(json['execution']),
       defaultOptions: defaults.options,
       defaultOptionsErrors: defaults.errors,
+      saveCarryOver: carryOver.entries,
+      saveCarryOverErrors: carryOver.errors,
       systemData: systemData.names,
       systemDataErrors: systemData.errors,
     );
@@ -199,6 +294,8 @@ class CoreManifest {
         if (blockedReason.isNotEmpty) 'blocked_reason': blockedReason,
         if (execution.isNotEmpty) 'execution': execution,
         if (defaultOptions.isNotEmpty) 'default_options': defaultOptions,
+        if (saveCarryOver.isNotEmpty)
+          'save_carry_over': [for (final e in saveCarryOver) e.toJson()],
         if (systemData.isNotEmpty) 'system_data': systemData,
       };
 
@@ -218,6 +315,7 @@ class CoreManifest {
       errors.add('blocked core must not ship artifacts');
     }
     errors.addAll(defaultOptionsErrors);
+    errors.addAll(saveCarryOverErrors);
     errors.addAll(systemDataErrors);
     for (final entry in execution.entries) {
       if (entry.value != 'interpreter' && entry.value != 'dynarec') {
