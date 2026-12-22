@@ -30,19 +30,21 @@ Install per-platform toolchains (see `docs/BUILDING.md` for full instructions):
 
 ### 1.2 Fetch headers (once)
 
-Libretro cores compile against `libretro.h`. Vendor it before building the
-runtime:
+Libretro cores compile against `libretro.h`. The runtime build fetches it
+itself at the pinned commit when it is absent, and this vendors it into the
+source tree once (no network is used when it is already there):
 
 ```bash
 scripts/build_core.sh --fetch-headers
 ```
 
-This fetches `libretro-common` at its pinned commit and confirms
-`runtime/external/libretro-common/include/libretro.h` exists.
-`build_runtime.sh` refuses to run without it.
+This checks out `libretro-common` at its pinned commit and confirms
+`runtime/external/libretro-common/include/libretro.h` is the pinned header
+(its SHA-256 is recorded with the commit in `runtime/libretro-common.json`).
+`scripts/fetch_headers.py` is the one fetch every build path calls.
 
-**Verified:** `scripts/build_core.sh` `fetch_headers()` and the `--fetch-headers`
-case arm.
+**Verified:** `scripts/fetch_headers.py`, `scripts/tests/test_fetch_headers.py`
+and the `--fetch-headers` case arm.
 
 ### 1.3 Set the platform
 
@@ -408,8 +410,8 @@ macOS/Linux hosts:
 (cd runtime/build-macos && ctest --output-on-failure)
 ```
 
-Verified: the `build_runtime.sh` CMake build and ctest `case`. Requires
-`--fetch-headers` first (the vendored-header check).
+Verified: the `build_runtime.sh` CMake build and ctest `case`. The pinned
+libretro header is fetched by the build when it is absent.
 iOS/Android cross builds produce a library but skip host-side ctest (`CI` runners
 handle those legs; the ctest `case` in `build_runtime.sh`).
 

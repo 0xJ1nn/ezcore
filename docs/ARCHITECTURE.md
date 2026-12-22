@@ -34,9 +34,8 @@
 ```
 
 The runtime has **no external library dependencies** — the only headers it
-uses beyond the C standard library are the vendored `libretro-common`
-headers (`scripts/build_core.sh --fetch-headers`), and its CMake build fails
-loudly if they are missing.
+uses beyond the C standard library are the pinned `libretro-common` headers,
+which its CMake build fetches at one commit when a checkout has none.
 
 ---
 

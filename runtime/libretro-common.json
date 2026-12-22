@@ -1,0 +1,8 @@
+{
+  "libretro_common": {
+    "repository": "https://github.com/libretro/libretro-common.git",
+    "commit": "0dba3604873f41c37cd166dfb700a335743cc343",
+    "header": "include/libretro.h",
+    "sha256": "c514c89581056191046860cba32d5a2ec61d694c7d054f08041cf0720a3c55f9"
+  }
+}

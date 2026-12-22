@@ -12,28 +12,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PIN="$ROOT/scripts/test_prerequisites.json"
-HEADER="$ROOT/runtime/external/libretro-common/include/libretro.h"
 
 die() { printf '%s\n' "$1" >&2; exit 1; }
-
-pin_field() {
-  python3 - "$PIN" "$1" <<'PY'
-import json
-import sys
-
-with open(sys.argv[1], encoding="utf-8") as f:
-    print(json.load(f)["libretro_header"][sys.argv[2]])
-PY
-}
-
-sha256_file() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | cut -d' ' -f1
-  else
-    shasum -a 256 "$1" | cut -d' ' -f1
-  fi
-}
 
 host_platform() {
   case "$(uname -s)" in
@@ -44,33 +24,10 @@ host_platform() {
   esac
 }
 
-COMMIT="$(pin_field commit)"
-HEADER_REL="$(pin_field path)"
-EXPECTED="$(pin_field sha256)"
-
+# The pin and the checkout live in scripts/fetch_headers.py, so this header is
+# the same commit as every build path's.
 fetch_header() {
-  if [ -f "$HEADER" ] && [ "$(sha256_file "$HEADER")" = "$EXPECTED" ]; then
-    echo "OK: libretro.h already matches the pin"
-    return 0
-  fi
-  command -v curl >/dev/null 2>&1 || die "curl is required to fetch the pinned header"
-  local url="https://raw.githubusercontent.com/libretro/libretro-common/$COMMIT/$HEADER_REL"
-  local tmp
-  tmp="$(mktemp)"
-  echo "Fetching pinned libretro.h at $COMMIT"
-  if ! curl -fsSL "$url" -o "$tmp"; then
-    rm -f "$tmp"
-    die "could not fetch the pinned libretro header"
-  fi
-  local got
-  got="$(sha256_file "$tmp")"
-  if [ "$got" != "$EXPECTED" ]; then
-    rm -f "$tmp"
-    die "libretro.h SHA-256 mismatch: expected $EXPECTED, got $got"
-  fi
-  mkdir -p "$(dirname "$HEADER")"
-  mv "$tmp" "$HEADER"
-  echo "OK: libretro.h vendored ($got)"
+  python3 "$ROOT/scripts/fetch_headers.py"
 }
 
 build_runtime() {
@@ -95,11 +52,8 @@ build_runtime() {
 }
 
 check() {
-  [ -f "$HEADER" ] || die "missing pinned libretro.h; run scripts/setup_test_prerequisites.sh"
-  local got
-  got="$(sha256_file "$HEADER")"
-  [ "$got" = "$EXPECTED" ] ||
-    die "libretro.h SHA-256 mismatch: expected $EXPECTED, got $got"
+  python3 "$ROOT/scripts/fetch_headers.py" --check ||
+    die "missing or unpinned libretro.h; run scripts/setup_test_prerequisites.sh"
 
   local platform ext lib
   platform="$(host_platform)"

@@ -56,7 +56,8 @@ pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mak
 # Flutter: https://docs.flutter.dev/get-started/install/windows
 ```
 
-The C runtime needs no shell script: CMake fetches the pinned libretro-common headers itself when a clean checkout has none.
+The C runtime needs no shell script: the CMake build fetches the pinned
+libretro-common headers itself when a clean checkout has none.
 ```powershell
 cmake -S runtime -B build/rt -G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_BUILD_TYPE=Release
 cmake --build build/rt -j 4

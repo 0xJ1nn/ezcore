@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// pinned libretro header and a built host runtime. These checks keep the
 /// setup that provides them tied to the pin and ahead of the test leg.
 void main() {
-  const pinPath = 'scripts/test_prerequisites.json';
+  const pinPath = 'runtime/libretro-common.json';
   const setupPath = 'scripts/setup_test_prerequisites.sh';
   const workflowPath = '.github/workflows/ci.yml';
 
@@ -30,17 +30,17 @@ void main() {
 
     test('one pinned libretro header is recorded', () {
       expect(
-        pin['libretro_header'],
+        pin['libretro_common'],
         isA<Map<String, dynamic>>(),
-        reason: '$pinPath must pin libretro_header',
+        reason: '$pinPath must pin libretro_common',
       );
-      final header = pin['libretro_header'] as Map<String, dynamic>;
+      final header = pin['libretro_common'] as Map<String, dynamic>;
       expect(
         header['commit'],
         matches(RegExp(r'^[0-9a-f]{40}$')),
         reason: 'libretro-common must be pinned to one commit',
       );
-      expect(header['path'], 'include/libretro.h');
+      expect(header['header'], 'include/libretro.h');
       expect(
         header['sha256'],
         matches(RegExp(r'^[0-9a-f]{64}$')),
@@ -48,9 +48,9 @@ void main() {
       );
     });
 
-    test('the setup script reads the pin and builds the host runtime', () {
+    test('the setup script fetches through the shared pin', () {
       expect(setup, isNotEmpty, reason: '$setupPath is missing');
-      expect(setup, contains(pinPath));
+      expect(setup, contains('scripts/fetch_headers.py'));
       expect(setup, contains('scripts/build_runtime.sh'));
       expect(setup, contains('--check'));
     });

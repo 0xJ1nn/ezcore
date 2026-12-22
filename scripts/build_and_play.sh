@@ -32,7 +32,7 @@ echo "== build_and_play: core=$CORE_ID platform=$PLAT rom=$ROM"
 
 if [ ! -f runtime/external/libretro-common/include/libretro.h ]; then
   echo "== vendoring libretro headers"
-  scripts/build_core.sh --fetch-headers
+  scripts/fetch_headers.py
 fi
 
 echo "== building core: $CORE_ID"

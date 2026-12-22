@@ -197,7 +197,7 @@ platform is built, and these are the flags and variables it uses:
 
 | Flag or variable | Effect |
 |---|---|
-| `--fetch-headers` | Shallow-clones libretro-common so the vendored `libretro.h` exists. Needs network once; `build_runtime.sh` refuses to run without it. |
+| `--fetch-headers` | Checks out the pinned libretro-common commit into `runtime/external/libretro-common` (via `scripts/fetch_headers.py`, the one shared fetch). Needs network once; every runtime build path also fetches it on its own when it is absent. |
 | `<id>` | Runs `build_<id>()` in `scripts/build_core.sh`: clone upstream, make, stage. |
 | `--tier1` | The five run-verified macOS cores. |
 | `--tier-desktop` | The 17 shippable desktop cores; pair with `EZCORE_PLATFORM=linux` or `windows`. |

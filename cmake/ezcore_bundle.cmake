@@ -23,7 +23,12 @@
 get_filename_component(EZCORE_REPO_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 set(EZCORE_RUNTIME_SRC_DIR "${EZCORE_REPO_ROOT}/runtime")
 set(EZCORE_RUNTIME_OUT_DIR "${CMAKE_BINARY_DIR}/runtime-host")
-set(EZCORE_RUNTIME_HDR "${EZCORE_RUNTIME_SRC_DIR}/external/libretro-common/include/libretro.h")
+# The runtime headers are located (or fetched at the pinned commit) by the
+# same module the runtime build itself includes, so a clean checkout needs no
+# manual step here either. It never stops the configure: what a missing header
+# costs still depends on the build type, below.
+include("${EZCORE_REPO_ROOT}/cmake/ezcore_libretro_common.cmake")
+set(EZCORE_RUNTIME_HDR "${EZCORE_LIBRETRO_HEADER}")
 # Every install() below is Runtime only, and the Flutter tool installs the
 # Runtime component for each of Debug, Profile and Release, so the build type
 # is what separates a development bundle from a shippable one. A multi-config
@@ -125,10 +130,10 @@ if(WIN32)
     install(FILES "${EZCORE_RUNTIME_DLL}" "${EZCORE_CORE_HOST_EXE}"
       DESTINATION "${EZCORE_BUNDLE_ROOT}" COMPONENT Runtime)
   else()
-    if(NOT EXISTS "${EZCORE_RUNTIME_HDR}")
+    if(NOT EZCORE_LIBRETRO_HEADER)
       bundle_problem(
-        "runtime headers are not vendored (runtime/external/libretro-common), "
-        "so the bundle gets no libezcore_runtime.dll. Run scripts/build_core.sh --fetch-headers.")
+        "the runtime headers are unavailable (${EZCORE_LIBRETRO_COMMON_ERROR}), "
+        "so the bundle gets no libezcore_runtime.dll.")
     elseif(NOT EZCORE_MINGW_GCC)
       bundle_problem(
         "no MinGW GCC found (set EZCORE_MINGW_ROOT or put it on PATH), "
@@ -154,9 +159,11 @@ else()
       LIBRARY DESTINATION "${EZCORE_BUNDLE_ROOT}"
       COMPONENT Runtime)
   else()
-    bundle_problem(
-      "runtime headers are not vendored (runtime/external/libretro-common), "
-      "so the bundle gets no libezcore_runtime.so. Run scripts/build_core.sh --fetch-headers.")
+    if(NOT EZCORE_LIBRETRO_HEADER)
+      bundle_problem(
+        "the runtime headers are unavailable (${EZCORE_LIBRETRO_COMMON_ERROR}), "
+        "so the bundle gets no libezcore_runtime.so.")
+    endif()
   endif()
 endif()
 

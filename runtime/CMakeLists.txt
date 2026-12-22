@@ -6,51 +6,15 @@ project(ezcore_runtime C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
-# libretro-common headers are vendored at build time by scripts/build_core.sh
-# into runtime/external/libretro-common/include. When that tree is present it
-# WINS: it is what --fetch-headers produced, and nothing here may shadow it.
-#
-# On a clean checkout it is absent (runtime/external is gitignored), and the
-# build must still configure without a shell script. CMake then fetches
-# libretro-common itself, pinned to one commit, into the build tree -- so the
-# source tree stays clean and every platform gets the same headers from the
-# same commit. Set EZCORE_FETCH_HEADERS=OFF to refuse the download (a build
-# host without network access fails loudly instead of silently).
-#
-# Upstream: https://github.com/libretro/libretro-common
-set(EZCORE_LIBRETRO_COMMON_SHA "ae22debd425c33fe355ac2e51d9a140d7e8b3fa6")
-set(EZCORE_LIBRETRO_COMMON_VENDORED
-    "${CMAKE_CURRENT_SOURCE_DIR}/external/libretro-common")
-if(EXISTS "${EZCORE_LIBRETRO_COMMON_VENDORED}/include/libretro.h")
-  set(EZCORE_LIBRETRO_COMMON_INCLUDE
-      "${EZCORE_LIBRETRO_COMMON_VENDORED}/include")
-else()
-  option(EZCORE_FETCH_HEADERS
-    "Fetch libretro-common when the vendored tree is absent" ON)
-  if(NOT EZCORE_FETCH_HEADERS)
-    message(FATAL_ERROR
-      "libretro.h not found and EZCORE_FETCH_HEADERS is OFF. Run "
-      "scripts/build_core.sh --fetch-headers, or configure with "
-      "-DEZCORE_FETCH_HEADERS=ON to let CMake fetch the pinned commit.")
-  endif()
-  include(FetchContent)
-  FetchContent_Declare(libretro_common
-    GIT_REPOSITORY https://github.com/libretro/libretro-common.git
-    GIT_TAG        ${EZCORE_LIBRETRO_COMMON_SHA}
-    GIT_SHALLOW    FALSE
-    GIT_PROGRESS   TRUE)
-  # Headers only: libretro-common carries no CMakeLists.txt of its own, so
-  # MakeAvailable populates the tree and adds no target. The runtime builds
-  # the handful of its sources it needs itself.
-  FetchContent_MakeAvailable(libretro_common)
-  if(NOT EXISTS "${libretro_common_SOURCE_DIR}/include/libretro.h")
-    message(FATAL_ERROR
-      "libretro-common ${EZCORE_LIBRETRO_COMMON_SHA} was fetched but "
-      "include/libretro.h is missing from ${libretro_common_SOURCE_DIR}.")
-  endif()
-  set(EZCORE_LIBRETRO_COMMON_INCLUDE "${libretro_common_SOURCE_DIR}/include")
+# libretro-common headers: the vendored tree when scripts/build_core.sh
+# --fetch-headers produced one, otherwise the pinned commit fetched into the
+# build tree (see cmake/ezcore_libretro_common.cmake for the order and why).
+# Set EZCORE_FETCH_HEADERS=OFF to refuse the download (a build host without
+# network access fails loudly instead of silently).
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/ezcore_libretro_common.cmake")
+if(NOT EZCORE_LIBRETRO_COMMON_INCLUDE)
+  message(FATAL_ERROR "ezcore: ${EZCORE_LIBRETRO_COMMON_ERROR}")
 endif()
-message(STATUS "libretro-common headers: ${EZCORE_LIBRETRO_COMMON_INCLUDE}")
 
 # Platform seams: exactly one dynamic loader and one video-lock implementation
 # per target OS. The video lock is used only by the desktop texture bridge.
