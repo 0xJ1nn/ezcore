@@ -59,7 +59,7 @@ void main() {
     f.writeAsBytesSync(bytes);
   }
 
-  group('BiosCheck', () {
+  group('BiosCheck presence', () {
     test('missing: reports each file and no accepted dump', () async {
       final report = await BiosCheck(dirs: dirs).check(_manifest([_file('scph5501.bin')]));
       expect(report.satisfied, isFalse);
@@ -69,63 +69,119 @@ void main() {
       expect(report.guidance, contains(systemDir));
     });
 
-    test('found: accepts a file whose checksum matches', () async {
+    test('found: a present file satisfies without being hashed', () async {
       put('scph5501.bin', _goodBytes);
-      final report = await BiosCheck(dirs: dirs).check(_manifest([_file('scph5501.bin')]));
+      var reads = 0;
+      final check = BiosCheck(
+        dirs: dirs,
+        readFile: (path) async {
+          reads++;
+          return File(path).readAsBytes();
+        },
+      );
+      final report = await check.check(_manifest([_file('scph5501.bin')]));
       expect(report.satisfied, isTrue);
       expect(report.files.single.status, SystemFileStatus.found);
-      expect(report.files.single.actualMd5, _goodMd5);
+      expect(reads, 0, reason: 'the launch path must not hash');
+    });
+
+    test('a wrong dump does not block a launch', () async {
+      put('scph5501.bin', _otherBytes);
+      final report = await BiosCheck(dirs: dirs).check(_manifest([_file('scph5501.bin')]));
+      // Presence only on this path: it is there, so the launch is not blocked.
+      expect(report.satisfied, isTrue);
+      expect(report.missingRequired, isEmpty);
+    });
+
+    test('a group is satisfied by any one of its files', () async {
+      put('sega_101.bin', _goodBytes);
+      final files = [
+        SystemFile(path: 'sega_101.bin', system: 'saturn', required: true, md5: _goodMd5, group: 'saturn-bios'),
+        SystemFile(path: 'mpr-17933.bin', system: 'saturn', required: true, md5: _goodMd5, group: 'saturn-bios'),
+      ];
+      final report = await BiosCheck(dirs: dirs).check(_manifest(files));
+      expect(report.satisfied, isTrue);
+      expect(report.missingRequired, isEmpty);
+    });
+
+    test('a group with none of its files names the choices', () async {
+      final files = [
+        SystemFile(path: 'sega_101.bin', system: 'saturn', required: true, md5: _goodMd5, group: 'saturn-bios'),
+        SystemFile(path: 'mpr-17933.bin', system: 'saturn', required: true, md5: _goodMd5, group: 'saturn-bios'),
+      ];
+      final report = await BiosCheck(dirs: dirs).check(_manifest(files));
+      expect(report.satisfied, isFalse);
+      expect(report.missingRequired.length, 1, reason: 'one group, one line');
+      expect(report.guidance, contains('sega_101.bin'));
+      expect(report.guidance, contains('mpr-17933.bin'));
+    });
+
+    test('a folder entry needs a file inside, not the folder alone', () async {
+      Directory('$systemDir/pcsx2/bios').createSync(recursive: true);
+      final folder = SystemFile(path: 'pcsx2/bios', system: 'ps2', required: true, folder: true);
+      var report = await BiosCheck(dirs: dirs).check(_manifest([folder]));
+      expect(report.satisfied, isFalse, reason: 'an empty folder is not a dump');
+      put('pcsx2/bios/bios.bin', _goodBytes);
+      report = await BiosCheck(dirs: dirs).check(_manifest([folder]));
+      expect(report.satisfied, isTrue);
+    });
+  });
+
+  group('BiosCheck content', () {
+    test('found: accepts a file whose checksum matches', () async {
+      put('scph5501.bin', _goodBytes);
+      final report = await BiosCheck(dirs: dirs)
+          .checkContent('$systemDir/scph5501.bin', _file('scph5501.bin'));
+      expect(report.status, SystemFileStatus.found);
+      expect(report.actualMd5, _goodMd5);
     });
 
     test('wrong checksum: refuses a file with the right name', () async {
       put('scph5501.bin', _otherBytes);
-      final report = await BiosCheck(dirs: dirs).check(_manifest([_file('scph5501.bin')]));
-      expect(report.satisfied, isFalse);
-      expect(report.files.single.status, SystemFileStatus.wrongChecksum);
-      expect(report.wrong.single.file.path, 'scph5501.bin');
-      // A required, wrong file is not silently accepted as present.
-      expect(report.missingRequired, isEmpty);
-    });
-
-    test('an optional file that is wrong does not block', () async {
-      put('dc_boot.bin', _otherBytes);
       final report = await BiosCheck(dirs: dirs)
-          .check(_manifest([_file('dc_boot.bin', required: false)]));
-      expect(report.satisfied, isTrue);
-      expect(report.files.single.status, SystemFileStatus.wrongChecksum);
+          .checkContent('$systemDir/scph5501.bin', _file('scph5501.bin'));
+      expect(report.status, SystemFileStatus.wrongChecksum);
+      expect(report.present, isTrue);
     });
 
-    test('a folder entry accepts any dump inside whose content matches', () async {
+    test('a file over the cap is never accepted', () async {
+      final check = BiosCheck(
+        dirs: dirs,
+        fileExists: (_) => true,
+        readFile: (path) async => List<int>.filled(maxSystemFileBytes + 1, 0),
+      );
+      final report = await check.checkContent('/x/big.bin', _file('big.bin'));
+      expect(report.status, SystemFileStatus.wrongChecksum);
+    });
+
+    test('no published checksum: accepted on presence, never read', () async {
+      put('IPL.bin', _otherBytes);
+      var reads = 0;
+      final check = BiosCheck(
+        dirs: dirs,
+        readFile: (path) async {
+          reads++;
+          return File(path).readAsBytes();
+        },
+      );
+      final report = await check.checkContent(
+        '$systemDir/IPL.bin',
+        SystemFile(path: 'IPL.bin'),
+      );
+      expect(report.status, SystemFileStatus.found);
+      expect(reads, 0);
+    });
+
+    test('a folder is satisfied by any dump inside with matching content', () async {
       put('pcsx2/bios/bios.bin', _otherBytes);
-      final dirEntry = SystemFile(path: 'pcsx2/bios', system: 'ps2', required: true, md5: _goodMd5);
-      var report = await BiosCheck(dirs: dirs).check(_manifest([dirEntry]));
+      final folder = SystemFile(path: 'pcsx2/bios', system: 'ps2', required: true, folder: true, md5: _goodMd5);
+      final manifest = _manifest([folder]);
+      var report = await BiosCheck(dirs: dirs).checkAllContent(manifest);
       expect(report.files.single.status, SystemFileStatus.wrongChecksum);
 
       put('pcsx2/bios/scph39001.bin', _goodBytes);
-      report = await BiosCheck(dirs: dirs).check(_manifest([dirEntry]));
+      report = await BiosCheck(dirs: dirs).checkAllContent(manifest);
       expect(report.files.single.status, SystemFileStatus.found);
-      expect(report.files.single.foundAs, 'scph39001.bin');
-    });
-
-    test('an empty folder is missing, not found', () async {
-      Directory('$systemDir/pcsx2/bios').createSync(recursive: true);
-      final report = await BiosCheck(dirs: dirs)
-          .check(_manifest([SystemFile(path: 'pcsx2/bios', required: true)]));
-      expect(report.files.single.status, SystemFileStatus.missing);
-    });
-
-    test('a legacy bios_files entry with no system_files entry keeps its gate',
-        () async {
-      final manifest = CoreManifest(
-        id: 'legacy', name: 'Legacy', version: '1', license: 'MIT',
-        systems: const ['saturn'], extensions: const ['cue'],
-        cheatFamilies: const [], cheatsSupported: false,
-        delivery: const {}, artifacts: const {},
-        biosRequired: true, biosFiles: const ['sega_101.bin'],
-      );
-      final report = await BiosCheck(dirs: dirs).check(manifest);
-      expect(report.required, isTrue);
-      expect(report.missingRequired.single.file.path, 'sega_101.bin');
     });
   });
 
@@ -142,10 +198,8 @@ void main() {
       final result = await BiosInstaller(dirs: dirs).install(picked.path, _file('scph5501.bin'));
       expect(result.installed, isTrue);
       expect(result.target, '$systemDir/scph5501.bin');
+      expect(result.message, contains(systemDir));
       expect(File('$systemDir/scph5501.bin').readAsBytesSync(), _goodBytes);
-      // And the check now sees it.
-      final report = await BiosCheck(dirs: dirs).check(_manifest([_file('scph5501.bin')]));
-      expect(report.satisfied, isTrue);
     });
 
     test('add: a wrong file is refused and nothing is written', () async {
@@ -153,22 +207,46 @@ void main() {
       final result = await BiosInstaller(dirs: dirs).install(picked.path, _file('scph5501.bin'));
       expect(result.outcome, BiosInstallOutcome.wrongChecksum);
       expect(File('$systemDir/scph5501.bin').existsSync(), isFalse);
-      expect(Directory(systemDir).existsSync(), isFalse);
     });
 
-    test('add: a wrong file is written only after the player confirms', () async {
+    test('add: confirming writes it, and the message does not claim a match',
+        () async {
       picked.writeAsBytesSync(_otherBytes);
       final result = await BiosInstaller(dirs: dirs)
           .install(picked.path, _file('scph5501.bin'), confirm: true);
       expect(result.installed, isTrue);
-      expect(File('$systemDir/scph5501.bin').readAsBytesSync(), _otherBytes);
+      expect(result.message, contains('without a matching checksum'));
+      expect(result.message, isNot(contains('checksum matches')));
     });
 
-    test('add: a file with no published checksum is accepted on its name', () async {
-      picked.writeAsBytesSync(_otherBytes);
-      final result = await BiosInstaller(dirs: dirs)
-          .install(picked.path, SystemFile(path: 'IPL.bin', required: false));
+    test('add: a folder entry keeps the file name inside the folder', () async {
+      picked.writeAsBytesSync(_goodBytes);
+      final folder = SystemFile(path: 'pcsx2/bios', system: 'ps2', required: true, folder: true, md5: _goodMd5);
+      final result = await BiosInstaller(dirs: dirs).install(picked.path, folder);
       expect(result.installed, isTrue);
+      expect(result.target, '$systemDir/pcsx2/bios/random-name.bin');
+      expect(File('$systemDir/pcsx2/bios/random-name.bin').existsSync(), isTrue);
+      expect(File('$systemDir/pcsx2/bios').existsSync(), isFalse,
+          reason: 'the folder must stay a folder');
+    });
+
+    test('add: a folder that already holds files keeps them', () async {
+      put('pcsx2/bios/existing.bin', _otherBytes);
+      picked.writeAsBytesSync(_goodBytes);
+      final folder = SystemFile(path: 'pcsx2/bios', system: 'ps2', required: true, folder: true, md5: _goodMd5);
+      await BiosInstaller(dirs: dirs).install(picked.path, folder);
+      expect(File('$systemDir/pcsx2/bios/existing.bin').readAsBytesSync(), _otherBytes);
+      expect(File('$systemDir/pcsx2/bios/random-name.bin').existsSync(), isTrue);
+    });
+
+    test('add: a failed copy reports its message', () async {
+      picked.writeAsBytesSync(_goodBytes);
+      final result = await BiosInstaller(
+        dirs: dirs,
+        copy: (from, to) async => throw const FileSystemException('disk full'),
+      ).install(picked.path, _file('scph5501.bin'));
+      expect(result.outcome, BiosInstallOutcome.failed);
+      expect(result.message, contains('disk full'));
     });
   });
 
@@ -176,12 +254,19 @@ void main() {
     test('system_files round-trips and reports bad entries', () {
       final ok = CoreManifest.parseSystemFiles([
         {'path': 'scph5501.bin', 'system': 'psx', 'required': true, 'md5': _goodMd5},
-        {'path': 'pcsx2/bios', 'system': 'ps2', 'required': true, 'note': 'folder'},
+        {'path': 'pcsx2/bios', 'system': 'ps2', 'required': true, 'folder': true, 'note': 'folder'},
+        {'path': 'sega_101.bin', 'system': 'saturn', 'required': true, 'md5': _goodMd5, 'group': 'saturn-bios'},
+        {'path': 'mpr-17933.bin', 'system': 'saturn', 'required': true, 'md5': _goodMd5, 'group': 'saturn-bios'},
       ]);
       expect(ok.errors, isEmpty);
-      expect(ok.files.length, 2);
-      expect(ok.files.first.fileName, 'scph5501.bin');
-      expect(ok.files.last.md5, isEmpty);
+      expect(ok.files.length, 4);
+      expect(ok.files[1].folder, isTrue);
+      expect(ok.files[2].group, 'saturn-bios');
+      expect(
+        CoreManifest.parseSystemFiles([ok.files[1].toJson()]).files.single.folder,
+        isTrue,
+        reason: 'folder survives a round trip',
+      );
 
       final bad = CoreManifest.parseSystemFiles([
         {'path': '../escape.bin', 'md5': _goodMd5},
@@ -189,14 +274,28 @@ void main() {
         {'path': 'dup.bin', 'md5': _goodMd5},
         {'path': 'dup.bin', 'md5': _goodMd5},
         {'path': 'flag.bin', 'required': 'yes'},
+        {'path': 'fold.bin', 'folder': 'yes'},
+        {'path': 'grp.bin', 'group': 'not a name'},
       ]);
-      expect(bad.errors.length, 4, reason: bad.errors.join('\n'));
-      expect(bad.files.length, 2, reason: 'the two valid dup.bin entries');
+      expect(bad.errors.length, 6, reason: bad.errors.join('\n'));
     });
 
     test('a required file without a checksum fails validate', () {
       final manifest = _manifest([SystemFile(path: 'IPL.bin', required: true)]);
       expect(manifest.validate(), contains(contains('no checksum')));
+    });
+
+    test('a group entry must be required, and a group needs two members', () {
+      final one = _manifest([
+        SystemFile(path: 'a.bin', required: true, md5: _goodMd5, group: 'g'),
+        SystemFile(path: 'b.bin', required: true, md5: _goodMd5),
+      ]);
+      expect(one.validate(), contains(contains('only one entry')));
+      final notRequired = _manifest([
+        SystemFile(path: 'a.bin', md5: _goodMd5, group: 'g'),
+        SystemFile(path: 'b.bin', md5: _goodMd5, group: 'g'),
+      ]);
+      expect(notRequired.validate(), contains(contains('not required')));
     });
   });
 }

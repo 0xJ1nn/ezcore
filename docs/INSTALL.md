@@ -111,12 +111,13 @@ with the catalog id in parentheses:
 | System | Core | Files | Required? |
 |---|---|---|---|
 | PC Engine CD | CardCon (`cardcon`) | `syscard3.pce` | CD titles only |
-| Saturn | TwinSH (`twinsh`) | `sega_101.bin`, `mpr-17933.bin` | required (boot gate) |
+| Saturn | TwinSH (`twinsh`) | `sega_101.bin` (JP) or `mpr-17933.bin` (US/EU) | required (boot gate) — one of the two, by region |
 | PlayStation | Geometry1 (`geometry1`) | `scph5500.bin` / `scph5501.bin` / `scph5502.bin` | optional — OpenBIOS fallback built in |
-| Dreamcast | DreamArc (`dreamarc`) | `dc_boot.bin`, `dc_flash.bin` | required (boot gate) |
+| Dreamcast | DreamArc (`dreamarc`) | `dc/dc_boot.bin`, `dc/dc_flash.bin` | optional — HLE BIOS fallback built in |
 | DS | DualScreen (`dualscreen`) | `bios7.bin`, `bios9.bin`, `firmware.bin` | optional — FreeBIOS fallback built in |
-| GameCube/Wii | PowerCube (`powercube`) | `IPL.bin` | optional (HLE default) |
+| GameCube/Wii | PowerCube (`powercube`) | `dolphin-emu/Sys/GC/<region>/IPL.bin` | optional (HLE default) |
 | NES (FDS) | NesByte (`nesbyte`) | `disksys.rom` | FDS titles only, optional |
+| PlayStation 2 | PlayStation 2 (`lrps2`) | a folder `pcsx2/bios` with your dump | required (boot gate) |
 
 > **Mobile note (v0.2.x):** on Android and iOS the `system/` folder lives in
 > the app's private storage and is not reachable from a normal file manager.

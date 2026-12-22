@@ -60,8 +60,9 @@
     {
       "path": "pcsx2/bios",
       "system": "ps2",
-      "required": false,
-      "note": "A folder holding your PS2 BIOS dump. The core accepts several file names inside it and publishes no checksum for the folder, so its contents cannot be checked."
+      "required": true,
+      "note": "A folder holding your PS2 BIOS dump. The core accepts several file names inside it, so the app checks that the folder holds a file, not its name.",
+      "folder": true
     }
   ]
 }

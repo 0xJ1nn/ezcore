@@ -35,7 +35,7 @@ void main() {
         if (!file.required) continue;
         required++;
         if (file.path.isEmpty) problems.add('$path: required entry has no path');
-        if (!file.hasChecksum) {
+        if (!file.folder && !file.hasChecksum) {
           problems.add('$path: "${file.path}" is required but has no checksum');
         }
       }
@@ -58,6 +58,28 @@ void main() {
         if (file.sha1.isNotEmpty && !RegExp(r'^[0-9a-f]{40}$').hasMatch(file.sha1)) {
           problems.add('$path: ${file.path} sha1');
         }
+      }
+    }
+    expect(problems, isEmpty, reason: problems.join('\n'));
+  });
+
+  test('bios_files and system_files agree', () {
+    // The older flat list and the per-file entries state the same thing. When
+    // system_files is there it decides; the flat list may not name a file it
+    // does not have, or call one required that the entry does not.
+    final problems = <String>[];
+    for (final (path, json) in manifests()) {
+      final manifest = CoreManifest.fromJson(json);
+      if (manifest.systemFiles.isEmpty) continue;
+      final byPath = {for (final f in manifest.systemFiles) f.path: f};
+      for (final name in manifest.biosFiles) {
+        if (!byPath.containsKey(name)) {
+          problems.add('$path: bios_files names "$name" with no system_files entry');
+        }
+      }
+      if (manifest.biosRequired &&
+          manifest.systemFiles.every((f) => !f.required)) {
+        problems.add('$path: bios_required is true but no entry is required');
       }
     }
     expect(problems, isEmpty, reason: problems.join('\n'));

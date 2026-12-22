@@ -56,14 +56,16 @@
       "system": "saturn",
       "required": true,
       "md5": "85ec9ca47d8f6807718151cbcca8b964",
-      "note": "Japanese Saturn BIOS."
+      "note": "Japanese Saturn BIOS.",
+      "group": "saturn-bios"
     },
     {
       "path": "mpr-17933.bin",
       "system": "saturn",
       "required": true,
       "md5": "3240872c70984b6cbfda1586cab68dbe",
-      "note": "North American and European Saturn BIOS."
+      "note": "North American and European Saturn BIOS.",
+      "group": "saturn-bios"
     }
   ]
 }

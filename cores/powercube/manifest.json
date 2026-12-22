@@ -26,7 +26,9 @@
   ],
   "bios_required": false,
   "bios_files": [
-    "IPL.bin"
+    "dolphin-emu/Sys/GC/USA/IPL.bin",
+    "dolphin-emu/Sys/GC/EUR/IPL.bin",
+    "dolphin-emu/Sys/GC/JAP/IPL.bin"
   ],
   "execution": {
     "macos": "dynarec",
@@ -46,7 +48,7 @@
   "artifacts": {
     "linux-x64": "932183e20d222d914850fa3c081dcd34c6d2acbde4a418a3dc1455545646c81e"
   },
-  "bios_notes": "Optional — HLE default. User-supplied only.",
+  "bios_notes": "Optional. The IPL is read per disc region from dolphin-emu/Sys/GC/<region>/IPL.bin; without it the core boots with its HLE IPL. User-supplied only.",
   "provenance": {
     "upstream_license": "GPL-2.0-or-later",
     "relationship": "independent build of upstream source; not affiliated with, endorsed by, or supported by the upstream project",
@@ -58,10 +60,22 @@
   ],
   "system_files": [
     {
-      "path": "IPL.bin",
+      "path": "dolphin-emu/Sys/GC/USA/IPL.bin",
       "system": "gc",
       "required": false,
-      "note": "GameCube IPL. The core starts games without it using its built-in HLE."
+      "note": "GameCube IPL, North American games. The core skips it when absent (BootManager.cpp:217-232)."
+    },
+    {
+      "path": "dolphin-emu/Sys/GC/EUR/IPL.bin",
+      "system": "gc",
+      "required": false,
+      "note": "GameCube IPL, European games. The core skips it when absent (BootManager.cpp:217-232)."
+    },
+    {
+      "path": "dolphin-emu/Sys/GC/JAP/IPL.bin",
+      "system": "gc",
+      "required": false,
+      "note": "GameCube IPL, Japanese games. The core skips it when absent (BootManager.cpp:217-232)."
     }
   ]
 }

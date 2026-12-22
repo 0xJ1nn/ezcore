@@ -5,9 +5,9 @@ import 'dart:async';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
-import 'bios_screen.dart';
 import '../brand/brand_mark.dart';
 import '../emu/pcm_output.dart';
+import 'bios_screen.dart';
 import '../services/art_backfill.dart';
 import '../services/game_art.dart';
 import '../services/gamepad.dart';
@@ -1461,11 +1461,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Future<void> _openBios() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => BiosScreen(state: _state)),
-    );
-  }
+  Future<void> _openBios() => openBiosScreen(context, _state);
 
   Future<void> _editCoreDirectory() async {
     final current = _pref('coreDirectory', '').toString();

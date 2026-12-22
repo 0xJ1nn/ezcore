@@ -186,11 +186,11 @@
       "linux-x64": "0407302467a879e79d06fb023ad98b165181b022622ba6c663171df0d5786c51"
     },
     "bios_files": [
-      "dc_boot.bin",
-      "dc_flash.bin"
+      "dc/dc_boot.bin",
+      "dc/dc_flash.bin"
     ],
-    "bios_notes": "User-supplied; presence-gated at boot.",
-    "bios_required": true,
+    "bios_notes": "Optional. The core reads dc/dc_boot.bin and dc/dc_flash.bin from the system folder and falls back to its built-in HLE BIOS when the boot ROM is absent (emulator.cpp:616-618, nvmem.cpp:304). NAOMI arcade sets need their MAME BIOS archive.",
+    "bios_required": false,
     "cheat_families": [
       "dc_codebreaker"
     ],
@@ -243,20 +243,20 @@
     "system_files": [
       {
         "md5": "e10c53c2f8b90bab96ead2d368858623",
-        "note": "Dreamcast BIOS. Without it the core uses its built-in HLE BIOS.",
-        "path": "dc_boot.bin",
+        "note": "Dreamcast boot ROM. Without it the core uses its built-in HLE BIOS.",
+        "path": "dc/dc_boot.bin",
         "required": false,
         "system": "dc"
       },
       {
-        "note": "Dreamcast flash memory; the core creates one when it is missing.",
-        "path": "dc_flash.bin",
+        "note": "Dreamcast flash memory; the core creates one when it is missing (nvmem.cpp:266-268).",
+        "path": "dc/dc_flash.bin",
         "required": false,
         "system": "dc"
       },
       {
-        "note": "NAOMI BIOS set from MAME. ezCORE cannot check its contents; NAOMI games need it.",
-        "path": "dc/naomi.zip",
+        "note": "NAOMI BIOS set from MAME. NAOMI games need it; its contents cannot be checked.",
+        "path": "naomi.zip",
         "required": false,
         "system": "naomi"
       }
@@ -654,9 +654,10 @@
     },
     "system_files": [
       {
-        "note": "A folder holding your PS2 BIOS dump. The core accepts several file names inside it and publishes no checksum for the folder, so its contents cannot be checked.",
+        "folder": true,
+        "note": "A folder holding your PS2 BIOS dump. The core accepts several file names inside it, so the app checks that the folder holds a file, not its name.",
         "path": "pcsx2/bios",
-        "required": false,
+        "required": true,
         "system": "ps2"
       }
     ],
@@ -924,9 +925,11 @@
       "linux-x64": "932183e20d222d914850fa3c081dcd34c6d2acbde4a418a3dc1455545646c81e"
     },
     "bios_files": [
-      "IPL.bin"
+      "dolphin-emu/Sys/GC/USA/IPL.bin",
+      "dolphin-emu/Sys/GC/EUR/IPL.bin",
+      "dolphin-emu/Sys/GC/JAP/IPL.bin"
     ],
-    "bios_notes": "Optional \u2014 HLE default. User-supplied only.",
+    "bios_notes": "Optional. The IPL is read per disc region from dolphin-emu/Sys/GC/<region>/IPL.bin; without it the core boots with its HLE IPL. User-supplied only.",
     "bios_required": false,
     "cheat_families": [
       "gc_gecko"
@@ -973,8 +976,20 @@
     ],
     "system_files": [
       {
-        "note": "GameCube IPL. The core starts games without it using its built-in HLE.",
-        "path": "IPL.bin",
+        "note": "GameCube IPL, North American games. The core skips it when absent (BootManager.cpp:217-232).",
+        "path": "dolphin-emu/Sys/GC/USA/IPL.bin",
+        "required": false,
+        "system": "gc"
+      },
+      {
+        "note": "GameCube IPL, European games. The core skips it when absent (BootManager.cpp:217-232).",
+        "path": "dolphin-emu/Sys/GC/EUR/IPL.bin",
+        "required": false,
+        "system": "gc"
+      },
+      {
+        "note": "GameCube IPL, Japanese games. The core skips it when absent (BootManager.cpp:217-232).",
+        "path": "dolphin-emu/Sys/GC/JAP/IPL.bin",
         "required": false,
         "system": "gc"
       }
@@ -1160,6 +1175,7 @@
     },
     "system_files": [
       {
+        "group": "saturn-bios",
         "md5": "85ec9ca47d8f6807718151cbcca8b964",
         "note": "Japanese Saturn BIOS.",
         "path": "sega_101.bin",
@@ -1167,6 +1183,7 @@
         "system": "saturn"
       },
       {
+        "group": "saturn-bios",
         "md5": "3240872c70984b6cbfda1586cab68dbe",
         "note": "North American and European Saturn BIOS.",
         "path": "mpr-17933.bin",

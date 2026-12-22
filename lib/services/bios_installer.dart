@@ -4,12 +4,11 @@ import 'dart:io';
 
 import '../models/core_manifest.dart';
 import 'bios_check.dart';
-import 'checksums.dart';
 import 'local_data_dir.dart';
 
 /// What adding one chosen file did.
 enum BiosInstallOutcome {
-  /// Checked and copied into the system folder under the declared name.
+  /// Checked and copied into the system folder.
   installed,
 
   /// The checksum does not match what the core's documentation publishes;
@@ -24,20 +23,15 @@ class BiosInstallResult {
   const BiosInstallResult({
     required this.outcome,
     this.target = '',
-    this.actualMd5 = '',
-    this.expectedMd5 = '',
     this.message = '',
   });
 
   final BiosInstallOutcome outcome;
 
-  /// Absolute destination path when [BiosInstallOutcome.installed].
+  /// Absolute destination when [BiosInstallOutcome.installed].
   final String target;
 
-  final String actualMd5;
-  final String expectedMd5;
-
-  /// Plain sentence for the player; empty when installed.
+  /// Plain sentence for the player, always worth showing.
   final String message;
 
   bool get installed => outcome == BiosInstallOutcome.installed;
@@ -52,7 +46,7 @@ Future<void> _defaultCopy(String from, String to) async {
 }
 
 /// Takes a file the player chose, checks it against a core's declaration and
-/// puts it in the system folder under the name the core looks for.
+/// puts it in the system folder where the core looks for it.
 ///
 /// The check happens before anything is written: a file whose checksum does
 /// not match is refused unless the caller passes [confirm], which the BIOS
@@ -91,19 +85,28 @@ class BiosInstaller {
       readFile: readFile,
       listDir: (_) => const [],
     );
-    final report = await check.checkFile(sourcePath, file);
+    final report = await check.checkContent(sourcePath, file);
+    if (report.missing) {
+      return const BiosInstallResult(
+        outcome: BiosInstallOutcome.failed,
+        message: 'That file could not be read.',
+      );
+    }
     if (report.status == SystemFileStatus.wrongChecksum && !confirm) {
       return BiosInstallResult(
         outcome: BiosInstallOutcome.wrongChecksum,
-        actualMd5: report.actualMd5,
-        expectedMd5: file.md5,
         message:
             'That file is not the ${file.fileName} this core expects '
             '(${_short(report.actualMd5)} found, '
             '${_short(file.md5)} expected).',
       );
     }
-    final target = '$systemDir/${file.path}';
+    // A file entry keeps its declared name; a folder entry keeps the chosen
+    // file's own name inside the folder.
+    final name = sourcePath.split(RegExp(r'[\\/]')).last;
+    final target = file.folder
+        ? '$systemDir/${file.path}/$name'
+        : '$systemDir/${file.path}';
     try {
       await _copy(sourcePath, target);
     } catch (e) {
@@ -113,19 +116,18 @@ class BiosInstaller {
         message: 'Could not copy the file to $systemDir: $e',
       );
     }
-    return BiosInstallResult(outcome: BiosInstallOutcome.installed, target: target);
+    return BiosInstallResult(
+      outcome: BiosInstallOutcome.installed,
+      target: target,
+      message: report.status == SystemFileStatus.found
+          ? 'Added as $target'
+          : 'Added as $target without a matching checksum',
+    );
   }
 
   static String _short(String hex) =>
       hex.isEmpty ? 'no checksum' : hex.substring(0, 8);
 }
-
-/// The real name of a file the player picked, for display.
-String pickedFileName(String path) => path.split(RegExp(r'[\\/]')).last;
-
-/// Where a chosen file would go, for the confirm dialog and the row.
-String biosTargetPath(String systemDir, SystemFile file) =>
-    '$systemDir/${file.path}';
 
 /// Plain sentence listing the checksum a core accepts.
 String biosExpectedLine(SystemFile file) {
@@ -133,7 +135,3 @@ String biosExpectedLine(SystemFile file) {
   if (file.sha1.isNotEmpty) return 'SHA-1 ${file.sha1}';
   return 'No published checksum';
 }
-
-/// Digests the file at [path] the same way the installer does; used by the
-/// screen to show what was picked before the copy.
-Future<FileDigest> digestPickedFile(String path) => digestFile(path);

@@ -17,13 +17,24 @@ import '../theme/tokens.dart';
 import '../widgets/orbit_dialog.dart';
 import '../widgets/orbit_widgets.dart';
 
-/// The one BIOS screen: every system that needs a BIOS or firmware file, each
+/// Opens the one BIOS screen, optionally focused on [focusCoreId].
+Future<void> openBiosScreen(
+  BuildContext context,
+  AppState state, {
+  String? focusCoreId,
+}) => Navigator.of(context).push(
+  MaterialPageRoute<void>(
+    builder: (_) => BiosScreen(state: state, focusCoreId: focusCoreId),
+  ),
+);
+
+/// The one BIOS screen: every core that needs a BIOS or firmware file, each
 /// file with its state, the folder it goes in, and a way to add it.
 ///
 /// Reached from Settings and from a launch that a missing file stopped. The
 /// behaviour is the same on all five targets: the file is checked, then copied
-/// into the app's own system folder under the name the core looks for. On iOS
-/// and Android the file comes from the system file picker.
+/// into the app's own system folder where the core looks for it. On iOS and
+/// Android the file comes from the system file picker.
 class BiosScreen extends StatefulWidget {
   const BiosScreen({
     super.key,
@@ -51,12 +62,12 @@ class BiosScreen extends StatefulWidget {
 class _BiosScreenState extends State<BiosScreen> {
   late final LocalDataDirProvider _dirs =
       widget.initialDir ?? PlatformLocalDataDirProvider();
-  final _scroll = ScrollController();
   Map<String, BiosReport> _reports = const {};
   bool _loading = true;
 
-  /// The last refusal, shown under the rows until it is answered.
-  String? _pending;
+  /// Wraps the card a blocked launch focused, scrolled to once it is laid out.
+  final _focusKey = GlobalKey();
+  bool _focusScrolled = false;
 
   @override
   void initState() {
@@ -64,30 +75,36 @@ class _BiosScreenState extends State<BiosScreen> {
     _reload();
   }
 
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  /// Every core that declares system files or legacy BIOS names, checked.
+  /// Every core that declares system files, checked with their contents (this
+  /// screen runs once, not on every launch, so hashing here is fine).
   Future<void> _reload() async {
     final cores = widget.state.registry.catalog
-        .where((m) => m.systemFiles.isNotEmpty || m.biosFiles.isNotEmpty)
+        .where((m) => m.systemFiles.isNotEmpty)
         .toList();
     final check = BiosCheck(dirs: _dirs);
     final reports = <String, BiosReport>{};
     for (final core in cores) {
-      reports[core.id] = await check.check(core);
+      reports[core.id] = await check.checkAllContent(core);
     }
     if (!mounted) return;
     setState(() {
       _reports = reports;
       _loading = false;
     });
+    if (widget.focusCoreId != null && !_focusScrolled) {
+      _focusScrolled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final card = _focusKey.currentContext;
+        if (card != null) {
+          Scrollable.ensureVisible(
+            card,
+            alignment: 0.1,
+            duration: Tokens.baseDur,
+          );
+        }
+      });
+    }
   }
-
-  BiosReport? get _focused => _reports[widget.focusCoreId];
 
   @override
   Widget build(BuildContext context) {
@@ -128,10 +145,13 @@ class _BiosScreenState extends State<BiosScreen> {
                   ),
                 ),
               )
-            : ListView(
-                controller: _scroll,
+            // Eager (a few cards at most): a focused card must exist even
+            // off screen, so ensureVisible can scroll to it.
+            : SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 40),
-                children: [
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
                   Text(
                     'Some cores need a BIOS or firmware file from a console '
                     'you own. ezCORE ships none and never downloads them. '
@@ -139,37 +159,32 @@ class _BiosScreenState extends State<BiosScreen> {
                     style: Tokens.body(size: 13, color: Tokens.muted, height: 1.5),
                   ),
                   const SizedBox(height: 8),
-                  Text(
+                  SelectableText(
                     '${_dirs.localDataDirPath()}/system',
                     key: const Key('bios-system-dir'),
                     style: Tokens.body(size: 12, color: Tokens.muted),
                   ),
                   const SizedBox(height: 16),
-                  if (_pending != null)
-                    Container(
-                      key: const Key('bios-pending'),
-                      margin: const EdgeInsets.only(bottom: 16),
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: Tokens.panel,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Tokens.warn),
-                      ),
-                      child: Text(
-                        _pending!,
-                        style: Tokens.body(size: 12, color: Tokens.warn),
-                      ),
-                    ),
                   for (final id in ids)
-                    _coreCard(_reports[id]!, focused: id == widget.focusCoreId),
-                ],
+                    _coreCard(
+                      _reports[id]!,
+                      focused: id == widget.focusCoreId,
+                      focusKey: id == widget.focusCoreId ? _focusKey : null,
+                    ),
+                  ],
+                ),
               ),
       ),
     );
   }
 
-  Widget _coreCard(BiosReport report, {required bool focused}) {
-    return Container(
+  Widget _coreCard(
+    BiosReport report, {
+    required bool focused,
+    GlobalKey? focusKey,
+  }) {
+    // The stable key names the card for tests and the focus key wraps it.
+    Widget card = Container(
       key: Key('bios-core-${report.coreId}'),
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
@@ -203,28 +218,31 @@ class _BiosScreenState extends State<BiosScreen> {
             ],
           ),
           const SizedBox(height: 6),
-          for (final file in report.files)
-            _fileRow(report, file),
+          for (final file in report.files) _fileRow(report, file),
         ],
       ),
     );
+    if (focusKey != null) card = KeyedSubtree(key: focusKey, child: card);
+    return card;
   }
 
   Widget _fileRow(BiosReport report, SystemFileReport entry) {
     final file = entry.file;
-    final status = entry.status;
-    final (label, color) = switch (status) {
+    final (label, color) = switch (entry.status) {
       SystemFileStatus.found => ('Found', Tokens.ok),
       SystemFileStatus.missing => (
-        entry.required || report.coreRequires
-            ? 'Missing'
-            : 'Missing (optional)',
-        entry.required || report.coreRequires ? Tokens.warn : Tokens.muted,
+        file.required ? 'Missing' : 'Missing (optional)',
+        file.required ? Tokens.warn : Tokens.muted,
       ),
       SystemFileStatus.wrongChecksum => ('Wrong checksum', Tokens.warn),
     };
     final system = file.system.isEmpty ? '' : ' · ${systemLabel(file.system)}';
-    final folder = '${report.systemDir}/${file.path}';
+    final alternatives =
+        file.group.isEmpty ? '' : ' · any one of this set is enough';
+    // A folder entry's text is the folder; a file entry's is its full path.
+    final where = file.folder
+        ? '${report.systemDir}/${file.path}/'
+        : '${report.systemDir}/${file.path}';
     return Padding(
       key: Key('bios-row-${report.coreId}-${file.path}'),
       padding: const EdgeInsets.symmetric(vertical: 8),
@@ -235,7 +253,7 @@ class _BiosScreenState extends State<BiosScreen> {
             children: [
               Expanded(
                 child: Text(
-                  file.path + system,
+                  file.path + system + alternatives,
                   style: Tokens.body(size: 13, weight: FontWeight.w600, color: Tokens.text),
                 ),
               ),
@@ -250,20 +268,21 @@ class _BiosScreenState extends State<BiosScreen> {
                 style: Tokens.body(size: 12, color: Tokens.muted, height: 1.4),
               ),
             ),
-          if (status != SystemFileStatus.found)
+          if (entry.status != SystemFileStatus.found)
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Text(
                 file.hasChecksum
                     ? 'Expected: ${biosExpectedLine(file)}'
-                    : 'No published checksum; any file with this name is accepted',
+                    : 'No published checksum; any file here is accepted',
                 style: Tokens.body(size: 11, color: Tokens.muted),
               ),
             ),
           Padding(
             padding: const EdgeInsets.only(top: 2),
             child: SelectableText(
-              folder,
+              where,
+              key: Key('bios-where-${report.coreId}-${file.path}'),
               style: Tokens.body(size: 11, color: Tokens.muted),
             ),
           ),
@@ -275,14 +294,16 @@ class _BiosScreenState extends State<BiosScreen> {
               _SmallButton(
                 label: 'Add file',
                 icon: Symbols.uploadFile,
-                onTap: () => _add(report, file),
+                onTap: () => _add(file),
               ),
               _SmallButton(
                 label: 'Copy folder',
-                icon: Symbols.folderOpen,
+                icon: Symbols.contentCopy,
                 onTap: () => _copyFolder(report.systemDir),
               ),
-              if (status != SystemFileStatus.missing)
+              // Phones keep the folder in app-private storage, so there is
+              // nothing a file manager could open there.
+              if (!Platform.isAndroid && !Platform.isIOS)
                 _SmallButton(
                   label: 'Open folder',
                   icon: Symbols.folderOpen,
@@ -301,10 +322,8 @@ class _BiosScreenState extends State<BiosScreen> {
     if (mounted) orbitToast(context, 'Folder path copied');
   }
 
-  /// Opens the system folder in the desktop file manager. Phones have no
-  /// reachable folder, so the button is only offered on desktop.
+  /// Opens the system folder in the desktop file manager.
   Future<void> _openFolder(String dir) async {
-    if (Platform.isAndroid || Platform.isIOS) return;
     try {
       await Directory(dir).create(recursive: true);
       if (Platform.isMacOS) {
@@ -328,54 +347,28 @@ class _BiosScreenState extends State<BiosScreen> {
     }
   }
 
-  Future<void> _add(BiosReport report, SystemFile file) async {
+  Future<void> _add(SystemFile file) async {
     final picked = await _pick();
     if (picked == null || !mounted) return;
     final installer = BiosInstaller(dirs: _dirs);
     var result = await installer.install(picked.path, file);
     if (!mounted) return;
     if (result.outcome == BiosInstallOutcome.wrongChecksum) {
-      setState(() {
-        _pending = result.message;
-      });
       final ok = await showOrbitConfirmDialog(
         context,
         title: 'This file may not work',
-        body:
-            '${result.message}\n\nAdd it anyway as ${file.path}?',
+        body: '${result.message}\n\n'
+            'Add it anyway as ${file.folder ? 'a file in ${file.path}' : file.path}?',
         confirmLabel: 'Add anyway',
         cancelLabel: 'Cancel',
         danger: true,
       );
-      if (!mounted) return;
-      setState(() {
-        _pending = null;
-      });
-      if (ok != true) return;
+      if (ok != true || !mounted) return;
       result = await installer.install(picked.path, file, confirm: true);
       if (!mounted) return;
     }
-    // Only a write is announced; a refusal is already on screen as the
-    // confirm dialog or the row's own state.
-    if (result.installed) {
-      orbitToast(
-        context,
-        file.hasChecksum
-            ? 'Added ${file.path} · checksum matches'
-            : 'Added ${file.path}',
-      );
-    }
+    orbitToast(context, result.message);
     await _reload();
-    if (mounted && _focused != null) {
-      final index = _reports.keys.toList().indexOf(widget.focusCoreId!);
-      if (index > 0 && _scroll.hasClients) {
-        await _scroll.animateTo(
-          (index * 220).toDouble(),
-          duration: Tokens.baseDur,
-          curve: Tokens.ease,
-        );
-      }
-    }
   }
 }
 

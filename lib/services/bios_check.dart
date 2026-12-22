@@ -8,15 +8,16 @@ import 'local_data_dir.dart';
 
 /// What is at one declared system file's place.
 enum SystemFileStatus {
-  /// The file (or, for a directory entry, at least one file in it) is there
-  /// and matches the checksum the core's documentation publishes, or the
+  /// The file (or, for a folder entry, at least one file in it) is there and
+  /// matches the checksum the core's documentation publishes, or the
   /// documentation publishes none.
   found,
 
   /// Nothing is there.
   missing,
 
-  /// Something is there, but it is not the dump this core accepts.
+  /// Something is there, but it is not the dump this core accepts. A warning:
+  /// the player may still use it (they confirmed it), so it never blocks.
   wrongChecksum,
 }
 
@@ -26,27 +27,21 @@ class SystemFileReport {
     required this.file,
     required this.status,
     this.actualMd5 = '',
-    this.actualSha1 = '',
     this.actualSize = 0,
-    this.foundAs = '',
   });
 
   final SystemFile file;
   final SystemFileStatus status;
 
-  /// Checksums of the file that is there (empty when missing).
+  /// MD5 of the file that is there (empty when missing or not hashed).
   final String actualMd5;
-  final String actualSha1;
   final int actualSize;
 
-  /// The real name of the matched file when it differs from the declared one
-  /// (a directory entry lists what it found; a renamed dump keeps its name).
-  final String foundAs;
+  /// The file is absent.
+  bool get missing => status == SystemFileStatus.missing;
 
-  bool get satisfied =>
-      status == SystemFileStatus.found || !file.required;
-
-  bool get required => file.required;
+  /// The file is there (right dump or not).
+  bool get present => status != SystemFileStatus.missing;
 }
 
 /// BIOS and firmware presence for one core, per file and system.
@@ -56,7 +51,6 @@ class BiosReport {
     required this.coreName,
     required this.files,
     required this.systemDir,
-    this.coreRequires = false,
   });
 
   final String coreId;
@@ -66,27 +60,40 @@ class BiosReport {
   /// Absolute system folder every dump goes into.
   final String systemDir;
 
-  /// The core's manifest marks BIOS as required (`bios_required`): then every
-  /// declared file is needed, not only the entries marked `required`.
-  final bool coreRequires;
+  /// One representative per needed entry: a group counts once, and is
+  /// reported satisfied when any member is present.
+  List<SystemFileReport> get _needed {
+    final out = <SystemFileReport>[];
+    final groups = <String, List<SystemFileReport>>{};
+    for (final f in files) {
+      if (!f.file.required) continue;
+      if (f.file.group.isEmpty) {
+        out.add(f);
+      } else {
+        groups.putIfAbsent(f.file.group, () => []).add(f);
+      }
+    }
+    for (final members in groups.values) {
+      final present = members.where((f) => f.present).toList();
+      out.add(present.isNotEmpty ? present.first : members.first);
+    }
+    return out;
+  }
 
-  bool _needed(SystemFileReport f) => f.required || coreRequires;
+  /// Every needed file is there. A checksum mismatch does not count against
+  /// this: only an absent file blocks a launch.
+  bool get satisfied => _needed.every((f) => f.present);
 
-  /// Every needed file is present (nothing required is missing).
-  bool get satisfied => files.every(
-    (f) => f.status == SystemFileStatus.found || !_needed(f),
-  );
+  /// At least one entry is required.
+  bool get required => files.any((f) => f.file.required);
 
-  /// At least one declared entry is required.
-  bool get required => files.any(_needed);
-
-  /// Declared entries the core cannot start without that are not there.
+  /// Needed entries that are absent, one per file or group.
   List<SystemFileReport> get missingRequired => [
-    for (final f in files)
-      if (_needed(f) && f.status == SystemFileStatus.missing) f,
+    for (final f in _needed)
+      if (f.missing) f,
   ];
 
-  /// Entries that are present but are the wrong dump.
+  /// Entries that are present but are the wrong dump (a warning only).
   List<SystemFileReport> get wrong => [
     for (final f in files)
       if (f.status == SystemFileStatus.wrongChecksum) f,
@@ -94,21 +101,27 @@ class BiosReport {
 
   List<SystemFileReport> get missing => [
     for (final f in files)
-      if (f.status == SystemFileStatus.missing) f,
+      if (f.missing) f,
   ];
 
-  /// Some file is there and accepted.
-  bool get anyFound => files.any((f) => f.status == SystemFileStatus.found);
-
-  /// Where [file] goes, absolute.
+  /// Where [file] goes: the file itself, or the folder for a folder entry.
   String pathOf(SystemFile file) => '$systemDir/${file.path}';
 
-  /// One plain sentence naming what blocks a launch; empty when nothing does.
+  /// One plain sentence naming what blocks a launch and where it goes; empty
+  /// when nothing does.
   String get guidance {
     if (satisfied) return '';
-    final paths = missingRequired.map((f) => pathOf(f.file)).join(', ');
-    return 'Missing BIOS for $coreId: $paths. '
-        'Place your dumps there (files stay on this device).';
+    final what = missingRequired.map((f) {
+      final group = f.file.group;
+      if (group.isEmpty) return pathOf(f.file);
+      final choices = files
+          .where((o) => o.file.group == group)
+          .map((o) => pathOf(o.file))
+          .join(' or ');
+      return 'one of $choices';
+    }).join(', ');
+    return 'Missing BIOS for $coreId: $what. '
+        'Add it from the BIOS screen (files stay on this device).';
   }
 }
 
@@ -118,11 +131,25 @@ typedef FileReader = Future<List<int>> Function(String path);
 /// Lists a directory's regular files (empty when it is not one).
 typedef DirLister = List<String> Function(String path);
 
+/// Largest file that can be a BIOS or firmware dump. Anything bigger is a disc
+/// image or an archive, and is never read into memory to be hashed.
+const maxSystemFileBytes = 16 * 1024 * 1024;
+
 bool _defaultFileExists(String path) => File(path).existsSync();
 
-Future<List<int>> _defaultReadFile(String path) => File(path).readAsBytes();
+Future<List<int>> _defaultReadFile(String path) async {
+  final file = File(path);
+  // Read the head only: enough to hash a real dump, bounded for anything else.
+  final raf = await file.open();
+  final length = await raf.length();
+  final bytes = await raf.read(
+    length > maxSystemFileBytes ? maxSystemFileBytes : length,
+  );
+  await raf.close();
+  return bytes;
+}
 
-/// A directory entry counts only when it contains at least one file, so an
+/// A folder entry counts only when it contains at least one file, so an
 /// empty `pcsx2/bios` folder does not satisfy a BIOS requirement.
 List<String> _defaultListDir(String path) {
   final dir = Directory(path);
@@ -137,9 +164,11 @@ List<String> _defaultListDir(String path) {
 /// folder.
 ///
 /// Pure logic over injected [fileExists]/[readFile]/[listDir] plus a thin
-/// dir-resolved wrapper, so unit tests never touch disk. Each declared file is
-/// reported as found, missing or wrong checksum; a file with a published
-/// checksum is only accepted when its content matches.
+/// dir-resolved wrapper, so unit tests never touch disk. Two jobs, with
+/// different costs:
+///  - [check] answers "can this core start?": presence only, no file is read,
+///    because that runs on every launch;
+///  - [checkContent] hashes one file, for the BIOS screen and the add flow.
 class BiosCheck {
   BiosCheck({
     LocalDataDirProvider? dirs,
@@ -159,11 +188,13 @@ class BiosCheck {
   static String systemDirOf(LocalDataDirProvider dirs) =>
       '${dirs.localDataDirPath()}/system';
 
-  /// Checks [manifest] against the system folder.
+  /// Presence report for [manifest]: nothing is read or hashed.
   ///
-  /// Legacy `bios_files` entries that have no `system_files` entry are still
-  /// checked by presence, so a core whose manifest declares files the older
-  /// way keeps its gate.
+  /// `system_files` decides wherever it declares a file. A name that only the
+  /// older flat `bios_files` list has is still checked by presence, so a core
+  /// (or a package installed by hand) that declares BIOS the old way keeps
+  /// its gate; a shipped manifest may not mix the two, which
+  /// system_files_manifest_test.dart enforces.
   Future<BiosReport> check(CoreManifest manifest) async {
     final dir = systemDirOf(_dirs);
     final declared = <SystemFile>[
@@ -172,95 +203,110 @@ class BiosCheck {
         if (manifest.systemFiles.every((f) => f.path != name))
           SystemFile(path: name, required: manifest.biosRequired),
     ];
+    final reports = <SystemFileReport>[
+      for (final file in declared) _presence(dir, file),
+    ];
+    return BiosReport(
+      coreId: manifest.id,
+      coreName: manifest.name,
+      files: reports,
+      systemDir: dir,
+    );
+  }
+
+  SystemFileReport _presence(String dir, SystemFile file) {
+    final path = '$dir/${file.path}';
+    // A dump may be a file, or a folder the core reads dumps from; either way
+    // an empty folder is not a dump.
+    final present = _fileExists(path) || _listDir(path).isNotEmpty;
+    return SystemFileReport(
+      file: file,
+      status: present ? SystemFileStatus.found : SystemFileStatus.missing,
+    );
+  }
+
+  /// Hashes the file at [path] against [expected]'s published checksum.
+  ///
+  /// A file over [maxSystemFileBytes] is never read and counts as a mismatch.
+  /// With no published checksum the file is accepted on presence.
+  Future<SystemFileReport> checkContent(String path, SystemFile expected) async {
+    // Nothing to compare against: presence is the whole answer, and the file
+    // is never read.
+    if (!expected.hasChecksum) {
+      return SystemFileReport(
+        file: expected,
+        status: _fileExists(path)
+            ? SystemFileStatus.found
+            : SystemFileStatus.missing,
+      );
+    }
+    final digest = await _digest(path);
+    if (digest == null) {
+      // Unreadable, or larger than a dump can be: there, but not accepted.
+      return SystemFileReport(
+        file: expected,
+        status: _fileExists(path)
+            ? SystemFileStatus.wrongChecksum
+            : SystemFileStatus.missing,
+      );
+    }
+    return SystemFileReport(
+      file: expected,
+      status: _matches(expected, digest)
+          ? SystemFileStatus.found
+          : SystemFileStatus.wrongChecksum,
+      actualMd5: digest.md5,
+      actualSize: digest.size,
+    );
+  }
+
+  /// Checks a core's files with their contents, for the BIOS screen.
+  Future<BiosReport> checkAllContent(CoreManifest manifest) async {
+    final dir = systemDirOf(_dirs);
     final reports = <SystemFileReport>[];
-    for (final file in declared) {
-      reports.add(await _checkOne(dir, file));
+    for (final file in manifest.systemFiles) {
+      reports.add(await _checkOneContent(dir, file));
     }
     return BiosReport(
       coreId: manifest.id,
       coreName: manifest.name,
       files: reports,
       systemDir: dir,
-      coreRequires: manifest.biosRequired,
     );
   }
 
-  /// Checks one file at [path] against [expected], so the add-files flow can
-  /// decide before it writes anything.
-  Future<SystemFileReport> checkFile(String path, SystemFile expected) =>
-      _describe(path, expected, isDirectory: false);
-
-  Future<SystemFileReport> _checkOne(String dir, SystemFile file) async {
+  Future<SystemFileReport> _checkOneContent(String dir, SystemFile file) async {
     final path = '$dir/${file.path}';
-    // A declared path may be a plain file or a folder the core reads dumps
-    // from ("pcsx2/bios"); whichever it is, an empty folder is not a dump.
-    final inside = _listDir(path);
-    if (inside.isNotEmpty) return _describe(path, file, isDirectory: true);
-    if (_fileExists(path)) return _describe(path, file, isDirectory: false);
-    return SystemFileReport(file: file, status: SystemFileStatus.missing);
-  }
-
-  Future<SystemFileReport> _describe(
-    String path,
-    SystemFile file, {
-    required bool isDirectory,
-  }) async {
-    if (isDirectory) {
-      // A directory entry ("pcsx2/bios") accepts any file inside whose
-      // content matches the published checksum.
-      var firstMd5 = '';
-      var firstSha1 = '';
-      var firstSize = 0;
-      var firstName = '';
-      for (final filePath in _listDir(path)) {
-        final name = filePath.split(RegExp(r'[\\/]')).last;
-        final digest = await _digest(filePath);
-        if (digest == null) continue;
-        firstMd5 = firstMd5.isEmpty ? digest.md5 : firstMd5;
-        firstSha1 = firstSha1.isEmpty ? digest.sha1 : firstSha1;
-        firstSize = firstSize == 0 ? digest.size : firstSize;
-        firstName = firstName.isEmpty ? name : firstName;
-        if (_matches(file, digest)) {
-          return SystemFileReport(
-            file: file,
-            status: SystemFileStatus.found,
-            actualMd5: digest.md5,
-            actualSha1: digest.sha1,
-            actualSize: digest.size,
-            foundAs: name,
-          );
-        }
+    if (file.folder) {
+      final inside = _listDir(path);
+      if (inside.isEmpty) {
+        return SystemFileReport(file: file, status: SystemFileStatus.missing);
       }
-      final anyFile = _listDir(path).isNotEmpty;
+      // Any dump inside whose content matches satisfies the folder.
+      SystemFileReport? first;
+      for (final filePath in inside) {
+        final report = await checkContent(filePath, file);
+        if (report.status == SystemFileStatus.found) return report;
+        first ??= report;
+      }
       return SystemFileReport(
         file: file,
-        status: anyFile
-            ? SystemFileStatus.wrongChecksum
-            : SystemFileStatus.missing,
-        actualMd5: firstMd5,
-        actualSha1: firstSha1,
-        actualSize: firstSize,
-        foundAs: firstName,
+        status: SystemFileStatus.wrongChecksum,
+        actualMd5: first?.actualMd5 ?? '',
+        actualSize: first?.actualSize ?? 0,
       );
     }
-    final digest = await _digest(path);
-    if (digest == null) {
+    if (!_fileExists(path)) {
       return SystemFileReport(file: file, status: SystemFileStatus.missing);
     }
-    return SystemFileReport(
-      file: file,
-      status: _matches(file, digest)
-          ? SystemFileStatus.found
-          : SystemFileStatus.wrongChecksum,
-      actualMd5: digest.md5,
-      actualSha1: digest.sha1,
-      actualSize: digest.size,
-    );
+    return checkContent(path, file);
   }
 
   Future<FileDigest?> _digest(String path) async {
     try {
-      return digestBytes(await _readFile(path));
+      final bytes = await _readFile(path);
+      if (bytes.length > maxSystemFileBytes) return null;
+      return digestBytes(bytes);
     } catch (_) {
       return null;
     }

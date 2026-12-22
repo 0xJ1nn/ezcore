@@ -36,10 +36,12 @@ class SystemFile {
     this.md5 = '',
     this.sha1 = '',
     this.note = '',
+    this.folder = false,
+    this.group = '',
   });
 
   /// Where the core looks for it, relative to the system folder, '/'
-  /// separated. A directory (`pcsx2/bios`) means "any dump inside it".
+  /// separated, or the folder itself when [folder] is set.
   final String path;
 
   final String system;
@@ -53,6 +55,15 @@ class SystemFile {
   /// upgrade"), or empty.
   final String note;
 
+  /// [path] is a directory the core reads dumps from (`pcsx2/bios`), not one
+  /// file: it is satisfied by any dump inside it, and adding a file puts it
+  /// inside under its own name.
+  final bool folder;
+
+  /// Entries sharing a group are alternatives: the core starts when any one
+  /// of them is present (the Saturn BIOS, chosen by console region).
+  final String group;
+
   String get fileName => path.split('/').last;
 
   bool get hasChecksum => md5.isNotEmpty || sha1.isNotEmpty;
@@ -64,6 +75,8 @@ class SystemFile {
     if (md5.isNotEmpty) 'md5': md5,
     if (sha1.isNotEmpty) 'sha1': sha1,
     if (note.isNotEmpty) 'note': note,
+    if (folder) 'folder': true,
+    if (group.isNotEmpty) 'group': group,
   };
 }
 
@@ -369,6 +382,8 @@ class CoreManifest {
       final system = v['system'];
       final required = v['required'];
       final note = v['note'];
+      final folder = v['folder'];
+      final group = v['group'];
       if (system != null && (system is! String || !_saveCarryOverPart.hasMatch(system))) {
         errors.add('"system_files" entry "$path" has a bad "system"');
         continue;
@@ -381,6 +396,15 @@ class CoreManifest {
         errors.add('"system_files" entry "$path" has a bad "note"');
         continue;
       }
+      if (folder != null && folder is! bool) {
+        errors.add('"system_files" entry "$path" has a non-boolean "folder"');
+        continue;
+      }
+      if (group != null &&
+          (group is! String || !_saveCarryOverPart.hasMatch(group))) {
+        errors.add('"system_files" entry "$path" has a bad "group"');
+        continue;
+      }
       files.add(
         SystemFile(
           path: path,
@@ -389,6 +413,8 @@ class CoreManifest {
           md5: md5,
           sha1: sha1,
           note: note as String? ?? '',
+          folder: folder as bool? ?? false,
+          group: group as String? ?? '',
         ),
       );
     }
@@ -485,13 +511,31 @@ class CoreManifest {
     errors.addAll(systemFilesErrors);
     // A required file must be named, so a player is never told "required"
     // without being told what, and should carry the checksum its core's
-    // documentation publishes so a wrong dump can be refused.
+    // documentation publishes so a wrong dump can be refused. A folder entry
+    // is checked by holding a file, not by one checksum, so it is exempt.
     for (final f in systemFiles) {
-      if (f.required && !f.hasChecksum) {
+      if (f.required && !f.folder && !f.hasChecksum) {
         errors.add(
           'system_files entry "${f.path}" is required but declares no '
           'checksum (md5 or sha1)',
         );
+      }
+      if (f.group.isNotEmpty && !f.required) {
+        errors.add(
+          'system_files entry "${f.path}" is in group "${f.group}" but is '
+          'not required',
+        );
+      }
+    }
+    // A group is "any one of these": every member must be required, and the
+    // group must have more than one member to mean anything.
+    final groups = <String, int>{};
+    for (final f in systemFiles) {
+      if (f.group.isNotEmpty) groups[f.group] = (groups[f.group] ?? 0) + 1;
+    }
+    for (final g in groups.entries) {
+      if (g.value < 2) {
+        errors.add('system_files group "${g.key}" has only one entry');
       }
     }
     for (final entry in execution.entries) {

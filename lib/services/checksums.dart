@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -31,27 +30,30 @@ FileDigest digestBytes(List<int> bytes) {
   return FileDigest(size: data.length, md5: md5Hex(data), sha1: sha1Hex(data));
 }
 
-/// Digest of the file at [path].
-Future<FileDigest> digestFile(String path) async {
-  final bytes = await File(path).readAsBytes();
-  return digestBytes(bytes);
-}
 
 String _hex(List<int> words) =>
     words.map((w) => w.toRadixString(16).padLeft(8, '0')).join();
 
 int _rotl(int x, int n) => ((x << n) | (x >> (32 - n))) & 0xFFFFFFFF;
 
-/// Lowercase hex MD5 (RFC 1321).
-String md5Hex(List<int> bytes) {
-  final msg = <int>[...bytes, 0x80];
-  while (msg.length % 64 != 56) {
-    msg.add(0);
-  }
+/// [bytes] with the 0x80 marker and the length field, as one buffer.
+Uint8List _padded(List<int> bytes, {required bool bigEndianLength}) {
+  final total = ((bytes.length + 1 + 8 + 63) ~/ 64) * 64;
+  final msg = Uint8List(total);
+  msg.setRange(0, bytes.length, bytes);
+  msg[bytes.length] = 0x80;
   final bitLength = bytes.length * 8;
   for (var i = 0; i < 8; i++) {
-    msg.add((bitLength >> (i * 8)) & 0xFF);
+    final byte = (bitLength >> (i * 8)) & 0xFF;
+    // MD5 writes the length little-endian, SHA-1 big-endian.
+    msg[bigEndianLength ? total - 1 - i : ((total - 8) + i)] = byte;
   }
+  return msg;
+}
+
+/// Lowercase hex MD5 (RFC 1321).
+String md5Hex(List<int> bytes) {
+  final msg = _padded(bytes, bigEndianLength: false);
 
   var a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
   // K[i] = floor(2^32 * |sin(i + 1)|), the RFC's own definition.
@@ -110,14 +112,7 @@ String md5Hex(List<int> bytes) {
 
 /// Lowercase hex SHA-1 (FIPS 180-1).
 String sha1Hex(List<int> bytes) {
-  final msg = <int>[...bytes, 0x80];
-  while (msg.length % 64 != 56) {
-    msg.add(0);
-  }
-  final bitLength = bytes.length * 8;
-  for (var i = 7; i >= 0; i--) {
-    msg.add((bitLength >> (i * 8)) & 0xFF);
-  }
+  final msg = _padded(bytes, bigEndianLength: true);
 
   var h0 = 0x67452301, h1 = 0xEFCDAB89, h2 = 0x98BADCFE;
   var h3 = 0x10325476, h4 = 0xC3D2E1F0;

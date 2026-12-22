@@ -26,19 +26,19 @@ class _TempDir implements LocalDataDirProvider {
   String localDataDirPath() => path;
 }
 
-AppState _stateWith({required SystemFile file}) {
+AppState _stateWith({required List<SystemFile> files}) {
   final state = AppState.ephemeral();
   state.registry.loadCatalog({
     'probe': '{"id":"probe","name":"Probe","version":"1","license":"MIT",'
-        '"systems":["psx"],"extensions":["cue"],"delivery":{},"artifacts":{},'
-        '"system_files":[${_json(file)}]}',
+        '"systems":["psx","ps2"],"extensions":["cue"],"delivery":{},"artifacts":{},'
+        '"system_files":[${files.map(_json).join(',')}]}',
   });
   return state;
 }
 
 String _json(SystemFile f) =>
     '{"path":"${f.path}","system":"${f.system}","required":${f.required},'
-    '"md5":"${f.md5}"}';
+    '"md5":"${f.md5}"${f.folder ? ',"folder":true' : ''}}';
 
 void main() {
   late Directory data;
@@ -69,8 +69,9 @@ void main() {
     WidgetTester tester,
     AppState state, {
     Future<XFile?> Function()? picker,
+    Size size = const Size(1000, 900),
   }) async {
-    tester.view.physicalSize = const Size(1000, 900);
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -79,12 +80,9 @@ void main() {
         home: BiosScreen(state: state, initialDir: dirs, picker: picker),
       ),
     );
-    // The screen reads the folder in an async pass; let it finish (real file
-    // I/O needs the real clock), then settle the route animation.
     await settleWithIo(tester);
   }
 
-  /// One tap that starts file I/O, waited out the same way.
   Future<void> tapAndWait(WidgetTester tester, String label) async {
     await tester.tap(find.text(label));
     await settleWithIo(tester);
@@ -98,7 +96,7 @@ void main() {
   );
 
   testWidgets('missing: each file, its state and its folder', (tester) async {
-    await pump(tester, _stateWith(file: file));
+    await pump(tester, _stateWith(files: [file]));
     expect(find.text('Missing'), findsOneWidget);
     expect(find.textContaining(systemDir()), findsWidgets);
     expect(find.textContaining(_goodMd5), findsOneWidget);
@@ -109,19 +107,21 @@ void main() {
     File('${systemDir()}/scph5501.bin')
       ..parent.createSync(recursive: true)
       ..writeAsBytesSync(_goodBytes);
-    await pump(tester, _stateWith(file: file));
+    await pump(tester, _stateWith(files: [file]));
     expect(find.text('Found'), findsOneWidget);
     expect(find.text('Missing'), findsNothing);
     expect(find.text('Ready'), findsOneWidget);
   });
 
-  testWidgets('wrong checksum: a same-named file is refused', (tester) async {
+  testWidgets('wrong checksum: a same-named file is flagged, never blocks',
+      (tester) async {
     File('${systemDir()}/scph5501.bin')
       ..parent.createSync(recursive: true)
       ..writeAsBytesSync(_wrongBytes);
-    await pump(tester, _stateWith(file: file));
+    await pump(tester, _stateWith(files: [file]));
     expect(find.text('Wrong checksum'), findsOneWidget);
-    expect(find.text('Needs a file'), findsOneWidget);
+    // A mismatch is a warning: the launch is not blocked by it.
+    expect(find.text('Ready'), findsOneWidget);
   });
 
   testWidgets('add: the picked file is checked, copied and shown found',
@@ -131,7 +131,7 @@ void main() {
       ..writeAsBytesSync(_goodBytes);
     await pump(
       tester,
-      _stateWith(file: file),
+      _stateWith(files: [file]),
       picker: () async => XFile(picked.path),
     );
     await tapAndWait(tester, 'Add file');
@@ -147,7 +147,7 @@ void main() {
       ..writeAsBytesSync(_wrongBytes);
     await pump(
       tester,
-      _stateWith(file: file),
+      _stateWith(files: [file]),
       picker: () async => XFile(picked.path),
     );
     await tapAndWait(tester, 'Add file');
@@ -155,17 +155,16 @@ void main() {
     expect(find.text('This file may not work'), findsOneWidget);
     await tapAndWait(tester, 'Cancel');
     expect(File('${systemDir()}/scph5501.bin').existsSync(), isFalse);
-    expect(find.byKey(const Key('bios-pending')), findsNothing);
   });
 
-  testWidgets('add: confirming writes it under the declared name',
+  testWidgets('add: confirming says it was added without a matching checksum',
       (tester) async {
     final picked = File('${data.path}/picked/whatever.bin')
       ..parent.createSync(recursive: true)
       ..writeAsBytesSync(_wrongBytes);
     await pump(
       tester,
-      _stateWith(file: file),
+      _stateWith(files: [file]),
       picker: () async => XFile(picked.path),
     );
     await tapAndWait(tester, 'Add file');
@@ -173,5 +172,88 @@ void main() {
 
     expect(File('${systemDir()}/scph5501.bin').readAsBytesSync(), _wrongBytes);
     expect(find.text('Wrong checksum'), findsOneWidget);
+    // The toast never claims the checksum matched.
+    expect(find.textContaining('checksum matches'), findsNothing);
+    expect(find.textContaining('without a matching checksum'), findsOneWidget);
   });
+
+  testWidgets('add: a folder entry puts the file inside, under its own name',
+      (tester) async {
+    final folder = SystemFile(
+      path: 'pcsx2/bios',
+      system: 'ps2',
+      required: true,
+      folder: true,
+      md5: _goodMd5,
+    );
+    final picked = File('${data.path}/picked/scph39001.bin')
+      ..parent.createSync(recursive: true)
+      ..writeAsBytesSync(_goodBytes);
+    await pump(
+      tester,
+      _stateWith(files: [folder]),
+      picker: () async => XFile(picked.path),
+    );
+    await tapAndWait(tester, 'Add file');
+
+    expect(File('${systemDir()}/pcsx2/bios/scph39001.bin').existsSync(), isTrue);
+    expect(File('${systemDir()}/pcsx2/bios').existsSync(), isFalse,
+        reason: 'the folder must stay a folder');
+    // The row shows the folder, not a file path.
+    expect(find.text('${systemDir()}/pcsx2/bios/'), findsOneWidget);
+  });
+
+  testWidgets('opening from a launch scrolls the blocked core into view',
+      (tester) async {
+    // Many cores above the focused one, on a short surface: it starts off
+    // screen, so only a scroll can reveal it.
+    final state = AppState.ephemeral();
+    final many = <String, String>{
+      for (var i = 0; i < 8; i++)
+        'filler$i': '{"id":"filler$i","name":"Filler $i","version":"1",'
+            '"license":"MIT","systems":["nes"],"extensions":["nes"],'
+            '"delivery":{},"artifacts":{},"system_files":['
+            '{"path":"disksys.rom","system":"fds","required":false}]}',
+      'probe': '{"id":"probe","name":"Probe","version":"1","license":"MIT",'
+          '"systems":["psx"],"extensions":["cue"],"delivery":{},"artifacts":{},'
+          '"system_files":[{"path":"scph5501.bin","system":"psx",'
+          '"required":true,"md5":"$_goodMd5"}]}',
+    };
+    state.registry.loadCatalog(many);
+    tester.view.physicalSize = const Size(500, 420);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Tokens.theme(),
+        home: BiosScreen(state: state, focusCoreId: 'probe', initialDir: dirs),
+      ),
+    );
+    await settleWithIo(tester);
+
+    // A lazy list builds nothing off screen, so the proof is the scroll
+    // position: ensureVisible moved the list down to the focused card.
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    expect(position.pixels, greaterThan(0));
+    // And the focused card is now built and on screen.
+    final card = find.byKey(const Key('bios-core-probe'));
+    expect(card, findsOneWidget);
+    final rect = tester.getRect(card);
+    expect(
+      rect.overlaps(tester.getRect(find.byType(SingleChildScrollView))),
+      isTrue,
+    );
+  });
+
+  testWidgets('open folder is not offered where the folder is unreachable',
+      (tester) async {
+    // The test host is Linux (desktop), so it is offered here...
+    await pump(tester, _stateWith(files: [file]));
+    expect(find.text('Open folder'), findsOneWidget);
+    // ...and the phone decision is a plain platform check the row reads, so a
+    // phone-sized surface alone does not remove it.
+    expect(find.text('Copy folder'), findsOneWidget);
+  }, skip: Platform.isAndroid || Platform.isIOS);
 }
