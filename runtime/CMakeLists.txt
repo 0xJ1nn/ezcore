@@ -563,9 +563,21 @@ target_compile_definitions(synth_file_save_input_libretro PRIVATE
 target_include_directories(synth_file_save_input_libretro PRIVATE
   ${EZCORE_LIBRETRO_COMMON_INCLUDE}
 )
+# A file-saving core that keeps part of its save in a folder under the save
+# directory, like a memory card or SAVEDATA tree.
+add_library(synth_file_save_nested_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_file_save_nested_libretro PRIVATE
+  EZCORE_SYNTH_FILE_SAVE EZCORE_SYNTH_FILE_SAVE_NESTED
+)
+target_include_directories(synth_file_save_nested_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
 if(APPLE)
   set_target_properties(synth_file_save_libretro PROPERTIES SUFFIX ".dylib")
   set_target_properties(synth_file_save_input_libretro PROPERTIES SUFFIX ".dylib")
+  set_target_properties(synth_file_save_nested_libretro PROPERTIES SUFFIX ".dylib")
 endif()
 
 # --- Synthetic core that exercises core-options & capability env calls ---
@@ -867,10 +879,16 @@ add_test(NAME savestate_contract COMMAND test_savestate_contract
 add_executable(test_file_battery test/test_file_battery.c)
 target_include_directories(test_file_battery PRIVATE include)
 target_link_libraries(test_file_battery PRIVATE ezcore_runtime)
-add_dependencies(test_file_battery synth_file_save_libretro)
+add_dependencies(test_file_battery synth_file_save_libretro synth_file_save_nested_libretro)
 add_test(NAME file_battery COMMAND test_file_battery
          $<TARGET_FILE:synth_file_save_libretro>
          ${CMAKE_BINARY_DIR}/file_battery_work)
+# The same core, saving into a folder tree under the save directory (a memory
+# card, SAVEDATA): the whole tree must survive a restart, not just the files
+# at its top.
+add_test(NAME file_battery_nested COMMAND test_file_battery
+         $<TARGET_FILE:synth_file_save_nested_libretro>
+         ${CMAKE_BINARY_DIR}/file_battery_nested_work)
 
 # Every path the runtime takes from the frontend is UTF-8, and a folder
 # outside the system code page must work like any other: the core library,

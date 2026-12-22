@@ -736,6 +736,24 @@ static void free_members(save_member *m, unsigned count) {
   for (unsigned i = 0; i < count; i++) free(m[i].data);
 }
 
+/* A member name is a path relative to the save folder: no absolute path, no
+ * backslash, no "." or ".." component, no empty component. Anything else
+ * could write outside the folder the archive is restored into. */
+static bool valid_member_name(const char *name) {
+  if (!name[0] || name[0] == '/' || strchr(name, '\\')) return false;
+  const char *p = name;
+  while (*p) {
+    const char *end = strchr(p, '/');
+    size_t len = end ? (size_t)(end - p) : strlen(p);
+    if (len == 0 || (len == 1 && p[0] == '.') ||
+        (len == 2 && p[0] == '.' && p[1] == '.'))
+      return false;
+    if (!end) break;
+    p = end + 1;
+  }
+  return true;
+}
+
 /* Reads one archive into memory. False on any malformed record, a member
  * larger than the ceiling, or trailing bytes after the last member -- an
  * archive this function did not write is not one to trust with a save. */
@@ -758,8 +776,7 @@ static bool read_archive(const char *archive, save_member *out, unsigned *count)
     }
     if (!read_exact(f, out[n].name, name_len)) { ok = false; break; }
     out[n].name[name_len] = '\0';
-    if (strchr(out[n].name, '/') || strchr(out[n].name, '\\') ||
-        !strcmp(out[n].name, ".") || !strcmp(out[n].name, "..")) {
+    if (!valid_member_name(out[n].name)) {
       ok = false;
       break;
     }
@@ -787,55 +804,76 @@ static bool read_archive(const char *archive, save_member *out, unsigned *count)
   return n > 0;
 }
 
-/* Every regular file in `dir` becomes one member. Skips directories, the
- * temporary names this code itself uses, and anything whose name could not be
- * written back safely. Returns false when the folder is missing, empty or
- * over the ceiling; the caller then leaves the previous archive in place. */
-static bool collect_members(const char *dir, save_member *out, unsigned *count) {
-  unsigned n = 0;
-  uint64_t total = 0;
-  bool ok = true;
+/* Every regular file in `dir` and its sub-folders becomes one member, named
+ * by its path relative to `dir` with '/' separators. A core's save is often a
+ * tree, not one file -- a GameCube memory card lives in <save>/User/GC/EUR/
+ * Card A, a PSP save in <save>/PSP/SAVEDATA/<game> -- so keeping only the top
+ * level would drop most of the save. Skips the temporary names this code
+ * itself uses and anything whose name could not be written back safely.
+ * Returns false when the folder is missing, holds no file, or a file cannot
+ * be read; the caller then leaves the previous archive in place. */
+static bool collect_members_dir(const char *root, const char *dir,
+                                save_member *out, unsigned *count,
+                                uint64_t *total) {
   ezcore_dir_iter *it = ezcore_dir_open(dir);
   if (!it) return false;
+  bool ok = true;
   char name[300];
   bool is_dir = false;
   unsigned long long size = 0;
   while (ok && ezcore_dir_next(it, name, sizeof(name), &is_dir, &size)) {
-    size_t name_len = strlen(name);
-    bool usable = !is_dir && name_len > 0 && name_len <= EZCORE_SAVE_NAME_MAX &&
-                  !strchr(name, '/') && !strchr(name, '\\') &&
-                  !strstr(name, ".tmp");
-    if (usable && n < EZCORE_SAVE_ARCHIVE_MEMBERS &&
-        total + name_len + size + 12 <= EZCORE_SAVE_ARCHIVE_MAX) {
-      char path[1200];
-      ezcore_path_join(path, sizeof(path), dir, name);
-      FILE *in = ezcore_fopen(path, "rb");
-      if (!in) {
-        ok = false;
-        break;
-      }
-      unsigned char *buf = (unsigned char *)malloc(size ? (size_t)size : 1);
-      bool got = buf && read_exact(in, buf, (size_t)size) && fgetc(in) == EOF;
-      fclose(in);
-      if (!got) {
-        free(buf);
-        ok = false;
-        break;
-      }
-      snprintf(out[n].name, sizeof(out[n].name), "%s", name);
-      out[n].data = buf;
-      out[n].len = (size_t)size;
-      total += name_len + size + 12;
-      n++;
+    char path[1200];
+    ezcore_path_join(path, sizeof(path), dir, name);
+    if (is_dir) {
+      ok = collect_members_dir(root, path, out, count, total);
+      continue;
     }
+    /* The member name is the path below the root, which is what restore
+     * joins back onto a fresh folder. */
+    const char *rel = path + strlen(root);
+    if (*rel == '/') rel++;
+    size_t name_len = strlen(rel);
+    bool usable = name_len > 0 && name_len <= EZCORE_SAVE_NAME_MAX &&
+                  !strstr(name, ".tmp");
+    if (!usable || *count >= EZCORE_SAVE_ARCHIVE_MEMBERS ||
+        *total + name_len + size + 12 > EZCORE_SAVE_ARCHIVE_MAX) {
+      /* Over the ceiling is not a broken save, but it cannot be kept whole:
+       * stop with what was collected so a partial tree is never written. */
+      if (usable) ok = false;
+      continue;
+    }
+    FILE *in = ezcore_fopen(path, "rb");
+    if (!in) {
+      ok = false;
+      break;
+    }
+    unsigned char *buf = (unsigned char *)malloc(size ? (size_t)size : 1);
+    bool got = buf && read_exact(in, buf, (size_t)size) && fgetc(in) == EOF;
+    fclose(in);
+    if (!got) {
+      free(buf);
+      ok = false;
+      break;
+    }
+    snprintf(out[*count].name, sizeof(out[*count].name), "%s", rel);
+    out[*count].data = buf;
+    out[*count].len = (size_t)size;
+    *total += name_len + size + 12;
+    (*count)++;
   }
   ezcore_dir_close(it);
-  if (!ok) {
-    free_members(out, n);
+  return ok;
+}
+
+static bool collect_members(const char *dir, save_member *out, unsigned *count) {
+  *count = 0;
+  uint64_t total = 0;
+  if (!collect_members_dir(dir, dir, out, count, &total)) {
+    free_members(out, *count);
+    *count = 0;
     return false;
   }
-  *count = n;
-  return n > 0;
+  return *count > 0;
 }
 
 /* Packs the core's save folder into the host's battery file, atomically.
@@ -888,6 +926,15 @@ static void ezcore_restore_save_dir(const char *dir, const char *archive) {
     if (existing) {
       fclose(existing);
       continue;
+    }
+    /* The member may sit in a folder the archive kept but this fresh folder
+     * does not have yet: make its parents before writing the file. */
+    char parents[1200];
+    snprintf(parents, sizeof(parents), "%s", path);
+    char *slash = strrchr(parents, '/');
+    if (slash) {
+      *slash = '\0';
+      ezcore_make_dirs(parents);
     }
     FILE *f = ezcore_fopen(tmp, "wb");
     bool wrote = f && write_exact(f, members[i].data, members[i].len);

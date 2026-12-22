@@ -42,6 +42,9 @@
 
 #define SAVE_LEN 64
 #define LOADED_BIT (1u << 20)
+/* Set by the fixture when it found a save in a folder under the save
+ * directory at load, so a restore of the whole tree is visible on its own. */
+#define NESTED_LOADED_BIT (1u << 21)
 
 static char g_err[1024];
 
@@ -176,6 +179,40 @@ int main(int argc, char **argv) {
     return 1;
   }
   printf("ok: two games in one save location keep separate saves\n");
+
+  /* 4. A save kept in a folder under the save directory (a memory card, a
+   * SAVEDATA tree) survives a restart too. The fixture reports a restored
+   * save through LOADED_BIT, which a fresh start never sets -- so this
+   * cannot pass just because the second session wrote its own file. */
+  char nested[1200];
+  if (snprintf(nested, sizeof(nested), "%s/Card A/memory-card.bin",
+               game_dir) >= (int)sizeof(nested)) {
+    fprintf(stderr, "FAIL: work path too long\n");
+    return 1;
+  }
+  s = run_session(core, savedir, content, 12);
+  if (!s) return 1;
+  ezcore_unload(s);
+  if (read_save(nested) == 0) {
+    fprintf(stderr,
+            "FAIL: no save in a folder under the save directory after a run "
+            "that wrote one\n");
+    return 1;
+  }
+  if (remove_tree(game_dir) != 0) {
+    fprintf(stderr, "FAIL: cannot remove %s\n", game_dir);
+    return 1;
+  }
+  s = run_session(core, savedir, content, 2);
+  if (!s) return 1;
+  ezcore_unload(s);
+  if (!(read_save(srm) & NESTED_LOADED_BIT)) {
+    fprintf(stderr,
+            "FAIL: a save in a folder under the save directory was not "
+            "restored after the folder was wiped\n");
+    return 1;
+  }
+  printf("ok: a save in a folder under the save directory survives a restart\n");
 
   printf("PASS\n");
   return 0;
