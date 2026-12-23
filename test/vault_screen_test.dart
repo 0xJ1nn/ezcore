@@ -11,6 +11,7 @@ import 'package:ezcore/state/app_state.dart';
 import 'package:ezcore/state/save_sync.dart';
 import 'package:ezcore/theme/symbols.dart';
 import 'package:ezcore/theme/tokens.dart';
+import 'package:ezcore/widgets/orbit_sheet.dart';
 import 'package:ezcore/widgets/orbit_toast.dart';
 
 /// A vault with fixed slot times and sizes, so the timeline's order and copy
@@ -348,6 +349,30 @@ void main() {
     await tester.longPress(find.text('Auto'));
     await tester.pumpAndSettle(const Duration(milliseconds: 50));
     expect(find.text('Unlock'), findsOneWidget);
+  });
+
+  testWidgets('the card menu is solid once it has finished opening', (
+    tester,
+  ) async {
+    final saves = _designVault();
+    await _pump(tester, _state(saves), const Size(390, 844));
+    await tester.longPress(find.text('Auto').first);
+    // Past the 220 ms rise and fade: the sheet a player acts on.
+    await tester.pumpAndSettle(const Duration(milliseconds: 400));
+    // Its own panel paints a gradient with no transparency, so nothing
+    // behind it (the card text, the navigation bar) shows through.
+    final sheet = tester.widget<Container>(
+      find
+          .descendant(
+            of: find.byType(OrbitOptionsSheet),
+            matching: find.byType(Container),
+          )
+          .first,
+    );
+    final gradient = (sheet.decoration! as BoxDecoration).gradient!;
+    for (final color in gradient.colors) {
+      expect(color.a, 1.0, reason: 'the sheet is opaque, not a wash');
+    }
   });
 
   testWidgets('empty vault keeps the honest empty state', (tester) async {

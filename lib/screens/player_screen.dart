@@ -1688,7 +1688,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         Symbols.fastForward,
         'Speed',
         'Speed',
-        hint: '${player.speed}×',
+        // The 1x / 2x / 4x buttons beside the label already show the value,
+        // so the row carries no separate hint that could collide with them.
         enabled: _running,
         chooser: _speedChooser(),
       ),
@@ -1715,18 +1716,26 @@ class _PlayerScreenState extends State<PlayerScreen>
   /// Left and right step between them, a tap picks one, and either way the
   /// speed applies at once and the menu stays open.
   Widget _speedChooser({double height = 48, double minWidth = 48}) {
+    // The chips share whatever width the row gives them: each one shrinks to
+    // its share instead of pushing the row past its edge. A chip never gets
+    // narrower than 40 px, so it stays a usable target.
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         for (final speed in PlayerController.speeds) ...[
           if (speed > PlayerController.speeds.first) const SizedBox(width: 6),
-          _SpeedChip(
-            speed: speed,
-            chosen: player.speed == speed,
-            height: height,
-            minWidth: minWidth,
-            onTap: _running ? () => _chooseSpeed(speed) : null,
-            onStep: _running ? _stepSpeed : null,
+          Flexible(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 40),
+              child: _SpeedChip(
+                speed: speed,
+                chosen: player.speed == speed,
+                height: height,
+                minWidth: minWidth,
+                onTap: _running ? () => _chooseSpeed(speed) : null,
+                onStep: _running ? _stepSpeed : null,
+              ),
+            ),
           ),
         ],
       ],
@@ -1745,7 +1754,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       label: 'Speed, ${player.speed} times',
       child: Container(
         key: const ValueKey('pause-row-speed'),
-        height: sheet ? 74 : 46,
+        height: sheet ? 62 : 46,
         padding: EdgeInsets.fromLTRB(sheet ? 14 : 14, 0, sheet ? 14 : 12, 0),
         decoration: BoxDecoration(
           color: const Color(0xFF192433),
@@ -1762,8 +1771,11 @@ class _PlayerScreenState extends State<PlayerScreen>
               color: foreground,
               fill: 1,
             ),
-            const SizedBox(width: 16),
-            Flexible(
+            SizedBox(width: sheet ? 10 : 16),
+            // The word comes first: the chips take what is left, so at a large
+            // text size it is the chips that narrow, never the label.
+            Expanded(
+              flex: 2,
               child: Text(
                 'Speed',
                 maxLines: 1,
@@ -1776,9 +1788,16 @@ class _PlayerScreenState extends State<PlayerScreen>
                 ),
               ),
             ),
-            const Spacer(),
-            // Phone panels are 48 px targets; the chips keep the row's height.
-            _speedChooser(height: sheet ? 48 : 40, minWidth: sheet ? 48 : 36),
+            const SizedBox(width: 6),
+            // The chips keep a 48 px height everywhere (and a 48 px width where
+            // the row is wide enough); on the phone strip they are narrower.
+            Expanded(
+              flex: 3,
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: _speedChooser(height: sheet ? 48 : 40, minWidth: 40),
+              ),
+            ),
           ],
         ),
       ),
@@ -2953,6 +2972,8 @@ class _PauseCompactPanel extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 10),
+                // Pairs, and the Speed strip fills the half left over by an
+                // odd last row (Quit), so no row is half empty.
                 for (var i = 0; i < grid.length; i += 2) ...[
                   if (i > 0) const SizedBox(height: 8),
                   Row(
@@ -2962,13 +2983,15 @@ class _PauseCompactPanel extends StatelessWidget {
                       Expanded(
                         child: i + 1 < grid.length
                             ? cell(grid[i + 1])
-                            : const SizedBox.shrink(),
+                            : speedStrip,
                       ),
                     ],
                   ),
                 ],
-                const SizedBox(height: 8),
-                speedStrip,
+                if (grid.length.isEven) ...[
+                  const SizedBox(height: 8),
+                  speedStrip,
+                ],
               ],
             ),
           ),
@@ -3064,28 +3087,17 @@ class _PauseSheet extends StatelessWidget {
                   style: Tokens.body(size: 12, color: Tokens.muted),
                 ),
                 const SizedBox(height: 7),
-                for (var i = 0; i < grid.length; i += 3) ...[
-                  if (i > 0) const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      for (var k = 0; k < 3; k++) ...[
-                        if (k > 0) const SizedBox(width: 12),
-                        Expanded(
-                          child: i + k < grid.length
-                              ? _SheetAction(
-                                  entry: grid[i + k],
-                                  autofocus: i + k == 0,
-                                  focusNode: i + k == 0 ? resumeFocus : null,
-                                  onTap: () => onAction(grid[i + k].id),
-                                )
-                              : const SizedBox.shrink(),
-                        ),
-                      ],
-                    ],
+                ..._sheetRows(
+                  grid,
+                  speedStrip,
+                  (e, {autofocus, node}) => _SheetAction(
+                    entry: e,
+                    autofocus: autofocus ?? false,
+                    focusNode: node,
+                    onTap: () => onAction(e.id),
                   ),
-                ],
-                const SizedBox(height: 10),
-                speedStrip,
+                  resumeFocus,
+                ),
                 const SizedBox(height: 7),
                 strip,
               ],
@@ -3095,6 +3107,58 @@ class _PauseSheet extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The phone sheet's grid, in rows of three.
+///
+/// The Speed strip takes two columns of the last row and the one row left
+/// over (Quit) the third, so nothing stands alone on a row of its own and the
+/// snapshot cards keep their room. With no row left over, the strip is a row
+/// of its own. Every tile keeps its own full height.
+List<Widget> _sheetRows(
+  List<_MenuEntry> grid,
+  Widget speedStrip,
+  Widget Function(_MenuEntry e, {bool? autofocus, FocusNode? node}) tile,
+  FocusNode resumeFocus,
+) {
+  final rows = <Widget>[];
+  final leftover = grid.length % 3 == 1;
+  final whole = leftover ? grid.length - 1 : grid.length;
+  for (var i = 0; i < whole; i += 3) {
+    if (i > 0) rows.add(const SizedBox(height: 8));
+    rows.add(
+      Row(
+        children: [
+          for (var k = 0; k < 3; k++) ...[
+            if (k > 0) const SizedBox(width: 12),
+            Expanded(
+              child: tile(
+                grid[i + k],
+                autofocus: i + k == 0,
+                node: i + k == 0 ? resumeFocus : null,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+  if (leftover && grid.isNotEmpty) {
+    rows.add(const SizedBox(height: 8));
+    rows.add(
+      Row(
+        children: [
+          Expanded(child: tile(grid.last)),
+          const SizedBox(width: 12),
+          Expanded(flex: 2, child: speedStrip),
+        ],
+      ),
+    );
+  } else {
+    rows.add(const SizedBox(height: 8));
+    rows.add(speedStrip);
+  }
+  return rows;
 }
 
 /// One big touch target in the phone sheet's grid.
@@ -3283,7 +3347,7 @@ class _SnapshotStrip {
   Widget block() => enabled
       ? Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          children: [heading(), const SizedBox(height: 23), cards()],
+          children: [heading(), const SizedBox(height: 16), cards()],
         )
       : const SizedBox.shrink();
 
