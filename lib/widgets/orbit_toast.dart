@@ -193,11 +193,16 @@ double toastClearance(BuildContext context) {
   final size = media.size;
   final layout = Layout.ofSize(size, media.orientation);
   final bottomInset = media.viewPadding.bottom;
-  if (Layout.hasBottomBar(layout)) {
-    return Tokens.bottomBarHeight + 26 + bottomInset + 12;
-  }
-  return bottomInset + 24;
+  // The phone bar plus its gesture inset, then the dock that sits above it.
+  final bar = Layout.hasBottomBar(layout)
+      ? Tokens.bottomBarHeight + 26 + bottomInset
+      : bottomInset;
+  return bar + dockBandHeight + 12;
 }
+
+/// The height the library's dock occupies above the bottom of the screen,
+/// including its margins: a toast sits above it.
+const double dockBandHeight = 190;
 
 /// Shows [message] at the bottom centre of the nearest overlay.
 ///
