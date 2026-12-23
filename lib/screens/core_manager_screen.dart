@@ -15,6 +15,7 @@ import '../services/system_labels.dart';
 import '../state/app_state.dart';
 import '../theme/layout.dart';
 import '../theme/tokens.dart';
+import '../widgets/scroll_fade.dart';
 import '../widgets/tv_text.dart';
 import '../widgets/hardware_art.dart';
 import '../widgets/orbit_widgets.dart';
@@ -97,7 +98,11 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
             final showPanel =
                 layout == OrbitLayout.desktop ||
                 (layout == OrbitLayout.tablet && c.maxWidth >= 1000);
-            final side = phone ? 18.0 : (Layout.isPhone(layout) ? 20.0 : 44.0);
+            // The 10-foot layout keeps a 64 px title-safe margin.
+            final safe = Layout.safeArea(Layout.modifierOf(context));
+            final side = phone
+                ? 18.0
+                : (Layout.isPhone(layout) ? 20.0 : 44.0) + safe;
             final top = phone ? 18.0 : (Layout.isShort(layout) ? 20.0 : 36.0);
             final bottom = showPanel
                 ? 84.0
@@ -1207,128 +1212,139 @@ class _CoreDetail extends StatelessWidget {
           : Tokens.panelGlass.copyWith(
               border: Border.all(color: Tokens.lineStrong),
             ),
-      child: ListView(
-        padding: EdgeInsets.fromLTRB(
-          24,
-          inSheet ? 16 : 24,
-          24,
-          24 + (inSheet ? MediaQuery.paddingOf(context).bottom : 0),
-        ),
-        children: [
-          if (inSheet) ...[
-            Center(
-              child: Container(
-                width: 44,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: Tokens.lineStrong,
-                  borderRadius: BorderRadius.circular(Tokens.radiusPill),
+      // The facts and buttons can run past a short panel or a TV's taller
+      // text; the fade at the edge says the panel scrolls.
+      child: OrbitScrollFade(
+        fadeColor: const Color(0xFF0C1522),
+        child: ListView(
+          padding: EdgeInsets.fromLTRB(
+            24,
+            inSheet ? 16 : 24,
+            24,
+            24 + (inSheet ? MediaQuery.paddingOf(context).bottom : 0),
+          ),
+          children: [
+            if (inSheet) ...[
+              Center(
+                child: Container(
+                  width: 44,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: Tokens.lineStrong,
+                    borderRadius: BorderRadius.circular(Tokens.radiusPill),
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 18),
-          ],
-          SizedBox(
-            height: 170,
-            child: CoreConsoleArt(coreId: m.id, systems: m.systems),
-          ),
-          const SizedBox(height: 14),
-          Text(
-            coreTitle(m),
-            style: Tokens.displayPanel.copyWith(color: Colors.white),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Flexible(
-                child: Text(
-                  '${m.name} ${m.version}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Tokens.body(size: 14, color: Tokens.muted, height: 1),
-                ),
-              ),
-              const SizedBox(width: 10),
-              _TrustPill(label: trust),
+              const SizedBox(height: 18),
             ],
-          ),
-          const SizedBox(height: 18),
-          if (installed) ...[
-            _PanelButton(
-              label: 'Show games',
-              icon: Icons.grid_view,
-              primary: true,
-              onPressed: () => actions.showGames(m),
+            SizedBox(
+              height: 170,
+              child: CoreConsoleArt(coreId: m.id, systems: m.systems),
             ),
-            const SizedBox(height: 8),
-            _PanelButton(
-              label: 'Core options',
-              icon: Icons.tune,
-              onPressed: () =>
-                  showCoreOptionsSheet(context, state: state, coreId: m.id),
+            const SizedBox(height: 14),
+            Text(
+              coreTitle(m),
+              style: Tokens.displayPanel.copyWith(color: Colors.white),
             ),
-            const SizedBox(height: 8),
-            _PanelButton(
-              label: 'Remove',
-              icon: Icons.delete_outline,
-              onPressed: busy ? null : () => actions.confirmRemove(m),
-            ),
-          ] else ...[
-            _PanelButton(
-              label: busy
-                  ? (state.needsDownload(m) ? 'Cancel download' : 'Installing…')
-                  : 'Install',
-              icon: busy && state.needsDownload(m)
-                  ? Icons.close
-                  : Icons.download,
-              primary: true,
-              onPressed: busy
-                  ? (state.needsDownload(m) ? state.cancelCoreDownload : null)
-                  : (!canAdd ? null : () => actions.install(m)),
-            ),
-            const SizedBox(height: 8),
-            _PanelButton(
-              label: 'Install core from file',
-              icon: Icons.folder_open_outlined,
-              onPressed: busy ? null : actions.installPackageFlow,
-            ),
-          ],
-          const SizedBox(height: 20),
-          Container(
-            decoration: const BoxDecoration(
-              border: Border(top: BorderSide(color: Color(0x1ADDE6F4))),
-            ),
-            child: Column(
+            const SizedBox(height: 14),
+            Row(
               children: [
-                fact('Plays', exts.isEmpty ? '—' : exts),
-                fact('Licence', m.license.isEmpty ? '—' : m.license),
-                fact(
-                  'BIOS',
-                  m.biosRequired
-                      ? 'Required: ${m.biosFiles.join(', ')}. You supply these '
-                            'from hardware you own.'
-                      : 'Not required',
-                  color: m.biosRequired && installed ? Tokens.warn : null,
+                Flexible(
+                  child: Text(
+                    '${m.name} ${m.version}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Tokens.body(
+                      size: 14,
+                      color: Tokens.muted,
+                      height: 1,
+                    ),
+                  ),
                 ),
-                fact(
-                  'Source',
-                  installed
-                      ? 'Installed from the app bundle'
-                      : state.needsDownload(m)
-                      ? 'Downloaded on demand and SHA-256 verified'
-                      : 'Bundled with ezCORE · installs offline',
-                ),
-                fact(
-                  'Trust',
-                  trust == 'Verified'
-                      ? 'Built and checked by the ezCORE project.'
-                      : 'Installed by you from a file. Not reviewed by the '
-                            'project and never updated automatically.',
-                ),
+                const SizedBox(width: 10),
+                _TrustPill(label: trust),
               ],
             ),
-          ),
-        ],
+            const SizedBox(height: 18),
+            if (installed) ...[
+              _PanelButton(
+                label: 'Show games',
+                icon: Icons.grid_view,
+                primary: true,
+                onPressed: () => actions.showGames(m),
+              ),
+              const SizedBox(height: 8),
+              _PanelButton(
+                label: 'Core options',
+                icon: Icons.tune,
+                onPressed: () =>
+                    showCoreOptionsSheet(context, state: state, coreId: m.id),
+              ),
+              const SizedBox(height: 8),
+              _PanelButton(
+                label: 'Remove',
+                icon: Icons.delete_outline,
+                onPressed: busy ? null : () => actions.confirmRemove(m),
+              ),
+            ] else ...[
+              _PanelButton(
+                label: busy
+                    ? (state.needsDownload(m)
+                          ? 'Cancel download'
+                          : 'Installing…')
+                    : 'Install',
+                icon: busy && state.needsDownload(m)
+                    ? Icons.close
+                    : Icons.download,
+                primary: true,
+                onPressed: busy
+                    ? (state.needsDownload(m) ? state.cancelCoreDownload : null)
+                    : (!canAdd ? null : () => actions.install(m)),
+              ),
+              const SizedBox(height: 8),
+              _PanelButton(
+                label: 'Install core from file',
+                icon: Icons.folder_open_outlined,
+                onPressed: busy ? null : actions.installPackageFlow,
+              ),
+            ],
+            const SizedBox(height: 20),
+            Container(
+              decoration: const BoxDecoration(
+                border: Border(top: BorderSide(color: Color(0x1ADDE6F4))),
+              ),
+              child: Column(
+                children: [
+                  fact('Plays', exts.isEmpty ? '—' : exts),
+                  fact('Licence', m.license.isEmpty ? '—' : m.license),
+                  fact(
+                    'BIOS',
+                    m.biosRequired
+                        ? 'Required: ${m.biosFiles.join(', ')}. You supply these '
+                              'from hardware you own.'
+                        : 'Not required',
+                    color: m.biosRequired && installed ? Tokens.warn : null,
+                  ),
+                  fact(
+                    'Source',
+                    installed
+                        ? 'Installed from the app bundle'
+                        : state.needsDownload(m)
+                        ? 'Downloaded on demand and SHA-256 verified'
+                        : 'Bundled with ezCORE · installs offline',
+                  ),
+                  fact(
+                    'Trust',
+                    trust == 'Verified'
+                        ? 'Built and checked by the ezCORE project.'
+                        : 'Installed by you from a file. Not reviewed by the '
+                              'project and never updated automatically.',
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
