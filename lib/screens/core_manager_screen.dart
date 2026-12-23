@@ -819,7 +819,6 @@ class _CoreRowState extends State<_CoreRow> {
                       SizedBox.square(
                         dimension: 56,
                         child: CoreConsoleArt(
-                          coreId: widget.manifest.id,
                           systems: widget.manifest.systems,
                           radius: 10,
                           showLabel: false,
@@ -980,7 +979,6 @@ class _CoreCardState extends State<_CoreCard> {
                   top: 14,
                   height: 118,
                   child: CoreConsoleArt(
-                    coreId: widget.manifest.id,
                     systems: widget.manifest.systems,
                   ),
                 ),
@@ -1254,7 +1252,7 @@ class _CoreDetail extends StatelessWidget {
             ],
             SizedBox(
               height: 170,
-              child: CoreConsoleArt(coreId: m.id, systems: m.systems),
+              child: CoreConsoleArt(systems: m.systems),
             ),
             const SizedBox(height: 14),
             Text(

@@ -1814,10 +1814,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ],
-        // The short rhythm (handoff §10: tablet landscape) ends after the
-        // Handhelds row so the dock sits below it with clear space, as in
-        // device frame 1d. Upright tablet and desktop keep this row.
-        if (!landscape && consoleGames.isNotEmpty) ...[
+        if (consoleGames.isNotEmpty) ...[
           if (showHeaders) _sectionHeader('Home consoles'),
           SliverPadding(
             padding: const EdgeInsets.symmetric(horizontal: 44),
