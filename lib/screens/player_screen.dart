@@ -18,6 +18,7 @@ import '../controls/retro_keys.dart';
 import '../controls/stage_backdrop.dart';
 import '../emu/core_session_backend.dart';
 import '../emu/player_controller.dart';
+import '../emu/play_clock.dart';
 import '../emu/turbo_pulse.dart';
 import '../emu/process_session_backend.dart';
 import '../models/game_entry.dart';
@@ -127,6 +128,12 @@ class PlayerScreen extends StatefulWidget {
   /// leaves it null.
   static PlayerController Function()? debugPlayerFactory;
 
+  /// Test seam: builds the play clock with a controllable time source, so a
+  /// test can advance time without waiting for it. Production leaves it null
+  /// and the clock measures real elapsed time.
+  static PlayClock Function(Future<void> Function(int ms) sink)?
+      debugPlayClockFactory;
+
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
@@ -204,10 +211,38 @@ class _PlayerScreenState extends State<PlayerScreen>
   Timer? _flashTimer;
   bool _flash = false;
   bool _hudVisible = true;
-  late final DateTime _openedAt;
+
+  /// Counts the time the game really runs into its recorded play time: paused,
+  /// backgrounded or in the menu does not count, fast-forward counts real
+  /// time. It writes about once a minute, so a crash loses at most a minute.
+  late final _playClock =
+      PlayerScreen.debugPlayClockFactory?.call(_recordPlaytime) ??
+      PlayClock(sink: _recordPlaytime);
+
+  /// The app is in front. A game left in the background is not being played.
+  bool _inFront = true;
   String? launchError;
   bool leaving = false;
   late final Future<void> opening;
+
+  Future<void> _recordPlaytime(int ms) =>
+      widget.state.addPlaytime(widget.gameId, ms);
+
+  /// Starts or stops the play clock to match the session: it runs only while
+  /// the game does.
+  void _syncPlayClock() {
+    final live =
+        _inFront &&
+        player.running &&
+        !player.paused &&
+        !leaving &&
+        launchError == null;
+    if (live) {
+      _playClock.start();
+    } else {
+      unawaited(_playClock.stop());
+    }
+  }
 
   @override
   void initState() {
@@ -218,7 +253,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     // here, through the same exit path as the pause menu's Leave.
     player.onCoreShutdown = () => unawaited(_exit());
     WidgetsBinding.instance.addObserver(this);
-    _openedAt = DateTime.now();
     player.addListener(_refresh);
     // The game owns the controller while it runs; the menu navigator
     // gets it back while the pause menu or an editor is open.
@@ -264,6 +298,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _refresh() {
+    _syncPlayClock();
     if (mounted) setState(() {});
   }
 
@@ -483,6 +518,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           int.tryParse('${prefs['volume'] ?? '80'}')?.clamp(0, 100) ?? 80;
       player.ffFrames =
           int.tryParse('${prefs['ffFrames'] ?? '4'}')?.clamp(1, 8) ?? 4;
+      _syncPlayClock();
       await _applyCheats();
       if (_keyboardFirst && mounted) {
         orbitToast(
@@ -562,6 +598,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   Future<void> _exit() async {
     if (leaving) return;
     leaving = true;
+    _syncPlayClock();
     await opening;
     if (widget.state.settings['autosave'] != false) {
       await _autoSave();
@@ -572,6 +609,8 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _inFront = state == AppLifecycleState.resumed;
+    _syncPlayClock();
     if (state != AppLifecycleState.resumed) {
       // The worker's pause path releases every button, so the poller's view
       // of what it has emitted is now stale: forget it here or a control
@@ -596,6 +635,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     _hudTimer?.cancel();
     _toastTimer?.cancel();
     _flashTimer?.cancel();
+    unawaited(_playClock.stop());
+    _playClock.dispose();
     for (final image in _stills.values) {
       image.dispose();
     }
@@ -1513,9 +1554,14 @@ class _PlayerScreenState extends State<PlayerScreen>
     return 'No core';
   }
 
+  /// Milliseconds this game has really been played: what was recorded before
+  /// this session plus what this session's play clock has counted but not yet
+  /// handed over.
+  int get _sessionMs =>
+      widget.state.playtimeFor(widget.gameId) + _playClock.pendingMs;
+
   int get _sessionMinutes =>
-      widget.preview?.sessionMinutes ??
-      DateTime.now().difference(_openedAt).inMinutes;
+      widget.preview?.sessionMinutes ?? _sessionMs ~/ 60000;
 
   List<_MenuEntry> _menuEntries(GameEntry game) {
     final on = widget.state.cheatsFor(game.id).where((c) => c.enabled).length;
@@ -1729,6 +1775,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (player.running && !_menuWasPaused) {
       await _action(() => player.setPaused(true));
     }
+    _syncPlayClock();
     await _loadSlots();
     if (!mounted) return;
     padNavigationEnabled.value = true;
@@ -1751,6 +1798,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (resume && player.running && !_menuWasPaused) {
       await _action(() => player.setPaused(false));
     }
+    _syncPlayClock();
     if (mounted) {
       _stageFocus.requestFocus();
       _restartHudTimer();

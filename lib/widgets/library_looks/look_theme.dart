@@ -182,15 +182,10 @@ String listLastPlayedLabel(int epochMs) {
   return label == '1 wk ago' ? 'Last week' : label;
 }
 
-/// The number of hours played, or an honest em dash when nothing is recorded.
-String playedLabel(AppState state, String gameId) {
-  final raw = state.settings['playtime.$gameId'];
-  final ms = raw is num ? raw.toInt() : 0;
-  if (ms <= 0) return '—';
-  final hours = ms ~/ 3600000;
-  final minutes = (ms ~/ 60000) % 60;
-  return '${hours}h ${minutes.toString().padLeft(2, '0')}m';
-}
+/// The play time as "14h 22m", or an empty string when nothing is recorded:
+/// an unknown value is left out rather than shown as a dash.
+String playedLabel(AppState state, String gameId) =>
+    formatPlaytime(state.playtimeFor(gameId)) ?? '';
 
 /// Snapshot count for a row: a real count when known, otherwise an em dash.
 String snapshotsLabel(GameEntry game) =>

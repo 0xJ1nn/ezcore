@@ -810,7 +810,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// the one-line docks use. The desktop dock's own line stays unchanged.
   String _foldMeta(GameEntry game) {
     final playtime = playtimeLabel(state, game.id);
-    final when = playtime != '—'
+    final when = playtime != null
         ? '$playtime played'
         : game.lastPlayedMs > 0
         ? lastPlayedLabel(game.lastPlayedMs)

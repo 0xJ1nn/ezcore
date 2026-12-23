@@ -40,3 +40,13 @@ String fileSizeLabel(int bytes) {
 /// Count label that pluralises honestly: 1 state / 0 states / 12 states.
 String countLabel(int n, String singular, [String? plural]) =>
     n == 1 ? '1 $singular' : '$n ${plural ?? '${singular}s'}';
+
+/// "14h 22m" / "22m" for a recorded play time, or null when [ms] is zero or
+/// less: an unknown value is left out rather than shown as a dash.
+String? formatPlaytime(int ms) {
+  if (ms <= 0) return null;
+  final hours = ms ~/ 3600000;
+  final minutes = (ms ~/ 60000) % 60;
+  if (hours == 0) return '${minutes}m';
+  return '${hours}h ${minutes.toString().padLeft(2, '0')}m';
+}

@@ -13,6 +13,8 @@ import 'package:ezcore/emu/player_controller.dart';
 import 'package:ezcore/services/gamepad.dart';
 import 'package:ezcore/models/cheat.dart';
 import 'package:ezcore/models/game_entry.dart';
+import 'package:ezcore/emu/play_clock.dart';
+import 'package:ezcore/screens/game_detail_screen.dart';
 import 'package:ezcore/screens/player_screen.dart';
 import 'package:ezcore/state/app_state.dart';
 import 'package:ezcore/state/save_sync.dart';
@@ -92,6 +94,9 @@ class _SaveBackend implements CoreSessionBackend {
 
   @override
   Future<void> close() async {}
+
+  @override
+  Future<void> pause(bool paused) async {}
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -1152,4 +1157,102 @@ void main() {
     });
   });
 
+  /// A fake clock for a widget test: the test moves its time by hand, so no
+  /// test waits a minute for the real one.
+  ///
+  /// The screen may build its clock while handling a frame, so the factory
+  /// answers with a clock built the first time it is asked for: the test
+  /// reads the same instance afterwards through [fakeNow]/[fakeAdvance].
+  late PlayClock fakeClock;
+  late int Function() fakeNow;
+  late void Function(int ms) fakeAdvance;
+  void installFakeClock() {
+    var now = 0;
+    fakeNow = () => now;
+    fakeAdvance = (ms) => now += ms * 1000;
+    PlayerScreen.debugPlayClockFactory = (sink) {
+      fakeClock = PlayClock(sink: sink, micros: fakeNow);
+      return fakeClock;
+    };
+    addTearDown(() => PlayerScreen.debugPlayClockFactory = null);
+  }
+
+  testWidgets('records only the time the game really runs', (tester) async {
+    final backend = _SaveBackend();
+    final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+    installFakeClock();
+    final session = _previewPlayer(backend);
+    await _pumpPlayer(
+      tester,
+      state: state,
+      backend: backend,
+      previewPlayer: session,
+    );
+
+    // A preview marks its session running without notifying; one pause pair
+    // lets the screen see it, as a real launch would.
+    await session.setPaused(true);
+    await session.setPaused(false);
+    await tester.pump();
+    expect(fakeClock.running, isTrue, reason: 'a live session counts its time');
+
+    // A running session hands its time over and it is recorded.
+    fakeAdvance(60000);
+    expect(fakeClock.pendingMs, 60000);
+    await fakeClock.flush();
+    await tester.pump();
+    expect(state.playtimeFor('lanterns'), 60000);
+
+    // Paused: the time that passes in the menu is not play.
+    await session.setPaused(true);
+    await tester.pump();
+    fakeAdvance(30000);
+    await fakeClock.flush();
+    await tester.pump();
+    expect(state.playtimeFor('lanterns'), 60000);
+
+    // Resumed: only the time played after it is added, never twice.
+    await session.setPaused(false);
+    await tester.pump();
+    fakeAdvance(5000);
+    await session.setPaused(true);
+    await tester.pump();
+    expect(state.playtimeFor('lanterns'), 65000);
+    await _dispose(tester, state);
+  });
+
+  testWidgets('the game page shows the recorded time, not a dash', (
+    tester,
+  ) async {
+    final state = _state();
+    await state.addPlaytime('lanterns', 14 * 3600000 + 22 * 60000);
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(state.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Tokens.theme(),
+        home: GameDetailScreen(gameId: 'lanterns', state: state),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('14h 22m'), findsOneWidget);
+    expect(find.text('—'), findsNothing);
+  });
+
+  testWidgets('removing the game keeps the play time, as it keeps the saves', (
+    tester,
+  ) async {
+    final saves = _FixedSaves({
+      'lanterns': [SaveSlot(id: 'auto', modified: DateTime(2026), size: 3)],
+    });
+    final state = _state(saves: saves);
+    await state.addPlaytime('lanterns', 90000);
+    state.removeGame('lanterns');
+    // The vault still holds the game's saves, so the figure stays with them
+    // and comes back with the game.
+    expect(await saves.list('lanterns'), isNotEmpty);
+    expect(state.playtimeFor('lanterns'), 90000);
+  });
 }

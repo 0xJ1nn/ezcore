@@ -437,7 +437,7 @@ class _DetailData {
   final int cheatsOn;
   final CoreManifest? core;
   final bool canChangeCore;
-  final String playtime;
+  final String? playtime;
   final _DetailActions actions;
 
   bool get hasAuto => saves.any((s) => s.id == autoSlot);
@@ -457,22 +457,19 @@ class _DetailData {
     final last = game.lastPlayedMs > 0
         ? 'last ${lastPlayedLabel(game.lastPlayedMs).toLowerCase()}'
         : 'not played yet';
-    final played = playtime == '—' ? null : '$playtime played';
+    final played = playtime == null ? null : '$playtime played';
     return [played, last].where((s) => s != null).join(' · ');
   }
 }
 
-/// Playtime recorded by the runtime, in milliseconds, under a per-game
-/// setting. Nothing has recorded it yet in the shipped player, so an absent
-/// value stays honest as an em dash instead of a made-up number.
-String playtimeLabel(AppState state, String gameId) {
-  final raw = state.settings['playtime.$gameId'];
-  final ms = raw is num ? raw.toInt() : 0;
-  if (ms <= 0) return '—';
-  final hours = ms ~/ 3600000;
-  final minutes = (ms ~/ 60000) % 60;
-  return '${hours}h ${minutes.toString().padLeft(2, '0')}m';
-}
+/// Playtime recorded for a game, in milliseconds, under a per-game setting
+/// written by the player while a game runs. Zero when nothing is recorded.
+int playtimeMs(AppState state, String gameId) => state.playtimeFor(gameId);
+
+/// "14h 22m" for a recorded play time, or null when nothing is recorded: an
+/// unknown value is left out rather than shown as a dash.
+String? playtimeLabel(AppState state, String gameId) =>
+    formatPlaytime(state.playtimeFor(gameId));
 
 // ---------------------------------------------------------------------------
 // Wide composition (desktop and tablet landscape)
@@ -1265,13 +1262,11 @@ class _StatsStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // A value nothing has recorded is left out, not shown as a dash: the
+    // strip lists only facts that are known.
     final cells = [
-      _StatCell(
-        label: 'Played',
-        value: data.playtime,
-        tooltip: data.playtime == '—' ? 'Playtime is not tracked yet' : null,
-        compact: compact,
-      ),
+      if (data.playtime case final played?)
+        _StatCell(label: 'Played', value: played, compact: compact),
       _StatCell(
         label: 'Last played',
         value: lastPlayedLabel(data.game.lastPlayedMs),

@@ -204,6 +204,7 @@ void main() {
       t,
       slots: ['auto', 'slot1', 'slot2', 'recovered'],
       size: const Size(1440, 900),
+      playtimeMs: 14 * 3600000 + 22 * 60000,
     );
     expect(find.text('PLAYED'), findsOneWidget);
     expect(find.text('LAST PLAYED'), findsOneWidget);
@@ -343,10 +344,11 @@ void main() {
     expect(find.text('Autosave'), findsOneWidget);
     expect(find.text('Choose one to jump back in'), findsOneWidget);
     expect(
-      find.text('—'),
-      findsOneWidget,
-      reason: 'playtime is not tracked, so the value stays honest',
+      find.text('PLAYED'),
+      findsNothing,
+      reason: 'nothing has recorded playtime, so the cell is left out, not dashed',
     );
+    expect(find.text('—'), findsNothing);
   });
 
   testWidgets('tablet folds year and size into one chip and drops hints', (
