@@ -1323,22 +1323,28 @@ class _CheatButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(Tokens.radiusPrimary),
         onTap: onPressed,
         child: Container(
-          constraints: const BoxConstraints(minHeight: 48),
-          height: 52 * scale,
-          padding: EdgeInsets.symmetric(horizontal: 20 * scale),
+          // The design's 52 px button at full scale; on a phone it is never
+          // under a finger's 48, and it grows when the label wraps.
+          constraints: BoxConstraints(
+            minHeight: 52 * scale < 48 ? 48 : 52 * scale,
+          ),
+          padding: EdgeInsets.symmetric(horizontal: 20 * scale, vertical: 8),
           decoration: decoration,
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(icon, size: 20 * scale, color: Colors.white),
               SizedBox(width: 10 * scale),
-              Text(
-                label,
-                style: Tokens.body(
-                  size: 15 * scale,
-                  weight: FontWeight.w700,
-                  height: null,
-                  color: Colors.white,
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 2,
+                  style: Tokens.body(
+                    size: 15 * scale,
+                    weight: FontWeight.w700,
+                    height: 1.15,
+                    color: Colors.white,
+                  ),
                 ),
               ),
             ],
