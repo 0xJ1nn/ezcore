@@ -63,6 +63,7 @@ any other top-level key fails validation.
 | `default_options` | object | optional | Starting values for the core's own options |
 | `save_carry_over` | object[] | optional | Where an older version kept a shared save, so a game with none of its own starts from it: `{dir, file, to}`, `to` naming the file in the game's save folder (`%s` is the content stem) |
 | `system_data` | string[] | optional | Core-owned folders supplied under `system/` |
+| `system_files` | object[] | optional | BIOS/firmware the user supplies, one entry per file and system: `{path, system?, required?, md5?, sha1?, note?}`. `path` is relative to the system folder. `folder` marks a directory the core reads dumps from (checked by holding a file). `group` makes entries alternatives: any one is enough. A required file entry needs a checksum |
 
 A complete example, using only accepted fields:
 

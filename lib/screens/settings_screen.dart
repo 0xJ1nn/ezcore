@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../brand/brand_mark.dart';
 import '../emu/pcm_output.dart';
+import 'bios_screen.dart';
 import '../services/art_backfill.dart';
 import '../services/game_art.dart';
 import '../services/gamepad.dart';
@@ -1021,6 +1022,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
         );
         add(
           _row(
+            id: 'store.bios',
+            label: 'BIOS and firmware',
+            description:
+                'Every file a core looks for, whether it is there, and the '
+                'folder it goes in. Add one and it is checked first.',
+            trailing: const _ValuePill(value: 'Check'),
+            onTap: _openBios,
+          ),
+        );
+        add(
+          _row(
             id: 'store.cores',
             label: 'Core directory',
             description:
@@ -1462,6 +1474,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 'game${result.saved == 1 ? '' : 's'}',
     );
   }
+
+  Future<void> _openBios() => openBiosScreen(context, _state);
 
   Future<void> _editCoreDirectory() async {
     final current = _pref('coreDirectory', '').toString();

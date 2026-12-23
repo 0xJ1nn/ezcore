@@ -55,5 +55,14 @@
     "relationship": "independent build of upstream source; not affiliated with, endorsed by, or supported by the upstream project",
     "license_note": "COPYING.GPLv3 plus source headers read 'either version 3 ... or (at your option) any later version' at commit cac1c32.",
     "built_from": "https://github.com/libretro/ps2"
-  }
+  },
+  "system_files": [
+    {
+      "path": "pcsx2/bios",
+      "system": "ps2",
+      "required": true,
+      "note": "A folder holding your PS2 BIOS dump. The core accepts several file names inside it, so the app checks that the folder holds a file, not its name.",
+      "folder": true
+    }
+  ]
 }
