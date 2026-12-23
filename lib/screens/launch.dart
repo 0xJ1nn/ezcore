@@ -11,6 +11,7 @@ import '../state/app_state.dart';
 import '../theme/symbols.dart';
 import '../widgets/launch_error.dart';
 import '../widgets/library_looks/look_theme.dart' show designBiosSystems;
+import 'bios_screen.dart';
 import 'player_screen.dart';
 
 /// The one place a game is started from, so every entry point (Resume, a
@@ -66,10 +67,11 @@ Future<void> launchGame(
     state.setCore(game.id, effective.id);
   }
 
-  // A user-supplied dump is checked before boot. The library badge and this
-  // gate read the same design table, so a "Needs BIOS" cover can never start
-  // without the dialog naming the file. Cores with a free fallback and no
-  // design requirement still start normally.
+  // A user-supplied dump is checked before boot, by presence only: this runs
+  // on every launch, so nothing is hashed here. A checksum mismatch never
+  // blocks (the file is there); only an absent required file does. The
+  // library badge and this gate read the same design table, so a "Needs
+  // BIOS" cover can never start without the dialog naming the file.
   final bios = await BiosCheck().check(effective);
   if (!context.mounted) return;
   // The catalog marks most dumps optional because their cores ship a free
@@ -78,7 +80,7 @@ Future<void> launchGame(
   final designBios = designBiosSystems.contains(game.system);
   final missing = designBios
       ? _missingDumps(effective.biosFiles, bios.systemDir)
-      : bios.missing;
+      : [for (final f in bios.missingRequired) f.file.path];
   if (missing.isNotEmpty && (bios.required || designBios)) {
     // The design names the NTSC-U dump when a core accepts several regions.
     const preferred = 'scph5501.bin';
@@ -88,16 +90,20 @@ Future<void> launchGame(
       context,
       title: 'BIOS file needed',
       body: '${game.title} runs on the $system core, which needs $file. '
-          'ezCORE never downloads BIOS files. Copy the one dumped from your '
-          'own console into your games folder and it will be found '
-          'automatically.',
+          'ezCORE never downloads BIOS files. Add the one dumped from your '
+          'own console and it is checked, then put where the core looks for '
+          'it.',
       icon: Symbols.memory,
       actions: const [
-        LaunchErrorAction(label: 'Got it', value: 'ok', primary: true),
+        LaunchErrorAction(label: 'Add BIOS file', value: 'bios', primary: true),
+        LaunchErrorAction(label: 'Got it', value: 'ok'),
         LaunchErrorAction(label: 'See core details', value: 'systems'),
       ],
     );
     if (route == 'systems') onOpenSystems?.call();
+    if (route == 'bios' && context.mounted) {
+      await openBiosScreen(context, state, focusCoreId: effective.id);
+    }
     return;
   }
 
