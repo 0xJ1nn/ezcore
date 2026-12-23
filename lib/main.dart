@@ -424,23 +424,9 @@ class _ShellState extends State<Shell> {
       ],
     );
     body = InputAwareViewport(child: body);
-    if (tv && page == 'library') {
-      body = Stack(
-        children: [
-          body,
-          Positioned(
-            left: Layout.railWidth(layout, modifier) + safe,
-            top: safe + Tokens.s2,
-            child: const BrandLockup(height: 30),
-          ),
-          Positioned(
-            right: safe,
-            top: safe + Tokens.s2,
-            child: const OrbitStatus(),
-          ),
-        ],
-      );
-    }
+    // A TV keeps the shell's OS bar (which draws the lockup and the status
+    // corner) above the page: a second lockup pinned over the library's own
+    // title only painted over the word "Library" (frame 1f).
 
     return CallbackShortcuts(
       bindings: {

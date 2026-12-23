@@ -92,6 +92,10 @@ class Win32Window {
 
   bool quit_on_close_ = false;
 
+  // The smallest window the UI can lay out in, in logical pixels. The frame
+  // clamps resizes to it in WM_GETMINMAXINFO.
+  Size min_size_{480, 360};
+
   // window handle for top level window.
   HWND window_handle_ = nullptr;
 

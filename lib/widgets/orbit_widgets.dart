@@ -212,6 +212,9 @@ class _RailButton extends StatelessWidget {
       selected: active,
       label: item.label,
       child: FocusableActionDetector(
+        // The Semantics above already names this stop; a second focusable
+        // node without a label would fail the labelled-target check.
+        includeFocusSemantics: false,
         mouseCursor: SystemMouseCursors.click,
         actions: {
           ActivateIntent: CallbackAction<ActivateIntent>(

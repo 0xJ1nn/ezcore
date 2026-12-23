@@ -54,6 +54,13 @@ static void my_application_activate(GApplication* application) {
   }
 
   gtk_window_set_default_size(window, 1280, 720);
+  // Below 480x360 the library has no layout left to give: the smallest
+  // window the design supports is the floor here, on every desktop.
+  GdkGeometry geometry = {};
+  geometry.min_width = 480;
+  geometry.min_height = 360;
+  gtk_window_set_geometry_hints(window, nullptr, &geometry,
+                               static_cast<GdkWindowHints>(GDK_HINT_MIN_SIZE));
 
   // The ezCORE icon, installed next to the bundle's data (X11 and alt-tab;
   // Wayland desktops take the icon from a .desktop entry instead).
