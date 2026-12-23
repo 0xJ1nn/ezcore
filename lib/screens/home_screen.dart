@@ -291,6 +291,18 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
+  /// The compact header's search button: opens the inline field, or closes
+  /// it and clears the query.
+  void _togglePhoneSearch() => setState(() {
+    _phoneSearchOpen = !_phoneSearchOpen;
+    if (!_phoneSearchOpen) {
+      _search.clear();
+      _searchFocus.unfocus();
+    } else {
+      _searchFocus.requestFocus();
+    }
+  });
+
   void _openImport() => Navigator.of(
     context,
   ).push(MaterialPageRoute(builder: (_) => ImportScreen(state: state)));
@@ -558,6 +570,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final shape = _shape(MediaQuery.sizeOf(context), height);
     final visible = _visible();
     final selected = _selected(visible);
+    // A TV has no pointer: when its window is too short for the 3D shelf plus
+    // the header and dock, the shelf rows take its place rather than letting
+    // the dock cut the cover.
 
     // The unfolded foldable is its own two-pane layout, not a scaled phone
     // shelf: the grid stays put while the detail pane follows the selection.
@@ -589,7 +604,7 @@ class _HomeScreenState extends State<HomeScreen> {
         shape == _LibraryShape.tabletPortrait ||
         shape == _LibraryShape.phoneLandscape;
     final content = switch (look) {
-      LibraryLook.flow => _coverFlow(shape, visible, modifier),
+      LibraryLook.flow => _coverFlow(shape, visible, modifier, height: height),
       LibraryLook.wall =>
         legacy
             ? _wall(shape, visible)
@@ -852,6 +867,15 @@ class _HomeScreenState extends State<HomeScreen> {
     };
   }
 
+  /// Whether the 3D shelf is drawn as a fan. A TV window too short for the
+  /// fan, the header and the dock draws the shelf rows instead, so the cover
+  /// is never cut by the dock.
+  bool _fanFits(_LibraryShape shape, double height) {
+    if (shape != _LibraryShape.desktop) return true;
+    if (!Layout.isTv(Layout.modifierOf(context))) return true;
+    return height >= 560;
+  }
+
   /// The shared frame: title/tools/chips, then the look, then the dock.
   Widget _scaffold({
     required _LibraryShape shape,
@@ -867,7 +891,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final handheld = Layout.isHandheld(modifier);
     final ultrawide = Layout.isUltrawide(modifier);
     final padFirst = tv || handheld;
-    final keyboard = InputMode.shared.lastSource == OrbitInputSource.keyboard;
+    final keyboard = InputMode.shared.keyboardUsed;
     final phone =
         shape == _LibraryShape.phonePortrait ||
         shape == _LibraryShape.phoneLandscape;
@@ -886,7 +910,10 @@ class _HomeScreenState extends State<HomeScreen> {
     // With 36 here the title lands at 88 and the shelf content at 236,
     // exactly as the 1440×900 reference.
     final top = mini ? 6.0 : (desktop ? 36.0 : 18.0);
-    final titleSize = mini
+    // A 320 px phone shares its one header row with three 48 px tools, so
+    // the title steps down one size there.
+    final tightPhone = phone && MediaQuery.sizeOf(context).width < 360;
+    final titleSize = mini || tightPhone
         ? 22.0
         : (phone ? Tokens.screenTitle * (28 / 44) : Tokens.screenTitle);
     // The short rhythm (tablet landscape) and the sideways phone drop the
@@ -921,9 +948,15 @@ class _HomeScreenState extends State<HomeScreen> {
         (shape == _LibraryShape.desktop ||
             shape == _LibraryShape.phonePortrait ||
             compactTools);
+    // A phone shorter than 620 px (and every other short family) has no
+    // room for a stacked dock under the cover: one line keeps the cover
+    // whole, with the heart and the system line moved into More.
+    final shortPhone =
+        shape == _LibraryShape.phonePortrait &&
+        MediaQuery.sizeOf(context).height < 700;
     final dockMode = tv
         ? GameDockMode.full
-        : handheld || ultrawide
+        : handheld || ultrawide || shortPhone
         ? GameDockMode.oneLine
         : switch (shape) {
             _LibraryShape.desktop => GameDockMode.full,
@@ -978,15 +1011,7 @@ class _HomeScreenState extends State<HomeScreen> {
               _RoundToolButton(
                 icon: _phoneSearchOpen ? Symbols.close : Symbols.search,
                 tooltip: _phoneSearchOpen ? 'Close search' : 'Search',
-                onPressed: () => setState(() {
-                  _phoneSearchOpen = !_phoneSearchOpen;
-                  if (!_phoneSearchOpen) {
-                    _search.clear();
-                    _searchFocus.unfocus();
-                  } else {
-                    _searchFocus.requestFocus();
-                  }
-                }),
+                onPressed: _togglePhoneSearch,
               ),
               // One look button on every compact family: a pill naming the
               // current look, which opens the picker (design 4a). The five-way
@@ -1015,6 +1040,12 @@ class _HomeScreenState extends State<HomeScreen> {
               // needs grows with the text scale.
               final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
               final narrow = !desktop && row.maxWidth < 300 * scale;
+              // The tightest phone keeps title and tools on one row by
+              // drawing the look as its icon alone; anywhere wider the look
+              // keeps its name.
+              // Below a very large text size the three tools still fit one
+              // row; past it the title keeps the row alone.
+              final tight = narrow && phone && scale < 1.5;
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -1030,21 +1061,57 @@ class _HomeScreenState extends State<HomeScreen> {
                         // matches the design.
                         child: GestureDetector(
                           onLongPress: phone ? _showSortMenu : null,
-                          child: title,
+                          // On the tightest phone the title shares one row
+                          // with three 48 px tools: it stops growing before
+                          // it would push them off (never below 12 px).
+                          child: tight
+                              ? MediaQuery.withClampedTextScaling(
+                                  maxScaleFactor: 1.3,
+                                  child: title,
+                                )
+                              : title,
                         ),
                       ),
                       SizedBox(width: phone ? 6 : 16),
-                      if (!narrow)
+                      if (!narrow || tight)
                         if (desktop)
                           Padding(
                             padding: const EdgeInsets.only(top: 4),
                             child: tools,
                           )
+                        else if (tight)
+                          // All three tools stay; only the look drops its name.
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _RoundToolButton(
+                                icon: _phoneSearchOpen
+                                    ? Symbols.close
+                                    : Symbols.search,
+                                tooltip: _phoneSearchOpen
+                                    ? 'Close search'
+                                    : 'Search',
+                                onPressed: _togglePhoneSearch,
+                              ),
+                              const SizedBox(width: 4),
+                              LookPill(
+                                value: _look,
+                                onPressed: _openViewMenu,
+                                iconOnly: true,
+                              ),
+                              const SizedBox(width: 4),
+                              LibraryViewChip(
+                                key: _viewChipKey,
+                                onPressed: _openViewMenu,
+                                size: 40,
+                              ),
+                            ],
+                          )
                         else
                           tools,
                     ],
                   ),
-                  if (narrow && showTools)
+                  if (narrow && !tight && showTools)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
                       child: Align(
@@ -1096,10 +1163,13 @@ class _HomeScreenState extends State<HomeScreen> {
               game: selected,
               mode: dockMode,
               height: shape == _LibraryShape.tabletPortrait ? 112 : null,
+              compactActions: shortPhone,
               showBadgeOnOneLine: shape == _LibraryShape.tabletPortrait,
               showGlyph: shape != _LibraryShape.tablet,
               detailsWithLabel: shape == _LibraryShape.tablet,
-              showMeta: !tv,
+              // A short phone's one-line dock carries the title and the actions
+              // only; the system and size lines live in More.
+              showMeta: !tv && !shortPhone,
               showFavorite:
                   !tv &&
                   !handheld &&
@@ -1406,8 +1476,12 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _coverFlow(
     _LibraryShape shape,
     List<GameEntry> visible,
-    LayoutModifier modifier,
-  ) {
+    LayoutModifier modifier, {
+    double height = double.infinity,
+  }) {
+    if (!_fanFits(shape, height)) {
+      return _shelfRows(visible, showHeaders: true, continueAspect: 1.5);
+    }
     final phone =
         shape == _LibraryShape.phonePortrait ||
         shape == _LibraryShape.phoneLandscape;

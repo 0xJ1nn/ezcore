@@ -53,6 +53,7 @@ class GameDock extends StatelessWidget {
     this.showMore = true,
     this.showGlyph = true,
     this.detailsWithLabel = false,
+    this.compactActions = false,
   });
 
   final GameEntry game;
@@ -94,6 +95,10 @@ class GameDock extends StatelessWidget {
   final bool showMore;
   final bool showGlyph;
   final bool detailsWithLabel;
+
+  /// A short phone: one line with the title, Resume and More only. The heart
+  /// and the system line move into the More sheet.
+  final bool compactActions;
 
   bool get _played => game.lastPlayedMs > 0;
 
@@ -243,7 +248,7 @@ class GameDock extends StatelessWidget {
       meta: _meta,
       status: _status,
       showMeta: showMeta,
-      showStatus: showStatus,
+      showStatus: showStatus && !compactActions,
       showBadge: mode == GameDockMode.oneLine ? showBadgeOnOneLine : showBadge,
     );
     final heart = _DockAction(
@@ -312,8 +317,9 @@ class GameDock extends StatelessWidget {
           ],
         );
       case GameDockMode.oneLine:
-        final showHeart = showFavorite && width >= 470;
-        final detailsFit = detailsWithLabel || width >= 700;
+        final showHeart = showFavorite && !compactActions && width >= 470;
+        final detailsFit =
+            !compactActions && (detailsWithLabel || width >= 700);
         actions = Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -419,6 +425,18 @@ class _Info extends StatelessWidget {
   final bool showStatus;
   final bool showBadge;
 
+  /// The badge and meta line one short dock shows when the text is large:
+  /// the same facts, in one wrapping line instead of a fixed-width badge.
+  String get _compactMeta {
+    final year = game.year;
+    final parts = [
+      systemLabel(game.system),
+      if (year != null) '$year',
+      fileSizeLabel(game.fileSize),
+    ];
+    return parts.join(' · ');
+  }
+
   @override
   Widget build(BuildContext context) {
     final stacked = mode == GameDockMode.stacked;
@@ -454,7 +472,14 @@ class _Info extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (showBadge && showMeta) ...[badge, const SizedBox(height: 8)],
+          // The badge is a fixed 26 px band; when the text is large it is
+          // folded into the meta line below instead of being cut.
+          if (showBadge &&
+              showMeta &&
+              MediaQuery.textScalerOf(context).scale(14) <= 14) ...[
+            badge,
+            const SizedBox(height: 8),
+          ],
           Text(
             game.title,
             maxLines: 1,
@@ -470,10 +495,8 @@ class _Info extends StatelessWidget {
           Text(
             showStatus
                 ? (showBadge
-                      ? (game.lastPlayedMs > 0
-                            ? 'Last played '
-                                  '${lastPlayedLabel(game.lastPlayedMs).toLowerCase()}'
-                            : 'Not played yet')
+                      ? '$_compactMeta · '
+                            '${game.lastPlayedMs > 0 ? lastPlayedLabel(game.lastPlayedMs).toLowerCase() : 'not played yet'}'
                       : '${systemLabel(game.system)} · '
                             '${game.lastPlayedMs > 0 ? lastPlayedLabel(game.lastPlayedMs).toLowerCase() : 'not played yet'}')
                 : (showMeta ? meta : ''),
@@ -514,12 +537,7 @@ class _Info extends StatelessWidget {
                 )
               else if (showMeta)
                 Flexible(
-                  child: Text(
-                    meta,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Tokens.dockMeta,
-                  ),
+                  child: Text(meta, maxLines: 2, style: Tokens.dockMeta),
                 ),
             ],
           ),
@@ -586,17 +604,21 @@ class _DockPrimary extends StatelessWidget {
           const Icon(Symbols.playArrow, size: 16, color: Colors.white, fill: 1),
           const SizedBox(width: 6),
           Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              // The label inside the button shrinks to fit rather than being
-              // cut at a large text size; the button's own width stays.
-              softWrap: false,
-              style: Tokens.body(
-                size: 17,
-                weight: FontWeight.w700,
-                color: Colors.white,
-                height: null,
+            // A button label is not body text: it stops growing at 1.3 so the
+            // button keeps its size and never overflows its dock row.
+            child: MediaQuery.withClampedTextScaling(
+              maxScaleFactor: 1.3,
+              child: Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: Tokens.body(
+                  size: 17,
+                  weight: FontWeight.w700,
+                  color: Colors.white,
+                  height: null,
+                ),
               ),
             ),
           ),
