@@ -8,8 +8,7 @@
   "upstream": "drhelius/Gearsystem",
   "systems": [
     "sms",
-    "gg",
-    "sg1000"
+    "gg"
   ],
   "extensions": [
     "sms",

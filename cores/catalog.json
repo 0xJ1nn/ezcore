@@ -1243,8 +1243,7 @@
     },
     "systems": [
       "sms",
-      "gg",
-      "sg1000"
+      "gg"
     ],
     "upstream": "drhelius/Gearsystem",
     "version": "3.9.28"
