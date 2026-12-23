@@ -44,9 +44,16 @@ class EmptyLibrary extends StatelessWidget {
         // A narrow desktop window cannot fit the two measured buttons side by
         // side; stack them as the phone frame does rather than overflow.
         final compact = phone || c.maxWidth < 420;
+        // A short window (a sideways phone, a small desktop window) has no
+        // room for the full ghost shelf: the heading, one line of copy and
+        // the way in must be visible without scrolling, so the shelf shrinks
+        // and the spacing tightens.
+        final short = contentHeight < 560 && c.maxWidth > c.maxHeight;
         // 168 on the 844-tall phone frame puts the ghost shelf where the
         // design's lit ledge sits, below the brand lockup and clear of it.
-        final topSpace = phone
+        final topSpace = short
+            ? 8.0
+            : phone
             ? (contentHeight * 0.225).clamp(120.0, 172.0)
             : 34.0;
         return SingleChildScrollView(
@@ -56,8 +63,17 @@ class EmptyLibrary extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 SizedBox(height: topSpace),
-                Center(child: _GhostShelf(phone: phone)),
-                SizedBox(height: phone ? 82 : 30),
+                if (!short)
+                  Center(child: _GhostShelf(phone: phone))
+                else
+                  const Center(
+                    child: Icon(
+                      Symbols.sportsEsports,
+                      size: 48,
+                      color: Color(0x669AA8BC),
+                    ),
+                  ),
+                SizedBox(height: short ? 16 : (phone ? 82 : 30)),
                 Text(
                   'Your shelf is empty',
                   textAlign: TextAlign.center,
@@ -75,6 +91,10 @@ class EmptyLibrary extends StatelessWidget {
                   child: Text(
                     _copy,
                     textAlign: TextAlign.center,
+                    // The copy is the one line a short window keeps; it wraps
+                    // to as many lines as it needs, the buttons below it stay
+                    // reachable by scrolling.
+
                     style: Tokens.body(
                       size: compact ? 15 : 17,
                       color: Tokens.muted,
@@ -82,7 +102,7 @@ class EmptyLibrary extends StatelessWidget {
                     ),
                   ),
                 ),
-                SizedBox(height: compact ? 48 : 40),
+                SizedBox(height: short ? 20 : (compact ? 48 : 40)),
                 if (compact)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 22),
