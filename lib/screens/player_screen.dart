@@ -42,6 +42,7 @@ import '../theme/tokens.dart';
 import '../widgets/orbit_overlays.dart';
 import '../widgets/orbit_widgets.dart';
 import '../widgets/pad_navigator.dart';
+import '../widgets/tv_text.dart';
 import 'cheats_screen.dart';
 import 'memory_search_screen.dart';
 
@@ -227,7 +228,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     _cancelAxis = _gamepads.onAxis((e) {
       final r = e.retro;
       if (r == null || _menuOpen) return;
-      _action(() => player.analog(e.port, r.$1, r.$2, (e.value * 32767).round()));
+      _action(
+        () => player.analog(e.port, r.$1, r.$2, (e.value * 32767).round()),
+      );
     });
     // A connected controller makes the touch overlay redundant, so it hides
     // unless the player turned that off. Disconnecting brings it back, and so
@@ -370,7 +373,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       }
       final bios = await BiosCheck().check(manifest);
       if (!bios.satisfied) {
-        final first = bios.missingRequired.firstOrNull ?? bios.missing.firstOrNull;
+        final first =
+            bios.missingRequired.firstOrNull ?? bios.missing.firstOrNull;
         throw StateError(
           first == null
               ? bios.guidance
@@ -653,11 +657,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (still != null) {
       for (final slot in ['slot0', 'slot-$stamp']) {
         try {
-          await widget.state.saves.putThumbnail(
-            widget.gameId,
-            slot,
-            still,
-          );
+          await widget.state.saves.putThumbnail(widget.gameId, slot, still);
         } catch (_) {
           // A save without its still is the behaviour before stills existed.
         }
@@ -734,10 +734,11 @@ class _PlayerScreenState extends State<PlayerScreen>
   final _chord = PadChord();
   late final _padMap = PadMapping(
     widget.state,
-    coreId: widget.state.games
-        .where((g) => g.id == widget.gameId)
-        .firstOrNull
-        ?.coreId ??
+    coreId:
+        widget.state.games
+            .where((g) => g.id == widget.gameId)
+            .firstOrNull
+            ?.coreId ??
         '',
     gameId: widget.gameId,
   );
@@ -756,7 +757,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   void _sendTurbo(String code, bool pressed) {
     final id = _padMap.retroIdFor(code);
     if (id == null) return;
-    _action(() => player.button(id, pressed, port: _turboPulse.portOf(code) ?? 0));
+    _action(
+      () => player.button(id, pressed, port: _turboPulse.portOf(code) ?? 0),
+    );
   }
 
   /// Controller input during play, through the user's button mapping.
@@ -927,8 +930,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       _mouseButtons = now;
     }
     final turned = player.rotation % 2 == 1;
-    final displayAspect =
-        turned ? frame.height / frame.width : frame.width / frame.height;
+    final displayAspect = turned
+        ? frame.height / frame.width
+        : frame.width / frame.height;
     final at = frameCoordinate(screen, size, displayAspect, e.localPosition);
     if (at != null) {
       // The picture is drawn turned, so a point picked on the displayed
@@ -951,27 +955,34 @@ class _PlayerScreenState extends State<PlayerScreen>
   @override
   Widget build(BuildContext context) {
     final game = widget.state.games.firstWhere((g) => g.id == widget.gameId);
-    return PopScope(
-      canPop: false,
-      // Back (gesture or button) opens the pause menu; leaving the game is
-      // a deliberate choice there, so a stray swipe never loses progress.
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        if (_menuOpen) {
-          unawaited(_closeMenu());
-        } else {
-          unawaited(_openMenu());
-        }
-      },
-      child: Scaffold(
-        backgroundColor: Colors.black,
-        body: Focus(
-          focusNode: _stageFocus,
-          autofocus: true,
-          onKeyEvent: _onKey,
-          child: SafeArea(
-            child: LayoutBuilder(
-              builder: (context, c) => _stage(game, c.biggest),
+    return TvTextFloor(
+      child: PopScope(
+        canPop: false,
+        // Back (gesture or button) opens the pause menu; leaving the game is
+        // a deliberate choice there, so a stray swipe never loses progress.
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          if (_menuOpen) {
+            unawaited(_closeMenu());
+          } else {
+            unawaited(_openMenu());
+          }
+        },
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          body: Focus(
+            focusNode: _stageFocus,
+            autofocus: true,
+            onKeyEvent: _onKey,
+            child: SafeArea(
+              // The 10-foot layout keeps its 64 px title-safe area, so no
+              // control or label sits in an edge a TV may crop.
+              minimum: EdgeInsets.all(
+                Layout.safeArea(Layout.modifierOf(context)),
+              ),
+              child: LayoutBuilder(
+                builder: (context, c) => _stage(game, c.biggest),
+              ),
             ),
           ),
         ),
@@ -1018,18 +1029,41 @@ class _PlayerScreenState extends State<PlayerScreen>
     // Phone portrait: the picture runs edge to edge and keeps the game's
     // own shape. With the touch controls visible it sits above their band.
     if (family == OrbitLayout.phonePortrait) {
-      var scale = size.width / frameWidth;
-      final maxHeight = size.height * 0.70;
-      if (frameHeight * scale > maxHeight) {
-        scale = maxHeight / frameHeight;
-      }
+      // Design 2a: both screens run edge to edge across the phone, controls
+      // below them. So the scale is the full width, capped only where the
+      // touch controls begin (nothing may run under them) and, with no
+      // controls, at 70% of the height so the picture stays above the HUD.
       final pinned = showControls || _menuOpen;
+      final top = size.height * 0.0664;
+      if (showControls && !_placesItself(layout, family)) {
+        return _drawnPlacement(size, layout, frameWidth, frameHeight, family);
+      }
+      final lowest = showControls
+          ? _controlsBand(layout, size).top
+          : size.height * 0.70 + top;
+      var scale = math.min(
+        size.width / frameWidth,
+        math.max(0.0, lowest - top - 2.0) / frameHeight,
+      );
+      if (showControls) {
+        final free = _drawnPlacement(
+          size,
+          layout,
+          frameWidth,
+          frameHeight,
+          family,
+        );
+        if (scale * frameWidth < free.box.width * 0.6) {
+          return free;
+        }
+      }
+      // Centred when the height cap makes it narrower, never pinned to the
+      // left edge.
+      final w = frameWidth * scale;
       final box = Rect.fromLTWH(
-        0,
-        pinned
-            ? size.height * 0.0664
-            : (size.height - frameHeight * scale) / 2,
-        frameWidth * scale,
+        (size.width - w) / 2,
+        pinned ? top : (size.height - frameHeight * scale) / 2,
+        w,
         frameHeight * scale,
       );
       return (
@@ -1042,20 +1076,41 @@ class _PlayerScreenState extends State<PlayerScreen>
         ),
       );
     }
-    // Phone landscape: the largest integer scale that fits, clear of the
-    // bottom control row.
-    if (family == OrbitLayout.phoneLandscape) {
-      final fit = math.min(
-        size.width / frameWidth,
-        size.height / frameHeight,
+    // Controls on: the picture goes where the board puts it, and the touch layer
+    // may lie over it. That is the player's own choice when they moved the
+    // controls (the layout editor) or when the core ships its own board (a
+    // package layout): the automatic placement is tuned to the built-in
+    // boards, and a board it was not drawn for can leave no room at all.
+    final auto = _placesItself(layout, family);
+    if (showControls && !auto) {
+      return _drawnPlacement(size, layout, frameWidth, frameHeight, family);
+    }
+    // Built-in boards, controls on: the picture takes the free middle of
+    // them, never a rectangle a control sits on. The design's whole-number
+    // scale is kept whenever it fits; otherwise the picture gives way by a
+    // smaller scale before a control ever overlaps it. The safety net: if
+    // that would make the picture under 60% of the size the board gives it,
+    // the board's own placement is used instead.
+    if (showControls) {
+      final band = _sideGutters(layout, size);
+      final room = math.max(0.0, band.right - band.left);
+      final tall = math.max(0.0, band.bottom);
+      final fit = math.min(room / frameWidth, tall / frameHeight);
+      final scale = _pictureScale(fit);
+      final free = _drawnPlacement(
+        size,
+        layout,
+        frameWidth,
+        frameHeight,
+        family,
       );
-      final scale = fit >= 1 ? fit.floorToDouble() : fit;
+      if (scale * frameWidth < free.box.width * 0.6) return free;
+      final w = frameWidth * scale;
       final h = frameHeight * scale;
-      final top = math.max(0.0, (size.height - h - 26) / 2);
       final box = Rect.fromLTWH(
-        (size.width - frameWidth * scale) / 2,
-        top,
-        frameWidth * scale,
+        (band.left + band.right - w) / 2,
+        math.max(0.0, (tall - h) / 2),
+        w,
         h,
       );
       return (
@@ -1066,12 +1121,6 @@ class _PlayerScreenState extends State<PlayerScreen>
           arrange: layout.screen.arrange,
           gap: layout.screen.gap,
         ),
-      );
-    }
-    if (showControls) {
-      return (
-        box: layout.screen.rect.resolve(size.width, size.height),
-        screen: layout.screen,
       );
     }
     // Desktop and tablet: the largest integer scale that fits, centred.
@@ -1086,6 +1135,131 @@ class _PlayerScreenState extends State<PlayerScreen>
     return (box: box, screen: specFor(box));
   }
 
+  /// Whether the app places the controls and the picture itself. It does for
+  /// its own boards, and on a phone for a core's board too, whose controls
+  /// are moved onto the phone board there. A board the player saved, or one a
+  /// core ships for a larger window, is used exactly as it is drawn.
+  bool _placesItself(ControlLayout layout, OrbitLayout family) {
+    if (_layouts.custom(layout.id) != null) return false;
+    if (Layout.isPhone(family)) return true;
+    final game = widget.state.games
+        .where((g) => g.id == widget.gameId)
+        .firstOrNull;
+    if (game == null) return true;
+    return widget.state.packageLayouts.layoutFor(
+          game.coreId,
+          game.system,
+          portrait: layout.orientation == LayoutOrientation.portrait,
+        ) ==
+        null;
+  }
+
+  /// The placement a board brings along, used where the automatic one is not: the
+  /// layout's own screen rectangle on larger windows, the largest centred fit
+  /// on phones. A control may lie over it: the board is the player's.
+  ({Rect box, ScreenSpec screen}) _drawnPlacement(
+    Size size,
+    ControlLayout layout,
+    int frameWidth,
+    int frameHeight,
+    OrbitLayout family,
+  ) {
+    if (!Layout.isPhone(family)) {
+      return (
+        box: layout.screen.rect.resolve(size.width, size.height),
+        screen: layout.screen,
+      );
+    }
+    final fit = math.min(size.width / frameWidth, size.height / frameHeight);
+    final scale = fit >= 1 ? fit.floorToDouble() : fit;
+    final box = Rect.fromCenter(
+      center: size.center(Offset.zero),
+      width: frameWidth * scale,
+      height: frameHeight * scale,
+    );
+    return (
+      box: box,
+      screen: ScreenSpec(
+        rect: NormRect(
+          box.left / size.width,
+          box.top / size.height,
+          box.width / size.width,
+          box.height / size.height,
+        ),
+        split: layout.screen.split,
+        arrange: layout.screen.arrange,
+        gap: layout.screen.gap,
+      ),
+    );
+  }
+
+  /// The picture's scale for a fit of [fit] (the largest that fits at all).
+  ///
+  /// The design asks for the largest whole-number scale, so pixels stay
+  /// square and crisp; but when the whole scale leaves more than a sixth of
+  /// the room unused (a 2x picture in a space that would take 2.7x) the
+  /// picture is as large as fits instead. It never exceeds [fit], so it never
+  /// reaches a control.
+  static double _pictureScale(double fit) {
+    if (fit < 1) return fit;
+    final whole = fit.floorToDouble();
+    return whole >= fit * (1 - 0.15) ? whole : fit;
+  }
+
+  /// The free band between the touch controls on a sideways phone, in stage
+  /// coordinates: right of the d-pad (and shoulders), left of the face
+  /// cluster, above the bottom row of pills. The controls keep the gutters;
+  /// the picture gets the middle.
+  ({double left, double right, double bottom}) _sideGutters(
+    ControlLayout layout,
+    Size size,
+  ) {
+    double rightEdge = 0, leftEdge = size.width, bottomEdge = size.height;
+    for (final c in layout.controls) {
+      final r = c.rect.resolve(size.width, size.height);
+      switch (c.id) {
+        case 'dpad' || 'l' || 'l2' || 'z':
+          rightEdge = math.max(rightEdge, r.right);
+        case 'a' ||
+            'b' ||
+            'x' ||
+            'y' ||
+            'r' ||
+            'r2' ||
+            'triangle' ||
+            'square' ||
+            'circle' ||
+            'cross' ||
+            'ga' ||
+            'gb' ||
+            'gc' ||
+            'i' ||
+            'ii' ||
+            'fire':
+          leftEdge = math.min(leftEdge, r.left);
+      }
+      // The bottom row of pills (Select, Menu, Start) caps the picture from
+      // below; the shoulders sit at the top and do not.
+      if (c.id == 'select' || c.id == 'menu' || c.id == 'start') {
+        bottomEdge = math.min(bottomEdge, r.top);
+      }
+    }
+    // A little breathing room so a thumb resting on the d-pad's edge does
+    // not also land on the picture.
+    return (left: rightEdge + 8, right: leftEdge - 8, bottom: bottomEdge - 4);
+  }
+
+  /// The top edge of the touch controls on an upright phone: the lowest a
+  /// full-width picture may reach without running under them.
+  Rect _controlsBand(ControlLayout layout, Size size) {
+    var top = size.height;
+    for (final c in layout.controls) {
+      final r = c.rect.resolve(size.width, size.height);
+      top = math.min(top, r.top);
+    }
+    return Rect.fromLTRB(0, top, size.width, size.height);
+  }
+
   Widget _stage(GameEntry game, Size size) {
     final portrait = size.height > size.width;
     final family = Layout.ofSize(
@@ -1097,15 +1271,17 @@ class _PlayerScreenState extends State<PlayerScreen>
       portrait: portrait,
       coreId: game.coreId,
     );
-    final controlsLayout =
-        Layout.isPhone(family) && _layouts.custom(layout.id) == null
+    final controlsLayout = _placesItself(layout, family)
         ? phoneControls(layout, portrait: family == OrbitLayout.phonePortrait)
         : layout;
-    final showControls = padVisible && _running && !_menuOpen &&
+    final showControls =
+        padVisible &&
+        _running &&
+        !_menuOpen &&
         !(_padInUse && _hideTouchWithPad);
     final frame = _frame;
     final failed = launchError ?? player.error;
-    final place = _placement(size, layout, showControls, family);
+    final place = _placement(size, controlsLayout, showControls, family);
     // The painter works inside the picture's own box, so split screens
     // (a DS) keep their arrangement at any scale.
     final localSpec = ScreenSpec(
@@ -1446,10 +1622,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       clipBehavior: Clip.antiAlias,
       child: Stack(
         fit: StackFit.expand,
-        children: [
-          _videoPicture(image, local),
-          _shutterFlash(),
-        ],
+        children: [_videoPicture(image, local), _shutterFlash()],
       ),
     );
     if (t > 0.001) {
@@ -1967,8 +2140,11 @@ class _PlayerScreenState extends State<PlayerScreen>
       items: [
         for (final button in padButtons)
           OrbitSheetItem(
-            label: '${padButtonLabel(button)} · ${_turbo.contains(button) ? 'turbo' : 'normal'}',
-            icon: _turbo.contains(button) ? Symbols.bolt : Symbols.sportsEsports,
+            label:
+                '${padButtonLabel(button)} · ${_turbo.contains(button) ? 'turbo' : 'normal'}',
+            icon: _turbo.contains(button)
+                ? Symbols.bolt
+                : Symbols.sportsEsports,
             value: button,
           ),
       ],
@@ -2075,32 +2251,32 @@ class _PauseMetrics {
 
   static _PauseMetrics of(_PauseKind kind, Size size, {bool tv = false}) =>
       switch (kind) {
-    _PauseKind.panel => _PauseMetrics(
-      kind: kind,
-      panelWidth: math.min(470, size.width * 0.5),
-      sheetTop: 0,
-      stripTop: size.height * (tv ? 0.80 : 0.7133),
-      cardWidth: 198,
-      cardHeight: tv ? 90 : 112,
-      tv: tv,
-    ),
-    _PauseKind.compact => _PauseMetrics(
-      kind: kind,
-      panelWidth: (size.width * 0.498).clamp(320.0, 520.0),
-      sheetTop: 0,
-      stripTop: size.height * 0.749,
-      cardWidth: 103,
-      cardHeight: 56,
-    ),
-    _PauseKind.sheet => _PauseMetrics(
-      kind: kind,
-      panelWidth: size.width,
-      sheetTop: size.height * 0.409,
-      stripTop: 0,
-      cardWidth: 108,
-      cardHeight: 59,
-    ),
-  };
+        _PauseKind.panel => _PauseMetrics(
+          kind: kind,
+          panelWidth: math.min(470, size.width * 0.5),
+          sheetTop: 0,
+          stripTop: size.height * (tv ? 0.80 : 0.7133),
+          cardWidth: 198,
+          cardHeight: tv ? 90 : 112,
+          tv: tv,
+        ),
+        _PauseKind.compact => _PauseMetrics(
+          kind: kind,
+          panelWidth: (size.width * 0.498).clamp(320.0, 520.0),
+          sheetTop: 0,
+          stripTop: size.height * 0.749,
+          cardWidth: 103,
+          cardHeight: 56,
+        ),
+        _PauseKind.sheet => _PauseMetrics(
+          kind: kind,
+          panelWidth: size.width,
+          sheetTop: size.height * 0.409,
+          stripTop: 0,
+          cardWidth: 108,
+          cardHeight: 59,
+        ),
+      };
 
   /// The phone sheet's picture: a 4:3 still above the sheet, not the game's
   /// own shape.
@@ -2434,7 +2610,7 @@ class _PauseCompactPanel extends StatelessWidget {
       autofocus: autofocus,
       focusNode: autofocus ? resumeFocus : null,
       shortLabel: true,
-      height: 46,
+      height: 48,
       iconSize: 20,
       labelSize: 15,
       hintSize: 12,
@@ -2505,7 +2681,7 @@ class _PauseCompactPanel extends StatelessWidget {
 }
 
 /// Phone portrait: the pause menu becomes a sheet; the picture stays above.
-class _PauseSheet extends StatelessWidget {
+class _PauseSheet extends StatefulWidget {
   const _PauseSheet({
     required this.title,
     required this.subtitle,
@@ -2525,7 +2701,44 @@ class _PauseSheet extends StatelessWidget {
   final Widget strip;
 
   @override
+  State<_PauseSheet> createState() => _PauseSheetState();
+}
+
+class _PauseSheetState extends State<_PauseSheet> {
+  final _scroll = ScrollController();
+  bool _more = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_onScroll);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onScroll());
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Whether there is more sheet below the fold. While there is, a fade at
+  /// the bottom edge is the sign that the sheet scrolls: on a short phone the
+  /// snapshot strip would otherwise sit out of sight with nothing to hint
+  /// that it exists.
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final more = _scroll.offset < _scroll.position.maxScrollExtent - 1;
+    if (more != _more) setState(() => _more = more);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final title = widget.title;
+    final subtitle = widget.subtitle;
+    final entries = widget.entries;
+    final onAction = widget.onAction;
+    final resumeFocus = widget.resumeFocus;
+    final strip = widget.strip;
     final grid = entries.where((e) => e.id != 'restart').toList();
     return Container(
       decoration: const BoxDecoration(
@@ -2549,66 +2762,94 @@ class _PauseSheet extends StatelessWidget {
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         child: SafeArea(
           top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(22, 10, 20, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 44,
-                    height: 5,
-                    decoration: BoxDecoration(
-                      color: Tokens.text.withValues(alpha: 0.2),
-                      borderRadius: BorderRadius.circular(3),
+          child: Stack(
+            children: [
+              SingleChildScrollView(
+                controller: _scroll,
+                padding: const EdgeInsets.fromLTRB(22, 10, 20, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 44,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: Tokens.text.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 9),
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Tokens.display(
+                        size: 29,
+                        weight: FontWeight.w600,
+                        ls: -0.02 * 29,
+                        color: Colors.white,
+                        height: 1.05,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Tokens.body(size: 12, color: Tokens.muted),
+                    ),
+                    const SizedBox(height: 7),
+                    for (var i = 0; i < grid.length; i += 3) ...[
+                      if (i > 0) const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          for (var k = 0; k < 3; k++) ...[
+                            if (k > 0) const SizedBox(width: 12),
+                            Expanded(
+                              child: i + k < grid.length
+                                  ? _SheetAction(
+                                      entry: grid[i + k],
+                                      autofocus: i + k == 0,
+                                      focusNode: i + k == 0
+                                          ? resumeFocus
+                                          : null,
+                                      onTap: () => onAction(grid[i + k].id),
+                                    )
+                                  : const SizedBox.shrink(),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 7),
+                    strip,
+                  ],
+                ),
+              ),
+              if (_more)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 36,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            const Color(0x000A121E),
+                            const Color(0xFA0A121E),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
-                const SizedBox(height: 9),
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Tokens.display(
-                    size: 29,
-                    weight: FontWeight.w600,
-                    ls: -0.02 * 29,
-                    color: Colors.white,
-                    height: 1.05,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Tokens.body(size: 12, color: Tokens.muted),
-                ),
-                const SizedBox(height: 7),
-                for (var i = 0; i < grid.length; i += 3) ...[
-                  if (i > 0) const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      for (var k = 0; k < 3; k++) ...[
-                        if (k > 0) const SizedBox(width: 12),
-                        Expanded(
-                          child: i + k < grid.length
-                              ? _SheetAction(
-                                  entry: grid[i + k],
-                                  autofocus: i + k == 0,
-                                  focusNode: i + k == 0 ? resumeFocus : null,
-                                  onTap: () => onAction(grid[i + k].id),
-                                )
-                              : const SizedBox.shrink(),
-                        ),
-                      ],
-                    ],
-                  ),
-                ],
-                const SizedBox(height: 7),
-                strip,
-              ],
-            ),
+            ],
           ),
         ),
       ),
@@ -2670,7 +2911,7 @@ class _SheetActionState extends State<_SheetAction> {
             key: ValueKey('pause-sheet-${e.id}'),
             duration: Tokens.fastDur,
             curve: Tokens.ease,
-            height: 74,
+            constraints: const BoxConstraints(minHeight: 74),
             decoration: active
                 ? BoxDecoration(
                     color: const Color(0xFF2E3A4B),
@@ -2715,15 +2956,16 @@ class _SheetActionState extends State<_SheetAction> {
                 const SizedBox(height: 6),
                 Text(
                   e.shortLabel,
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
                   style: Tokens.body(
                     size: 13,
                     weight: FontWeight.w600,
                     color: e.enabled
                         ? Tokens.text
                         : Tokens.muted.withValues(alpha: 0.5),
-                    height: null,
+                    height: 1.1,
                   ),
                 ),
               ],
@@ -2941,7 +3183,7 @@ class _SnapshotCardState extends State<_SnapshotCard> {
                                 weight: FontWeight.w600,
                                 color: Colors.white,
                                 height: null,
-                              ).copyWith(fontSize: 11),
+                              ),
                             ),
                           )
                         else if (tag != null)
@@ -2961,7 +3203,7 @@ class _SnapshotCardState extends State<_SnapshotCard> {
                               child: Text(
                                 tag,
                                 style: Tokens.body(
-                                  size: 11,
+                                  size: 12,
                                   weight: FontWeight.w600,
                                   color: tagColor,
                                   height: null,
@@ -3102,41 +3344,54 @@ class _LandscapeActionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Rect rect(String id) => layout.controls
-        .firstWhere((c) => c.id == id)
-        .rect
-        .resolve(size.width, size.height);
+    // A player's own board or a core package's need not have every pill.
+    Rect? rect(String id) {
+      final c = layout.controls.where((c) => c.id == id).firstOrNull;
+      return c?.rect.resolve(size.width, size.height);
+    }
+
     Widget chip(Rect r, {IconData? icon, required String label}) =>
         Positioned.fromRect(
-          rect: r,
+          // The drawn pill is small; the hit area around it is a finger.
+          rect: ControlOverlayState.hitRect(r),
           child: IgnorePointer(
-            child: Container(
-              decoration: BoxDecoration(
-                color: const Color(0x5517263A),
-                borderRadius: BorderRadius.circular(r.height / 2),
-                border: Border.all(color: const Color(0x66DDE6F4), width: 1.5),
-              ),
-              child: Center(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (icon != null) ...[
-                        Icon(icon, size: 12, color: Tokens.text, fill: 0),
-                        const SizedBox(width: 6),
-                      ],
-                      Text(
-                        label,
-                        style: Tokens.display(
-                          size: 14,
-                          weight: FontWeight.w600,
-                          ls: 0,
-                          color: Tokens.text,
-                          height: 1,
-                        ),
+            child: Center(
+              child: SizedBox(
+                width: r.width,
+                height: r.height,
+                child: Container(
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: const Color(0x5517263A),
+                    borderRadius: BorderRadius.circular(r.height / 2),
+                    border: Border.all(
+                      color: const Color(0x66DDE6F4),
+                      width: 1.5,
+                    ),
+                  ),
+                  child: Center(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (icon != null) ...[
+                            Icon(icon, size: 12, color: Tokens.text, fill: 0),
+                            const SizedBox(width: 6),
+                          ],
+                          Text(
+                            label,
+                            style: Tokens.display(
+                              size: 14,
+                              weight: FontWeight.w600,
+                              ls: 0,
+                              color: Tokens.text,
+                              height: 1,
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -3149,9 +3404,10 @@ class _LandscapeActionBar extends StatelessWidget {
           opacity: layout.opacity,
           child: Stack(
             children: [
-              chip(rect('select'), label: 'Select'),
-              chip(rect('menu'), icon: Symbols.pause, label: 'Menu'),
-              chip(rect('start'), label: 'Start'),
+              if (rect('select') case final r?) chip(r, label: 'Select'),
+              if (rect('menu') case final r?)
+                chip(r, icon: Symbols.pause, label: 'Menu'),
+              if (rect('start') case final r?) chip(r, label: 'Start'),
             ],
           ),
         ),
@@ -3179,60 +3435,69 @@ class _PlayerHud extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(compact ? 16 : 12),
-          child: BackdropFilter(
-            filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-            child: Container(
-              height: compact ? 32 : 40,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(
-                color: const Color(0xFF0F2029),
-                borderRadius: BorderRadius.circular(compact ? 16 : 12),
-                border: Border.all(color: const Color(0xFF26343D)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (compact)
-                    const Icon(
-                      Symbols.pause,
-                      size: 14,
-                      color: Tokens.text,
-                      fill: 0,
-                    )
-                  else
-                    Container(
-                      constraints: const BoxConstraints(minWidth: 26),
-                      height: 26,
-                      padding: const EdgeInsets.symmetric(horizontal: 7),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF232F39),
-                        borderRadius: BorderRadius.circular(13),
-                      ),
-                      child: Text(
-                        glyph,
-                        style: Tokens.display(
-                          size: 13,
-                          weight: FontWeight.w600,
-                          ls: 0,
+        // The drawn chip is 32 or 40 high; the hit area keeps the plate's
+        // measured height and grows to a 48 px touch target around it, so a
+        // thumb can hit it without hunting for the exact pill.
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Center(
+            heightFactor: 1,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(compact ? 16 : 12),
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                child: Container(
+                  height: compact ? 32 : 40,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0F2029),
+                    borderRadius: BorderRadius.circular(compact ? 16 : 12),
+                    border: Border.all(color: const Color(0xFF26343D)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (compact)
+                        const Icon(
+                          Symbols.pause,
+                          size: 14,
+                          color: Tokens.text,
+                          fill: 0,
+                        )
+                      else
+                        Container(
+                          constraints: const BoxConstraints(minWidth: 26),
+                          height: 26,
+                          padding: const EdgeInsets.symmetric(horizontal: 7),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF232F39),
+                            borderRadius: BorderRadius.circular(13),
+                          ),
+                          child: Text(
+                            glyph,
+                            style: Tokens.display(
+                              size: 13,
+                              weight: FontWeight.w600,
+                              ls: 0,
+                              color: Colors.white,
+                              height: 1,
+                            ),
+                          ),
+                        ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Menu',
+                        style: Tokens.body(
+                          size: compact ? 13 : 15,
+                          weight: compact ? FontWeight.w600 : FontWeight.w500,
                           color: Colors.white,
-                          height: 1,
+                          height: null,
                         ),
                       ),
-                    ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Menu',
-                    style: Tokens.body(
-                      size: compact ? 13 : 15,
-                      weight: compact ? FontWeight.w600 : FontWeight.w500,
-                      color: Colors.white,
-                      height: null,
-                    ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           ),

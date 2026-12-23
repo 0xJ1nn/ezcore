@@ -34,6 +34,7 @@ class OnboardingLookPicker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final textScale = MediaQuery.textScalerOf(context).scale(1);
     if (!phone) {
       return Wrap(
         alignment: WrapAlignment.center,
@@ -62,7 +63,7 @@ class OnboardingLookPicker extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SizedBox(
-          height: _featuredHeight,
+          height: _featuredHeight * _grow(textScale),
           child: _LookCard(
             key: Key('look-card-${selected.value}'),
             look: selected,
@@ -77,7 +78,7 @@ class OnboardingLookPicker extends StatelessWidget {
         for (var row = 0; row < 2; row++) ...[
           if (row > 0) const SizedBox(height: 11),
           SizedBox(
-            height: _compactHeight,
+            height: _compactHeight * _grow(textScale),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -104,6 +105,10 @@ class OnboardingLookPicker extends StatelessWidget {
 
 const _featuredHeight = 170.0;
 const _compactHeight = 128.0;
+
+/// Card heights are drawn for one text size; a larger one needs taller
+/// cards, or the name underneath the preview is squeezed out.
+double _grow(double textScale) => textScale > 1 ? textScale : 1;
 
 /// A generated cover under the look's name. The covers are invented previews,
 /// never box art or game screenshots.
@@ -192,6 +197,7 @@ class _LookCardState extends State<_LookCard> {
       color: Colors.white,
       height: 1,
     );
+    final textScale = MediaQuery.textScalerOf(context).scale(1);
 
     final decoration = BoxDecoration(
       color: widget.selected
@@ -252,13 +258,17 @@ class _LookCardState extends State<_LookCard> {
                   ),
                   if (showDetails) const SizedBox(height: 14),
                   SizedBox(
-                    height: showDetails ? 20 : 34,
+                    // One line at normal text; more room when the label
+                    // needs to wrap instead of being cut.
+                    height: showDetails
+                        ? 20 * (textScale > 1 ? textScale : 1)
+                        : 34 * (textScale > 1 ? textScale : 1),
                     child: Row(
                       children: [
                         Expanded(
                           child: Text(
                             widget.look.label,
-                            maxLines: 1,
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: labelStyle,
                           ),
@@ -278,7 +288,7 @@ class _LookCardState extends State<_LookCard> {
                     const SizedBox(height: 6),
                     Text(
                       lookSubtitle(widget.look),
-                      maxLines: 2,
+                      maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                       style: Tokens.body(
                         size: 13.5,
