@@ -17,8 +17,20 @@ void main() {
   );
   // Just enough container framing to pass isImageBytes: a JPEG SOI and EOI.
   final onePixelJpeg = Uint8List.fromList(<int>[
-    0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46,
-    0x49, 0x46, 0x00, 0x01, 0xFF, 0xD9,
+    0xFF,
+    0xD8,
+    0xFF,
+    0xE0,
+    0x00,
+    0x10,
+    0x4A,
+    0x46,
+    0x49,
+    0x46,
+    0x00,
+    0x01,
+    0xFF,
+    0xD9,
   ]);
 
   late Directory data;
@@ -39,11 +51,8 @@ void main() {
     return file;
   }
 
-  GameArtRequest request(String id) => GameArtRequest(
-    id: id,
-    title: 'Pocket Rally',
-    system: 'nes',
-  );
+  GameArtRequest request(String id) =>
+      GameArtRequest(id: id, title: 'Pocket Rally', system: 'nes');
 
   test('a chosen PNG is pinned where the resolver finds it', () async {
     final chosen = source('chosen.png', onePixelPng);
@@ -54,7 +63,9 @@ void main() {
     expect(written!.path, '${data.path}/art/cover-pick-a.png');
     expect(written.readAsBytesSync(), onePixelPng);
     expect(
-      GameArtResolver(localDataPath: data.path).resolve(request('cover-pick-a'))?.path,
+      GameArtResolver(
+        localDataPath: data.path,
+      ).resolve(request('cover-pick-a'))?.path,
       written.path,
     );
   });
@@ -98,8 +109,39 @@ void main() {
     expect(File('${data.path}/art/cover-pick-d.jpg').existsSync(), isFalse);
     expect(png.readAsBytesSync(), onePixelPng);
     expect(
-      GameArtResolver(localDataPath: data.path).resolve(request('cover-pick-d'))?.path,
+      GameArtResolver(
+        localDataPath: data.path,
+      ).resolve(request('cover-pick-d'))?.path,
       png.path,
     );
   });
+
+  test(
+    'a cover pinned from bytes is found, and bad bytes change nothing',
+    () async {
+      final before = coverRevision.value;
+      expect(await pinCover('cover-pin-a', onePixelPng), isTrue);
+      expect(
+        File('${data.path}/art/cover-pin-a.png').readAsBytesSync(),
+        onePixelPng,
+      );
+      expect(
+        GameArtResolver(
+          localDataPath: data.path,
+        ).resolve(request('cover-pin-a'))?.path,
+        '${data.path}/art/cover-pin-a.png',
+      );
+      // The revision tells every cover widget to read the file again.
+      expect(coverRevision.value, greaterThan(before));
+
+      // Not an image: nothing is written and nothing is announced.
+      final revision = coverRevision.value;
+      expect(
+        await pinCover('cover-pin-a', Uint8List.fromList([1, 2, 3])),
+        isFalse,
+      );
+      expect(await pinCover('cover-pin-b', Uint8List(0)), isFalse);
+      expect(coverRevision.value, revision);
+    },
+  );
 }

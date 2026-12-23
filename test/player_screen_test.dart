@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -11,8 +12,11 @@ import 'package:ezcore/emu/core_session_backend.dart';
 import 'package:ezcore/emu/pcm_output.dart';
 import 'package:ezcore/emu/player_controller.dart';
 import 'package:ezcore/services/gamepad.dart';
+import 'package:ezcore/services/local_data_dir.dart';
 import 'package:ezcore/models/cheat.dart';
 import 'package:ezcore/models/game_entry.dart';
+import 'package:ezcore/emu/play_clock.dart';
+import 'package:ezcore/screens/game_detail_screen.dart';
 import 'package:ezcore/screens/player_screen.dart';
 import 'package:ezcore/state/app_state.dart';
 import 'package:ezcore/state/save_sync.dart';
@@ -28,6 +32,28 @@ class _FixedSaves extends SaveSyncProvider {
 
   /// When true, storing a still fails the way a read-only vault would.
   bool rejectStills = false;
+
+  /// Puts bytes in a slot without the timestamp bookkeeping of a save.
+  void seed(String gameId, String slot, Uint8List bytes) {
+    _bytes.putIfAbsent(gameId, () => {})[slot] = bytes;
+  }
+
+  /// Pinned slots, as the local vault keeps them.
+  final Map<String, Set<String>> pins = {};
+
+  @override
+  Future<Set<String>> locked(String gameId) async =>
+      Set<String>.of(pins[gameId] ?? const {});
+
+  @override
+  Future<void> setLocked(String gameId, String slot, bool locked) async {
+    final set = pins.putIfAbsent(gameId, () => {});
+    if (locked) {
+      set.add(slot);
+    } else {
+      set.remove(slot);
+    }
+  }
 
   @override
   String get id => 'test';
@@ -52,6 +78,7 @@ class _FixedSaves extends SaveSyncProvider {
   Future<void> remove(String gameId, String slot) async {
     _bytes[gameId]?.remove(slot);
     thumbnails[gameId]?.remove(slot);
+    slots[gameId]?.removeWhere((s) => s.id == slot);
   }
 
   @override
@@ -59,11 +86,7 @@ class _FixedSaves extends SaveSyncProvider {
       thumbnails[gameId]?[slot];
 
   @override
-  Future<void> putThumbnail(
-    String gameId,
-    String slot,
-    Uint8List png,
-  ) async {
+  Future<void> putThumbnail(String gameId, String slot, Uint8List png) async {
     if (rejectStills) throw StateError('still folder is read-only');
     thumbnails.putIfAbsent(gameId, () => {})[slot] = png;
   }
@@ -84,14 +107,30 @@ class _SaveBackend implements CoreSessionBackend {
     if (pressed) gameButtons.add(id);
   }
 
+  /// What the core's state is now: a save reads it, a restore puts it back.
+  Uint8List current = Uint8List.fromList([7, 7, 7, 7]);
+
   @override
   Future<Uint8List> save() async {
     saves++;
-    return Uint8List.fromList([7, 7, 7, 7]);
+    return current;
+  }
+
+  /// The last bytes handed back to the core by a restore.
+  Uint8List? get restored => _restored;
+  Uint8List? _restored;
+
+  @override
+  Future<void> restore(Uint8List bytes) async {
+    _restored = bytes;
+    current = bytes;
   }
 
   @override
   Future<void> close() async {}
+
+  @override
+  Future<void> pause(bool paused) async {}
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -115,8 +154,6 @@ class _SilentAudio implements PcmOutput {
 /// silent sink keeps the real audio device out of the test.
 PlayerController _previewPlayer(_SaveBackend backend) =>
     PlayerController(audio: _SilentAudio())..useBackend(backend);
-
-
 
 AppState _state({SaveSyncProvider? saves}) {
   final state = saves == null
@@ -259,7 +296,6 @@ Future<void> _openPause(WidgetTester tester) async {
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 700));
 }
-
 
 /// Sends one controller button event as a connected pad would.
 Future<void> _sendPad(
@@ -445,8 +481,11 @@ void main() {
       previewPlayer: player,
     );
     final box = tester.getRect(find.byKey(const Key('player-frame')));
-    expect(box.height, greaterThan(box.width),
-        reason: 'a quarter turn makes the wide frame tall on screen');
+    expect(
+      box.height,
+      greaterThan(box.width),
+      reason: 'a quarter turn makes the wide frame tall on screen',
+    );
     await _dispose(tester, turned);
   });
 
@@ -604,8 +643,8 @@ void main() {
       final auto = tester.widget<Text>(find.text('Auto'));
       expect(auto.style?.fontSize, 12);
       expect(auto.style?.fontWeight, FontWeight.w600);
-      // Restart moves into Controls on the phone board.
-      expect(find.text('Restart game'), findsNothing);
+      // Restart is in the phone sheet's own grid, not only behind Controls.
+      expect(find.byKey(const ValueKey('pause-sheet-restart')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('pause-sheet-controls')));
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('Restart game'), findsOneWidget);
@@ -650,7 +689,7 @@ void main() {
     ]) {
       expect(find.byKey(ValueKey('pause-row-$id')), findsOneWidget);
     }
-    expect(find.byKey(const ValueKey('pause-row-restart')), findsNothing);
+    expect(find.byKey(const ValueKey('pause-row-restart')), findsOneWidget);
     expect(find.text('3 saved'), findsNothing);
     expect(find.text('Snapshots'), findsNothing);
     final auto = tester.widget<Text>(find.text('Auto'));
@@ -735,7 +774,7 @@ void main() {
     await _tapSave(tester);
     await _waitUntil(
       tester,
-      () => find.text('Snapshot saved').evaluate().isNotEmpty,
+      () => find.textContaining('Saved to ').evaluate().isNotEmpty,
     );
     await tester.pump(const Duration(milliseconds: 400));
 
@@ -764,7 +803,7 @@ void main() {
     await _tapSave(tester);
     await _waitUntil(
       tester,
-      () => find.text('Snapshot saved').evaluate().isNotEmpty,
+      () => find.textContaining('Saved to ').evaluate().isNotEmpty,
     );
     await tester.pump(const Duration(milliseconds: 400));
 
@@ -778,8 +817,7 @@ void main() {
   testWidgets('a save whose still cannot be stored keeps the snapshot', (
     tester,
   ) async {
-    final saves = _FixedSaves({'lanterns': <SaveSlot>[]})
-      ..rejectStills = true;
+    final saves = _FixedSaves({'lanterns': <SaveSlot>[]})..rejectStills = true;
     final state = _state(saves: saves);
     await _pumpPlayer(tester, state: state, backend: _SaveBackend());
     await _openPause(tester);
@@ -787,14 +825,14 @@ void main() {
     await _tapSave(tester);
     await _waitUntil(
       tester,
-      () => find.text('Snapshot saved').evaluate().isNotEmpty,
+      () => find.textContaining('Saved to ').evaluate().isNotEmpty,
     );
     await tester.pump(const Duration(milliseconds: 400));
 
     final ids = (await saves.list('lanterns')).map((s) => s.id).toSet();
     expect(ids, contains('slot0'));
     expect(ids.where((id) => id.startsWith('slot-')), hasLength(1));
-    expect(find.text('Snapshot saved'), findsOneWidget);
+    expect(find.textContaining('Saved to '), findsOneWidget);
     await _dispose(tester, state);
   });
 
@@ -814,7 +852,7 @@ void main() {
     await _tapSave(tester);
     await _waitUntil(
       tester,
-      () => find.text('Snapshot saved').evaluate().isNotEmpty,
+      () => find.textContaining('Saved to ').evaluate().isNotEmpty,
     );
     await tester.pump(const Duration(milliseconds: 400));
 
@@ -822,7 +860,7 @@ void main() {
     expect(ids, contains('slot0'));
     expect(ids.where((id) => id.startsWith('slot-')), hasLength(1));
     expect(saves.thumbnails, isEmpty);
-    expect(find.text('Snapshot saved'), findsOneWidget);
+    expect(find.textContaining('Saved to '), findsOneWidget);
     await _dispose(tester, state);
   });
 
@@ -858,42 +896,49 @@ void main() {
     await _dispose(tester, state);
   });
 
-  testWidgets('a connected controller hides the touch overlay until it leaves', (
-    tester,
-  ) async {
-    final state = _state();
-    await _pumpPlayer(
-      tester,
-      state: state,
-      size: const Size(390, 844),
-      frameSize: const Size(130, 194),
-      touch: true,
-    );
-    expect(find.byType(ControlOverlay), findsOneWidget);
+  testWidgets(
+    'a connected controller hides the touch overlay until it leaves',
+    (tester) async {
+      final state = _state();
+      await _pumpPlayer(
+        tester,
+        state: state,
+        size: const Size(390, 844),
+        frameSize: const Size(130, 194),
+        touch: true,
+      );
+      expect(find.byType(ControlOverlay), findsOneWidget);
 
-    // A pad connects: the touch board steps aside.
-    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-      'ezcore/gamepad',
-      const StandardMethodCodec().encodeMethodCall(
-        const MethodCall('connection', {'connected': true, 'name': 'Test Pad'}),
-      ),
-      (_) {},
-    );
-    await tester.pump();
-    expect(find.byType(ControlOverlay), findsNothing);
+      // A pad connects: the touch board steps aside.
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'ezcore/gamepad',
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('connection', {
+            'connected': true,
+            'name': 'Test Pad',
+          }),
+        ),
+        (_) {},
+      );
+      await tester.pump();
+      expect(find.byType(ControlOverlay), findsNothing);
 
-    // It disconnects: the board comes back.
-    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-      'ezcore/gamepad',
-      const StandardMethodCodec().encodeMethodCall(
-        const MethodCall('connection', {'connected': false, 'name': 'Test Pad'}),
-      ),
-      (_) {},
-    );
-    await tester.pump();
-    expect(find.byType(ControlOverlay), findsOneWidget);
-    await _dispose(tester, state);
-  });
+      // It disconnects: the board comes back.
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'ezcore/gamepad',
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('connection', {
+            'connected': false,
+            'name': 'Test Pad',
+          }),
+        ),
+        (_) {},
+      );
+      await tester.pump();
+      expect(find.byType(ControlOverlay), findsOneWidget);
+      await _dispose(tester, state);
+    },
+  );
 
   testWidgets('a touch on the picture brings the controls back with a pad', (
     tester,
@@ -1048,25 +1093,26 @@ void main() {
   });
 
   group('controller host bindings', () {
-    testWidgets('an unset binding does nothing and the button reaches the game', (
-      tester,
-    ) async {
-      final backend = _SaveBackend();
-      final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
-      await _pumpPlayer(
-        tester,
-        state: state,
-        backend: backend,
-        previewPlayer: _previewPlayer(backend),
-      );
+    testWidgets(
+      'an unset binding does nothing and the button reaches the game',
+      (tester) async {
+        final backend = _SaveBackend();
+        final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+        await _pumpPlayer(
+          tester,
+          state: state,
+          backend: backend,
+          previewPlayer: _previewPlayer(backend),
+        );
 
-      await _sendPad(tester, 'lb');
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(backend.saves, 0);
-      expect(backend.gameButtons, [10]);
-      expect(find.text('Fast-forward'), findsNothing);
-      await _dispose(tester, state);
-    });
+        await _sendPad(tester, 'lb');
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(backend.saves, 0);
+        expect(backend.gameButtons, [10]);
+        expect(find.text('Fast-forward'), findsNothing);
+        await _dispose(tester, state);
+      },
+    );
 
     testWidgets('a bound Quick save button saves and never reaches the game', (
       tester,
@@ -1089,26 +1135,27 @@ void main() {
       await _dispose(tester, state);
     });
 
-    testWidgets('a bound Fast-forward button toggles and never reaches the game', (
-      tester,
-    ) async {
-      final backend = _SaveBackend();
-      final state = _state();
-      await state.setSetting('fastForwardButton', 'lb');
-      await _pumpPlayer(
-        tester,
-        state: state,
-        backend: backend,
-        previewPlayer: _previewPlayer(backend),
-      );
+    testWidgets(
+      'a bound Fast-forward button toggles and never reaches the game',
+      (tester) async {
+        final backend = _SaveBackend();
+        final state = _state();
+        await state.setSetting('fastForwardButton', 'lb');
+        await _pumpPlayer(
+          tester,
+          state: state,
+          backend: backend,
+          previewPlayer: _previewPlayer(backend),
+        );
 
-      await _sendPad(tester, 'lb');
-      expect(find.text('Fast-forward'), findsOneWidget);
-      await _sendPad(tester, 'lb');
-      expect(find.text('Fast-forward'), findsNothing);
-      expect(backend.gameButtons, isEmpty);
-      await _dispose(tester, state);
-    });
+        await _sendPad(tester, 'lb');
+        expect(find.text('Fast-forward'), findsOneWidget);
+        await _sendPad(tester, 'lb');
+        expect(find.text('Fast-forward'), findsNothing);
+        expect(backend.gameButtons, isEmpty);
+        await _dispose(tester, state);
+      },
+    );
 
     testWidgets('changing the binding changes which button is swallowed', (
       tester,
@@ -1158,4 +1205,576 @@ void main() {
     });
   });
 
+  testWidgets('a snapshot card opens Load, Rename, Lock, Delete', (
+    tester,
+  ) async {
+    final saves = _FixedSaves({
+      'lanterns': [SaveSlot(id: 'slot0', modified: DateTime(2026), size: 4)],
+    });
+    final state = _state(saves: saves);
+    await _pumpPlayer(tester, state: state);
+    await _openPause(tester);
+
+    await tester.longPress(find.byKey(const ValueKey('snapshot-slot0')));
+    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    for (final row in const ['Load', 'Rename', 'Lock', 'Delete']) {
+      expect(find.text(row), findsOneWidget, reason: row);
+    }
+    await tester.tap(find.text('Lock'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 400));
+    expect(await saves.locked('lanterns'), {'slot0'});
+    expect(find.byKey(const ValueKey('snapshot-lock-slot0')), findsOneWidget);
+    await _dispose(tester, state);
+  });
+
+  testWidgets('a locked slot is never overwritten by a save', (tester) async {
+    final saves = _FixedSaves({
+      'lanterns': [SaveSlot(id: 'slot0', modified: DateTime(2026), size: 4)],
+    });
+    saves.seed('lanterns', 'slot0', Uint8List.fromList([9, 9, 9, 9]));
+    await saves.setLocked('lanterns', 'slot0', true);
+    final state = _state(saves: saves);
+    await _pumpPlayer(tester, state: state, backend: _SaveBackend());
+    await _openPause(tester);
+
+    await _tapSave(tester);
+    await _waitUntil(
+      tester,
+      () => find.textContaining('Saved to ').evaluate().isNotEmpty,
+    );
+    expect(
+      await saves.download('lanterns', 'slot0'),
+      Uint8List.fromList([9, 9, 9, 9]),
+      reason: 'the pinned slot kept its moment',
+    );
+    await _dispose(tester, state);
+  });
+
+  testWidgets('leaving pins the last picture as the library cover', (
+    tester,
+  ) async {
+    final data = Directory.systemTemp.createTempSync('ezcore-leave-cover-');
+    addTearDown(() => data.deleteSync(recursive: true));
+    PlatformLocalDataDirProvider.pinStartupDir(data.path);
+    final saves = _FixedSaves({'lanterns': <SaveSlot>[]});
+    final backend = _SaveBackend();
+    final state = _state(saves: saves);
+    await _pumpPlayer(
+      tester,
+      state: state,
+      backend: backend,
+      previewPlayer: _previewPlayer(backend),
+    );
+    // A running session with a picture: the autosave on leaving keeps both.
+    await _openPause(tester);
+    await tester.tap(find.byKey(const ValueKey('pause-row-quit')));
+    await tester.pump(const Duration(milliseconds: 400));
+    // The dialog's own button, not the menu row behind it.
+    await tester.tap(find.text('Quit to library').last);
+    await _waitUntil(
+      tester,
+      () => File('${data.path}/art/lanterns.png').existsSync(),
+    );
+    expect(File('${data.path}/art/lanterns.png').existsSync(), isTrue);
+    // The autosave the library resumes from carries the same picture.
+    expect(await saves.thumbnail('lanterns', 'auto'), isNotNull);
+    await _dispose(tester, state);
+  });
+
+  testWidgets('the pause menu holds its shape at large text', (tester) async {
+    for (final scale in const [1.3, 2.0]) {
+      for (final shape in const [
+        (Size(390, 844), Size(130, 194)),
+        (Size(844, 390), Size(120, 80)),
+        (Size(1440, 900), Size(120, 90)),
+      ]) {
+        final backend = _SaveBackend();
+        final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+        await _pumpPlayer(
+          tester,
+          state: state,
+          size: shape.$1,
+          frameSize: shape.$2,
+          touch: true,
+          previewPlayer: _previewPlayer(backend),
+        );
+        // A large system text size, as the phone setting allows.
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pump();
+        // Esc opens the menu whatever the HUD is doing (a touch board hides it).
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 700));
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'text scale $scale at ${shape.$1}',
+        );
+        // The speed choices are still all there and reachable: on the phone
+        // sheet the strip can sit below the fold, so scroll to it first.
+        if (find.byKey(const ValueKey('speed-chip-1')).evaluate().isEmpty) {
+          // Drag the sheet up until the strip is built.
+          for (var i = 0; i < 6; i++) {
+            await tester.drag(
+              find.byType(SingleChildScrollView).first,
+              const Offset(0, -120),
+            );
+            await tester.pump();
+            if (find
+                .byKey(const ValueKey('speed-chip-1'))
+                .evaluate()
+                .isNotEmpty) {
+              break;
+            }
+          }
+        }
+        for (final speed in const [1, 2, 4]) {
+          expect(
+            find.byKey(ValueKey('speed-chip-$speed')),
+            findsOneWidget,
+            reason: 'text scale $scale at ${shape.$1}, $speed times',
+          );
+        }
+        await _dispose(tester, state);
+      }
+    }
+  });
+
+  testWidgets('every speed button shows its label on one line, inside it', (
+    tester,
+  ) async {
+    for (final shape in const [
+      (Size(390, 844), Size(130, 194), 1.0),
+      (Size(320, 568), Size(120, 160), 1.0),
+      (Size(844, 390), Size(120, 80), 1.0),
+      (Size(390, 844), Size(130, 194), 2.0),
+    ]) {
+      final backend = _SaveBackend();
+      final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+      await _pumpPlayer(
+        tester,
+        state: state,
+        size: shape.$1,
+        frameSize: shape.$2,
+        touch: true,
+        previewPlayer: _previewPlayer(backend),
+      );
+      tester.platformDispatcher.textScaleFactorTestValue = shape.$3;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 700));
+      final where = '${shape.$1} at text ${shape.$3}';
+
+      for (final speed in const [1, 2, 4]) {
+        final button = find.byKey(ValueKey('speed-chip-$speed'));
+        expect(button, findsOneWidget, reason: where);
+        final label = find.descendant(
+          of: button,
+          matching: find.text('${speed}x'),
+        );
+        expect(label, findsOneWidget, reason: '$where, speed $speed');
+        // One line high: a wrapped label would be taller than one line.
+        final text = tester.widget<Text>(label);
+        expect(text.maxLines, 1, reason: where);
+        final line = tester.getSize(label);
+        final style = text.style!;
+        final scaler = MediaQuery.textScalerOf(tester.element(label));
+        expect(
+          line.height,
+          lessThanOrEqualTo(scaler.scale(style.fontSize!) * 2),
+          reason: '$where: "$speed x" is one line, not $line',
+        );
+        // Inside its button, with room to spare.
+        final box = tester.getRect(button);
+        final inside = tester.getRect(label);
+        expect(
+          box.contains(inside.topLeft) && box.contains(inside.bottomRight),
+          isTrue,
+          reason: '$where: $inside lies inside $box',
+        );
+      }
+      await _dispose(tester, state);
+    }
+  });
+
+  group('speed', () {
+    /// A player whose backend answers a frame, so fast-forward is real.
+    testWidgets('the pause menu shows Speed with 1x, 2x and 4x side by side', (
+      tester,
+    ) async {
+      final backend = _SaveBackend();
+      final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+      final session = _previewPlayer(backend);
+      await _pumpPlayer(
+        tester,
+        state: state,
+        backend: backend,
+        previewPlayer: session,
+      );
+      await _openPause(tester);
+
+      expect(find.byKey(const ValueKey('pause-row-speed')), findsOneWidget);
+      for (final speed in const [1, 2, 4]) {
+        expect(find.byKey(ValueKey('speed-chip-$speed')), findsOneWidget);
+      }
+      // 1x is the speed at rest.
+      expect(session.speed, 1);
+      await _dispose(tester, state);
+    });
+
+    testWidgets('a tap applies the speed at once and the menu stays open', (
+      tester,
+    ) async {
+      final backend = _SaveBackend();
+      final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+      final session = _previewPlayer(backend);
+      await _pumpPlayer(
+        tester,
+        state: state,
+        backend: backend,
+        previewPlayer: session,
+      );
+      await _openPause(tester);
+
+      await tester.tap(find.byKey(const ValueKey('speed-chip-2')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(session.speed, 2);
+      expect(session.fastForward, isTrue);
+      // The menu is still up, and the row now reads 2x.
+      expect(find.byKey(const ValueKey('pause-row-resume')), findsOneWidget);
+      expect(find.text('2x'), findsWidgets);
+
+      await tester.tap(find.byKey(const ValueKey('speed-chip-1')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(session.speed, 1);
+      expect(session.fastForward, isFalse);
+      await _dispose(tester, state);
+    });
+
+    testWidgets('left and right on the row change the speed', (tester) async {
+      final backend = _SaveBackend();
+      final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+      final session = _previewPlayer(backend);
+      await _pumpPlayer(
+        tester,
+        state: state,
+        backend: backend,
+        previewPlayer: session,
+      );
+      await _openPause(tester);
+
+      // Focus the 1x chip, then step right twice: 2x, 4x.
+      final chip = find.byKey(const ValueKey('speed-chip-1'));
+      await tester.tap(chip);
+      await tester.pump(const Duration(milliseconds: 300));
+      Focus.of(tester.element(chip)).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(session.speed, 2);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(session.speed, 4);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(session.speed, 2);
+      await _dispose(tester, state);
+    });
+
+    testWidgets('the playing pill shows the speed and a tap returns to 1x', (
+      tester,
+    ) async {
+      final backend = _SaveBackend();
+      final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+      final session = _previewPlayer(backend);
+      await _pumpPlayer(
+        tester,
+        state: state,
+        backend: backend,
+        previewPlayer: session,
+      );
+      expect(find.byKey(const Key('speed-pill')), findsNothing);
+
+      session.fastSpeed = 2;
+      session.fastForward = true;
+      await tester.pump();
+      expect(find.byKey(const Key('speed-pill')), findsOneWidget);
+      expect(find.text('2×'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('speed-pill')));
+      await tester.pump();
+      expect(session.fastForward, isFalse);
+      expect(find.byKey(const Key('speed-pill')), findsNothing);
+      await _dispose(tester, state);
+    });
+
+    testWidgets('the hold button uses the last chosen speed', (tester) async {
+      final backend = _SaveBackend();
+      final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+      await state.setSetting('fastForwardButton', 'lb');
+      final session = _previewPlayer(backend);
+      await _pumpPlayer(
+        tester,
+        state: state,
+        backend: backend,
+        previewPlayer: session,
+      );
+      session.fastSpeed = 2;
+      await _sendPad(tester, 'lb');
+      expect(session.fastForward, isTrue);
+      expect(session.speed, 2);
+      await _sendPad(tester, 'lb', pressed: false);
+      await _sendPad(tester, 'lb');
+      expect(session.fastForward, isFalse);
+      await _dispose(tester, state);
+    });
+
+    testWidgets('a core that cannot keep 4x says the speed it reached', (
+      tester,
+    ) async {
+      final backend = _SaveBackend();
+      final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+      final session = _previewPlayer(backend);
+      await _pumpPlayer(
+        tester,
+        state: state,
+        backend: backend,
+        previewPlayer: session,
+      );
+      // The core runs slower than asked for: the pill says so instead of
+      // pretending 4x.
+      session.fastSpeed = 4;
+      session.fastForward = true;
+      session.reachedForTest = 2.4;
+      await tester.pump();
+      expect(find.text('4× · 2.4× reached'), findsOneWidget);
+      await _dispose(tester, state);
+    });
+  });
+
+  group('saving answers at once', () {
+    testWidgets(
+      'the toast names the slot and the moment, and the picture shows',
+      (tester) async {
+        final saves = _FixedSaves({'lanterns': <SaveSlot>[]});
+        final state = _state(saves: saves);
+        await _pumpPlayer(tester, state: state, backend: _SaveBackend());
+        await _openPause(tester);
+
+        await _tapSave(tester);
+        await _waitUntil(
+          tester,
+          () => find.textContaining('Saved to ').evaluate().isNotEmpty,
+        );
+        await tester.pump(const Duration(milliseconds: 400));
+
+        // The numbered snapshot is the newest, so it is the slot named.
+        expect(find.textContaining('Saved to '), findsOneWidget);
+        expect(find.textContaining(', just now'), findsOneWidget);
+        // The picture is in the row: the still of the slot just written.
+        final written = (await saves.list(
+          'lanterns',
+        )).where((s) => s.id == 'slot0').first;
+        expect(
+          find.byKey(ValueKey('snapshot-still-${written.id}')),
+          findsOneWidget,
+        );
+        await _dispose(tester, state);
+      },
+    );
+
+    testWidgets('a slot that was not overwritten offers no Undo', (
+      tester,
+    ) async {
+      final saves = _FixedSaves({'lanterns': <SaveSlot>[]});
+      final state = _state(saves: saves);
+      await _pumpPlayer(tester, state: state, backend: _SaveBackend());
+      await _openPause(tester);
+
+      await _tapSave(tester);
+      await _waitUntil(
+        tester,
+        () => find.textContaining('Saved to ').evaluate().isNotEmpty,
+      );
+      expect(find.text('Undo'), findsNothing);
+      await _dispose(tester, state);
+    });
+
+    testWidgets('an overwritten slot offers Undo, which puts it back', (
+      tester,
+    ) async {
+      final saves = _FixedSaves({
+        'lanterns': [SaveSlot(id: 'slot0', modified: DateTime(2026), size: 4)],
+      });
+      saves.seed('lanterns', 'slot0', Uint8List.fromList([9, 9, 9, 9]));
+      final state = _state(saves: saves);
+      await _pumpPlayer(tester, state: state, backend: _SaveBackend());
+      await _openPause(tester);
+
+      await _tapSave(tester);
+      await _waitUntil(
+        tester,
+        () => find.textContaining('Saved to ').evaluate().isNotEmpty,
+      );
+      expect(find.text('Undo'), findsOneWidget);
+      expect(
+        await saves.download('lanterns', 'slot0'),
+        Uint8List.fromList([7, 7, 7, 7]),
+        reason: 'the save overwrote the slot',
+      );
+
+      await tester.tap(find.text('Undo'));
+      await _waitUntil(
+        tester,
+        () => find.text('Save undone').evaluate().isNotEmpty,
+      );
+      expect(
+        await saves.download('lanterns', 'slot0'),
+        Uint8List.fromList([9, 9, 9, 9]),
+        reason: 'Undo put the old bytes back',
+      );
+      // The numbered snapshot the same save wrote is gone with it, and the
+      // slots that were there before are still there.
+      final ids = (await saves.list('lanterns')).map((s) => s.id).toSet();
+      expect(ids, {'slot0'});
+      await _dispose(tester, state);
+    });
+  });
+
+  testWidgets('loading a snapshot offers Undo load, which returns to before', (
+    tester,
+  ) async {
+    final saves = _FixedSaves({
+      'lanterns': [SaveSlot(id: 'slot0', modified: DateTime(2026), size: 4)],
+    });
+    saves.seed('lanterns', 'slot0', Uint8List.fromList([1, 2, 3, 4]));
+    final backend = _SaveBackend();
+    final state = _state(saves: saves);
+    await _pumpPlayer(
+      tester,
+      state: state,
+      backend: backend,
+      previewPlayer: _previewPlayer(backend),
+    );
+    // The moment before the load.
+    backend.current = Uint8List.fromList([0, 0, 0, 0]);
+    await _openPause(tester);
+
+    await tester.tap(find.byKey(const ValueKey('snapshot-slot0')));
+    await _waitUntil(
+      tester,
+      () => find.textContaining('Loaded ').evaluate().isNotEmpty,
+    );
+    expect(find.text('Undo load'), findsOneWidget);
+    expect(backend.restored, Uint8List.fromList([1, 2, 3, 4]));
+
+    await tester.tap(find.text('Undo load'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    // The moment before the load was kept and is back now.
+    expect(backend.restored, Uint8List.fromList([0, 0, 0, 0]));
+    await _dispose(tester, state);
+  });
+
+  /// A fake clock for a widget test: the test moves its time by hand, so no
+  /// test waits a minute for the real one.
+  ///
+  /// The screen may build its clock while handling a frame, so the factory
+  /// answers with a clock built the first time it is asked for: the test
+  /// reads the same instance afterwards through [fakeNow]/[fakeAdvance].
+  late PlayClock fakeClock;
+  late int Function() fakeNow;
+  late void Function(int ms) fakeAdvance;
+  void installFakeClock() {
+    var now = 0;
+    fakeNow = () => now;
+    fakeAdvance = (ms) => now += ms * 1000;
+    PlayerScreen.debugPlayClockFactory = (sink) {
+      fakeClock = PlayClock(sink: sink, micros: fakeNow);
+      return fakeClock;
+    };
+    addTearDown(() => PlayerScreen.debugPlayClockFactory = null);
+  }
+
+  testWidgets('records only the time the game really runs', (tester) async {
+    final backend = _SaveBackend();
+    final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+    installFakeClock();
+    final session = _previewPlayer(backend);
+    await _pumpPlayer(
+      tester,
+      state: state,
+      backend: backend,
+      previewPlayer: session,
+    );
+
+    // A preview marks its session running without notifying; one pause pair
+    // lets the screen see it, as a real launch would.
+    await session.setPaused(true);
+    await session.setPaused(false);
+    await tester.pump();
+    expect(fakeClock.running, isTrue, reason: 'a live session counts its time');
+
+    // A running session hands its time over and it is recorded.
+    fakeAdvance(60000);
+    expect(fakeClock.pendingMs, 60000);
+    await fakeClock.flush();
+    await tester.pump();
+    expect(state.playtimeFor('lanterns'), 60000);
+
+    // Paused: the time that passes in the menu is not play.
+    await session.setPaused(true);
+    await tester.pump();
+    fakeAdvance(30000);
+    await fakeClock.flush();
+    await tester.pump();
+    expect(state.playtimeFor('lanterns'), 60000);
+
+    // Resumed: only the time played after it is added, never twice.
+    await session.setPaused(false);
+    await tester.pump();
+    fakeAdvance(5000);
+    await session.setPaused(true);
+    await tester.pump();
+    expect(state.playtimeFor('lanterns'), 65000);
+    await _dispose(tester, state);
+  });
+
+  testWidgets('the game page shows the recorded time, not a dash', (
+    tester,
+  ) async {
+    final state = _state();
+    await state.addPlaytime('lanterns', 14 * 3600000 + 22 * 60000);
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(state.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Tokens.theme(),
+        home: GameDetailScreen(gameId: 'lanterns', state: state),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('14h 22m'), findsOneWidget);
+    expect(find.text('—'), findsNothing);
+  });
+
+  testWidgets('removing the game keeps the play time, as it keeps the saves', (
+    tester,
+  ) async {
+    final saves = _FixedSaves({
+      'lanterns': [SaveSlot(id: 'auto', modified: DateTime(2026), size: 3)],
+    });
+    final state = _state(saves: saves);
+    await state.addPlaytime('lanterns', 90000);
+    state.removeGame('lanterns');
+    // The vault still holds the game's saves, so the figure stays with them
+    // and comes back with the game.
+    expect(await saves.list('lanterns'), isNotEmpty);
+    expect(state.playtimeFor('lanterns'), 90000);
+  });
 }

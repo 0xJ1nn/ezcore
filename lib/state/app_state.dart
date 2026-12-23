@@ -119,10 +119,11 @@ class AppState extends ChangeNotifier {
     BackupFolderService? backupFolder,
     CoreDownloader? downloader,
     LocalDataDirProvider? coreDirProvider,
-  }) : _downloader = downloader ??
-            CoreDownloader(
-              dirs: coreDirProvider ?? PlatformLocalDataDirProvider(),
-            ),
+  }) : _downloader =
+           downloader ??
+           CoreDownloader(
+             dirs: coreDirProvider ?? PlatformLocalDataDirProvider(),
+           ),
        // Null in ephemeral tests: cleanup never touches the developer's
        // real application-support directory unless a provider was supplied.
        _coreDirProvider = coreDirProvider,
@@ -132,6 +133,11 @@ class AppState extends ChangeNotifier {
 
   final CoreDownloader _downloader;
   final LocalDataDirProvider? _coreDirProvider;
+
+  /// The folder this app keeps its own files in, when one was supplied: the
+  /// shell asks it for the BIOS check. Null in ephemeral tests, which must
+  /// never touch a developer's real directory.
+  LocalDataDirProvider? get coreDirProvider => _coreDirProvider;
 
   /// Base directory for the managed "ezCORE ROMs" folder. Null in
   /// production: the platform Documents directory is resolved lazily at
@@ -566,8 +572,26 @@ class AppState extends ChangeNotifier {
     _persist();
   }
 
+  /// Settings key of one game's recorded play time, in milliseconds.
+  static String playtimeKey(String id) => 'playtime.$id';
+
+  /// Milliseconds [id] has been played, or 0 when nothing is recorded.
+  int playtimeFor(String id) {
+    final raw = _settings[playtimeKey(id)];
+    return raw is num ? raw.toInt() : 0;
+  }
+
+  /// Adds [ms] to [id]'s recorded play time. The value is written at once, so
+  /// a crash can lose at most what the caller has not handed over yet.
+  Future<void> addPlaytime(String id, int ms) async {
+    if (ms <= 0) return;
+    await setSetting(playtimeKey(id), playtimeFor(id) + ms);
+  }
+
   void removeGame(String id) {
     games = games.where((g) => g.id != id).toList();
+    // The game's saves stay in the vault, so its play time stays with them:
+    // Undo (or adding the game back) finds both again.
     notifyListeners();
     _persist();
   }
@@ -721,7 +745,9 @@ class AppState extends ChangeNotifier {
       ('googledrive', 'Google Drive'),
     ];
     for (final (needle, name) in services) {
-      if (parts.any((p) => p == needle || p.startsWith('$needle '))) return name;
+      if (parts.any((p) => p == needle || p.startsWith('$needle '))) {
+        return name;
+      }
     }
     return null;
   }
@@ -1087,8 +1113,7 @@ class AppState extends ChangeNotifier {
       for (final b in turboFor(gameId))
         if (b != button) b,
       if (on) button,
-    }.toList()
-      ..sort();
+    }.toList()..sort();
     if (list.isEmpty) {
       all.remove(gameId);
     } else {

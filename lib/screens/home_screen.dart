@@ -317,13 +317,20 @@ class _HomeScreenState extends State<HomeScreen> {
     ),
   );
 
-  void _play(GameEntry g) => launchGame(
-    context,
-    state,
-    g,
-    resume: g.lastPlayedMs > 0,
-    onOpenSystems: widget.onOpenCores,
-  );
+  Future<void> _play(GameEntry g) async {
+    // Coming back from a game lands on the cover it was started from, with
+    // its updated picture and play time -- not on whatever was selected
+    // before.
+    setState(() => _selectedId = g.id);
+    await launchGame(
+      context,
+      state,
+      g,
+      resume: g.lastPlayedMs > 0,
+      onOpenSystems: widget.onOpenCores,
+    );
+    if (mounted) setState(() {});
+  }
 
   List<GameEntry> _visible() {
     final q = _search.text.trim().toLowerCase();
@@ -450,8 +457,11 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     // The 3D shelf needs room for its cover, reflection, header and dock. A
     // short desktop window (1180×820 gives the content 744 px) gets the
-    // tablet's shelf rows instead, exactly as device frame 1d shows.
-    if (family == OrbitLayout.desktop && height < 800) {
+    // tablet's shelf rows instead, exactly as device frame 1d shows. A
+    // handheld has no filter row and a one-line dock, so its 1280×800 screen
+    // keeps the shelf.
+    final handheld = Layout.isHandheld(Layout.modifierOf(context));
+    if (family == OrbitLayout.desktop && height < (handheld ? 640 : 780)) {
       return _LibraryShape.tablet;
     }
     return switch (family) {
@@ -499,8 +509,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 _openContextMenu(event.position);
               }
             },
-            child: LayoutBuilder(
-              builder: (context, c) => _body(c.maxWidth, c.maxHeight),
+            // The dock stands above the shell's floating bar.
+            child: Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.paddingOf(context).bottom,
+              ),
+              child: LayoutBuilder(
+                builder: (context, c) => _body(c.maxWidth, c.maxHeight),
+              ),
             ),
           ),
         ),
@@ -823,7 +839,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// the one-line docks use. The desktop dock's own line stays unchanged.
   String _foldMeta(GameEntry game) {
     final playtime = playtimeLabel(state, game.id);
-    final when = playtime != '—'
+    final when = playtime != null
         ? '$playtime played'
         : game.lastPlayedMs > 0
         ? lastPlayedLabel(game.lastPlayedMs)
@@ -867,6 +883,17 @@ class _HomeScreenState extends State<HomeScreen> {
       _LibraryShape.tablet || _LibraryShape.tabletPortrait => LibraryLook.shelf,
       _ => look,
     };
+  }
+
+  /// Room the 3D shelf's frame and its glow take around the front cover,
+  /// so the cover is never cut by the row above it.
+  static const double _shelfFrameRoom = 14;
+
+  /// The desktop cover: 270×360, or as tall as the shelf can show with its
+  /// frame, glow and reflection whole.
+  static Size _desktopCover(double height) {
+    final h = ((height - _shelfFrameRoom * 2) / 1.15).clamp(150.0, 360.0);
+    return Size(h * 0.75, h);
   }
 
   /// Whether the 3D shelf is drawn as a fan. A TV window too short for the
@@ -1468,7 +1495,7 @@ class _HomeScreenState extends State<HomeScreen> {
       case 'cheats':
         _openCheats(game);
       case 'file':
-        showOrbitToast(context, message: game.filePath);
+        showOrbitToast(context, message: game.filePath, aboveDock: true);
       case 'remove':
         await _confirmRemove(game);
     }
@@ -1492,6 +1519,7 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() => _selectedId = null);
     showOrbitToast(
       context,
+      aboveDock: true,
       message: 'Removed ${game.title}',
       icon: Symbols.delete,
       undoGlyph: 'Y',
@@ -1510,17 +1538,10 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!_fanFits(shape, height)) {
       return _shelfRows(visible, showHeaders: true, continueAspect: 1.5);
     }
-    final phone =
-        shape == _LibraryShape.phonePortrait ||
-        shape == _LibraryShape.phoneLandscape;
-    // The device frames open the shelf on the last-played game and place the
-    // previously played one to its left and the next family member to its
-    // right (Devices 1a/1b, 1f–1h). The plain desktop look keeps recency order;
-    // every input-aware family uses the device fan so focus has neighbours on
-    // both sides.
-    var games = phone || modifier != LayoutModifier.none
-        ? _inDeviceOrder(visible)
-        : visible;
+    // The shelf opens on the last-played game with the previously played one
+    // to its left and the next family member to its right (Devices 1a/1b,
+    // 1f–1h), so focus always has neighbours on both sides.
+    var games = _inDeviceOrder(visible);
     if (Layout.isUltrawide(modifier) && games.length > 1) {
       // The ultrawide frame leads with the older games so the last-played one
       // sits in the middle of the arc rather than at its left edge.
@@ -1539,16 +1560,20 @@ class _HomeScreenState extends State<HomeScreen> {
           case _LibraryShape.desktop:
             size = Layout.isUltrawide(modifier)
                 ? const Size(360, 480)
-                : const Size(270, 360);
+                : _desktopCover(c.maxHeight);
           case _LibraryShape.phonePortrait:
             // Frame 1a: one wide featured cover with two neighbours peeking.
             // The cover fits both the width and the height left above the
-            // dock, including its reflection (a 320x568 phone has little).
+            // dock, including its reflection, and always leaves the shelf's
+            // own frame and glow a margin (a 320x568 phone has little).
             final w = (c.maxWidth * 0.565).clamp(150.0, 250.0);
             final h = w / 0.86;
-            final room = c.maxHeight / 1.11;
+            final room = (c.maxHeight - _shelfFrameRoom * 2) / 1.11;
             final fit = room < h ? room : h;
-            size = Size(fit * 0.86, fit);
+            size = Size(
+              (fit * 0.86).clamp(60.0, 250.0),
+              fit.clamp(70.0, 291.0),
+            );
           case _LibraryShape.phoneLandscape:
             // Frame 1b: a short shelf, about 157×183 on an 844×390 window.
             final h = (c.maxHeight * 0.86).clamp(150.0, 184.0);

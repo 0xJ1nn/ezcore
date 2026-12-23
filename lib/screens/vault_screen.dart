@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
+import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -16,6 +18,7 @@ import '../widgets/tv_text.dart';
 import '../widgets/orbit_toast.dart';
 import '../widgets/orbit_widgets.dart';
 import 'game_detail_screen.dart' show saveName;
+import '../widgets/snapshot_menu.dart';
 import 'launch.dart' show autoSlot;
 import 'player_screen.dart';
 
@@ -162,6 +165,7 @@ class _VaultScreenState extends State<VaultScreen> {
                 body = _VerticalTimeline(
                   groups: groups,
                   selected: _selected,
+                  saves: state.saves,
                   onSelect: _select,
                   onOpen: _open,
                   onMenu: (g, s) => _menu(context, g, s),
@@ -171,6 +175,7 @@ class _VaultScreenState extends State<VaultScreen> {
                   groups: groups,
                   selected: _selected,
                   scale: scale,
+                  saves: state.saves,
                   romFolders: state.romFolders,
                   leftPad: railBodyInset,
                   bottomPad: desktop
@@ -239,47 +244,35 @@ class _VaultScreenState extends State<VaultScreen> {
     );
   }
 
-  void _menu(BuildContext context, _GameSaves g, SaveSlot s) {
+  /// The card's menu: Load, Rename, Lock, Delete -- the same rows the pause
+  /// menu and the game page offer for the same card.
+  Future<void> _menu(BuildContext context, _GameSaves g, SaveSlot s) async {
     _select(_slotKey(g.game.id, s.id));
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Tokens.panel,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(Tokens.radiusDialog),
-        side: const BorderSide(color: Tokens.line),
-      ),
-      builder: (sheet) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.play_arrow, color: Tokens.text),
-              title: Text('Resume and load snapshot', style: Tokens.body()),
-              subtitle: Text(
-                '${_slotLabel(s.id)} · kept locally only',
-                style: Tokens.body(size: 11, color: Tokens.muted),
-              ),
-              onTap: () {
-                Navigator.of(sheet).pop();
-                _open(g, s);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.delete_outline, color: Tokens.text),
-              title: Text('Delete snapshot', style: Tokens.body()),
-              subtitle: Text(
-                '${_slotLabel(s.id)} · kept locally only',
-                style: Tokens.body(size: 11, color: Tokens.muted),
-              ),
-              onTap: () {
-                Navigator.of(sheet).pop();
-                _delete(context, g, s);
-              },
-            ),
-          ],
-        ),
-      ),
-    );
+    final gameId = g.game.id;
+    final locked = (await state.saves.locked(gameId)).contains(s.id);
+    if (!context.mounted) return;
+    final choice = await showSnapshotMenu(context, slot: s, locked: locked);
+    if (choice == null || !context.mounted) return;
+    switch (choice) {
+      case SnapshotAction.load:
+        _open(g, s);
+      case SnapshotAction.rename:
+        final name = await askSnapshotName(context, s);
+        if (name == null || !context.mounted) return;
+        final renamed = await state.saves.rename(gameId, s.id, name);
+        if (!context.mounted) return;
+        if (renamed == null) {
+          orbitToast(context, 'That name is already used, or cannot be kept');
+        }
+        _refresh();
+      case SnapshotAction.lock:
+        await state.saves.setLocked(gameId, s.id, !locked);
+        if (!context.mounted) return;
+        orbitToast(context, locked ? 'Snapshot unlocked' : 'Snapshot locked');
+        _refresh();
+      case SnapshotAction.delete:
+        await _delete(context, g, s);
+    }
   }
 
   Future<void> _delete(BuildContext context, _GameSaves g, SaveSlot s) async {
@@ -596,6 +589,7 @@ class _RailsTimeline extends StatelessWidget {
     required this.groups,
     required this.selected,
     required this.scale,
+    required this.saves,
     required this.romFolders,
     required this.leftPad,
     required this.bottomPad,
@@ -607,6 +601,7 @@ class _RailsTimeline extends StatelessWidget {
   final List<_GameSaves> groups;
   final String? selected;
   final double scale;
+  final SaveSyncProvider saves;
   final List<String> romFolders;
   final double leftPad;
   final double bottomPad;
@@ -619,7 +614,9 @@ class _RailsTimeline extends StatelessWidget {
     final m = _RailsMetrics(scale, MediaQuery.textScalerOf(context).scale(1));
     final focusedRow = _focusedRow();
     return Padding(
-      padding: EdgeInsets.only(bottom: bottomPad),
+      padding: EdgeInsets.only(
+        bottom: bottomPad + MediaQuery.paddingOf(context).bottom,
+      ),
       child: ShaderMask(
         blendMode: BlendMode.dstIn,
         shaderCallback: (rect) => const LinearGradient(
@@ -661,6 +658,7 @@ class _RailsTimeline extends StatelessWidget {
                         metrics: m,
                         selected: selected,
                         scale: scale,
+                        saves: saves,
                         onSelect: onSelect,
                         onOpen: onOpen,
                         onMenu: onMenu,
@@ -762,12 +760,14 @@ class _SnapshotRail extends StatelessWidget {
     required this.metrics,
     required this.selected,
     required this.scale,
+    required this.saves,
     required this.onSelect,
     required this.onOpen,
     required this.onMenu,
   });
 
   final _GameSaves group;
+  final SaveSyncProvider saves;
   final List<_GameSaves> groups;
   final _RailsMetrics metrics;
   final String? selected;
@@ -816,6 +816,7 @@ class _SnapshotRail extends StatelessWidget {
                     focused: _isFocused(i),
                     onSelect: () =>
                         onSelect(_slotKey(group.game.id, group.slots[i].id)),
+                    saves: saves,
                     onOpen: () => onOpen(group, group.slots[i]),
                     onMenu: () => onMenu(group, group.slots[i]),
                   ),
@@ -842,12 +843,14 @@ class _SnapshotCard extends StatelessWidget {
     required this.metrics,
     required this.scale,
     required this.focused,
+    required this.saves,
     required this.onSelect,
     required this.onOpen,
     required this.onMenu,
   });
 
   final _GameSaves group;
+  final SaveSyncProvider saves;
   final SaveSlot slot;
   final _RailsMetrics metrics;
   final double scale;
@@ -908,7 +911,12 @@ class _SnapshotCard extends StatelessWidget {
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          _SnapshotArt(systemId: group.game.system),
+                          _SnapshotArt(
+                            systemId: group.game.system,
+                            saves: saves,
+                            gameId: group.game.id,
+                            slot: slot.id,
+                          ),
                           if (_tag(slot).isNotEmpty)
                             Positioned(
                               left: metrics.tagInset,
@@ -1030,6 +1038,7 @@ class _VerticalTimeline extends StatelessWidget {
   const _VerticalTimeline({
     required this.groups,
     required this.selected,
+    required this.saves,
     required this.onSelect,
     required this.onOpen,
     required this.onMenu,
@@ -1037,6 +1046,7 @@ class _VerticalTimeline extends StatelessWidget {
 
   final List<_GameSaves> groups;
   final String? selected;
+  final SaveSyncProvider saves;
   final ValueChanged<String> onSelect;
   final void Function(_GameSaves, SaveSlot) onOpen;
   final void Function(_GameSaves, SaveSlot) onMenu;
@@ -1064,7 +1074,12 @@ class _VerticalTimeline extends StatelessWidget {
     final items = _flat;
     final rowHeight = rowHeightFor(MediaQuery.textScalerOf(context).scale(1));
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        0,
+        16,
+        24 + MediaQuery.paddingOf(context).bottom,
+      ),
       itemCount: items.length,
       itemBuilder: (context, i) {
         final item = items[i];
@@ -1076,6 +1091,7 @@ class _VerticalTimeline extends StatelessWidget {
           first: i == 0,
           last: i == items.length - 1,
           focused: focused,
+          saves: saves,
           onSelect: () => onSelect(key),
           onOpen: () => onOpen(item.group, item.slot),
           onMenu: () => onMenu(item.group, item.slot),
@@ -1098,6 +1114,7 @@ class _VerticalRow extends StatelessWidget {
     required this.first,
     required this.last,
     required this.focused,
+    required this.saves,
     required this.onSelect,
     required this.onOpen,
     required this.onMenu,
@@ -1108,6 +1125,7 @@ class _VerticalRow extends StatelessWidget {
   final bool first;
   final bool last;
   final bool focused;
+  final SaveSyncProvider saves;
   final VoidCallback onSelect;
   final VoidCallback onOpen;
   final VoidCallback onMenu;
@@ -1225,6 +1243,9 @@ class _VerticalRow extends StatelessWidget {
                                 children: [
                                   _SnapshotArt(
                                     systemId: item.group.game.system,
+                                    saves: saves,
+                                    gameId: item.group.game.id,
+                                    slot: slot.id,
                                   ),
                                   if (tag.isNotEmpty)
                                     Positioned(
@@ -1295,13 +1316,73 @@ class _VerticalRow extends StatelessWidget {
 
 /// The game's system-hue thumbnail: 45° bands at the design's two darker
 /// shades (`oklch(0.37 .07 H)` / `oklch(0.31 .07 H)`).
-class _SnapshotArt extends StatelessWidget {
-  const _SnapshotArt({required this.systemId});
+class _SnapshotArt extends StatefulWidget {
+  const _SnapshotArt({
+    required this.systemId,
+    required this.saves,
+    this.gameId,
+    this.slot,
+  });
+
   final String systemId;
+
+  /// The save provider the card's still is read from.
+  final SaveSyncProvider saves;
+
+  /// When both are given, the still saved with that slot is shown instead of
+  /// the striped placeholder.
+  final String? gameId;
+  final String? slot;
+
+  @override
+  State<_SnapshotArt> createState() => _SnapshotArtState();
+}
+
+class _SnapshotArtState extends State<_SnapshotArt> {
+  ui.Image? _still;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    final gameId = widget.gameId, slot = widget.slot;
+    if (gameId == null || slot == null) return;
+    try {
+      final png = await widget.saves.thumbnail(gameId, slot);
+      if (png == null || png.isEmpty) return;
+      final codec = await ui.instantiateImageCodec(png);
+      final frame = await codec.getNextFrame();
+      codec.dispose();
+      if (!mounted) {
+        frame.image.dispose();
+        return;
+      }
+      setState(() => _still = frame.image);
+    } catch (_) {
+      // No still for this slot: the placeholder is the design's fallback.
+    }
+  }
+
+  @override
+  void dispose() {
+    _still?.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final hue = _snapshotHues[systemId] ?? 250.0;
+    final still = _still;
+    if (still != null) {
+      return RawImage(
+        key: ValueKey('snapshot-still-${widget.slot}'),
+        image: still,
+        fit: BoxFit.cover,
+      );
+    }
+    final hue = _snapshotHues[widget.systemId] ?? 250.0;
     return CustomPaint(
       painter: _ThumbPainter(
         light: _oklch(0.37, 0.07, hue),

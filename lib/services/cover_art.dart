@@ -102,6 +102,24 @@ void invalidateCoverFile(String gameId) {
   coverRevision.value++;
 }
 
+/// Pins [png] as [gameId]'s cover, so the library shows the picture the game
+/// last had when the player comes back to it. Returns false when it could not
+/// be written; the caller's own screenshot is still saved.
+Future<bool> pinCover(String gameId, Uint8List png) async {
+  if (png.isEmpty || !isImageBytes(png)) return false;
+  try {
+    final folder = await Directory(
+      '${PlatformLocalDataDirProvider.path()}/art',
+    ).create(recursive: true);
+    final written = File('${folder.path}/$gameId.png');
+    await written.writeAsBytes(png, flush: true);
+    invalidateCoverFile(gameId);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Copies a cover the person chose into the pinned slot for [gameId].
 ///
 /// The file keeps its own container under the name the screenshot writer

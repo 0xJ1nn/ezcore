@@ -211,10 +211,9 @@ class _SearchOverlayState extends State<SearchOverlay>
     OrbitLayout layout, {
     bool showGrid = true,
   }) {
-    final railW = layout == OrbitLayout.phoneLandscape
-        ? Tokens.railShort
-        : Tokens.rail;
-    final left = railW + 48.0;
+    // The bar has no column of its own any more: the search starts at the
+    // page's own 48 px margin.
+    const left = 48.0;
     final right = 48.0;
     final availW = (c.maxWidth - left - right).clamp(360.0, double.infinity);
     final gridW = availW >= 1240

@@ -124,14 +124,84 @@ class PlayerController extends ChangeNotifier {
   int rotation = 0;
   bool _fastForward = false;
 
-  /// Fast-forward runs the native loop at [ffFrames] frames per tick, or asks
-  /// the timer path for that many frames per request.
+  /// The speeds the player offers side by side, as multiples of normal.
+  static const speeds = <int>[1, 2, 4];
+
+  /// The fast speed the hold/toggle bindings use: the last one chosen, so a
+  /// player who picked 2x gets 2x from the button too. A speed from Settings
+  /// that the row does not offer (8x) is kept as it is.
+  int _fastSpeed = 4;
+  int get fastSpeed => _fastSpeed;
+  set fastSpeed(int value) {
+    final speed = value.clamp(2, 8);
+    if (_fastSpeed == speed) return;
+    _fastSpeed = speed;
+    // A running fast-forward follows the new choice at once.
+    if (_fastForward) _applyFastForward();
+  }
+
+  /// The speed the session runs at: 1 normally, the chosen speed while
+  /// fast-forward is on.
+  int get speed => _fastForward ? _fastSpeed : 1;
+
+  /// The speed the core actually reached, in multiples of normal, measured
+  /// from the frames it ran over the time that passed. Fast-forward can only
+  /// skip frames it has time for, so a heavy core reaches less than asked.
+  /// Null while nothing has been measured.
+  double? _reached;
+  double? get reachedSpeed => _reached;
+
+  /// Test seam: sets the measured speed, which a test cannot get from real
+  /// frames under its fake clock.
+  @visibleForTesting
+  set reachedForTest(double? value) {
+    _reached = value;
+    _notify();
+  }
+  int _reachedBase = 0;
+  int _reachedAt = 0;
+
+  /// Frames the session has run, as the loop or the timer path last reported.
+  int _framesRun = 0;
+
+  /// Records how many frames the session has run, to measure the speed it
+  /// reaches. Called with the loop's or the timer path's frame count.
+  void noteFrames(int frames) {
+    _framesRun = frames;
+    if (!_fastForward) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final elapsed = now - _reachedAt;
+    if (elapsed < 1200) return;
+    final ran = frames - _reachedBase;
+    if (ran <= 0) return;
+    // Frames per second against the core's own rate: 2 means twice as fast.
+    final rate = ran * 1000 / elapsed;
+    _reached = (rate / _fps).clamp(0.0, _fastSpeed.toDouble());
+    _reachedBase = frames;
+    _reachedAt = now;
+    _notify();
+  }
+
+  /// Fast-forward runs the native loop at the chosen speed, or asks the timer
+  /// path for that many frames per request.
   bool get fastForward => _fastForward;
   set fastForward(bool value) {
     if (_fastForward == value) return;
     _fastForward = value;
-    if (value) _slowMotion = false;
-    if (_usingNativeLoop) _loop?.fastForward(value ? ffFrames : 1);
+    if (value) {
+      _slowMotion = false;
+      _reached = null;
+      _reachedBase = _framesRun;
+      _reachedAt = DateTime.now().millisecondsSinceEpoch;
+    } else {
+      _reached = null;
+    }
+    _applyFastForward();
+    _notify();
+  }
+
+  void _applyFastForward() {
+    if (_usingNativeLoop) _loop?.fastForward(_fastForward ? _fastSpeed : 1);
   }
 
   /// Slow motion runs the native loop at one frame every [slowDivisor] frame
@@ -157,8 +227,7 @@ class PlayerController extends ChangeNotifier {
   bool canSaveStates = true;
 
   /// Session-start audio/image pacing prefs (set by the player before `open`
-  /// returns frames): [muted] silences sound, [volume] is a 0-100 gain,
-  /// [ffFrames] is the frames-per-tick fast-forward speed (worker allows 1-8).
+  /// returns frames): [muted] silences sound, [volume] is a 0-100 gain.
   /// With the runtime loop these reach the device through `ezcore_loop_set_audio`
   /// instead of scaling PCM in Dart.
   bool get muted => _muted;
@@ -175,8 +244,6 @@ class PlayerController extends ChangeNotifier {
     _volume = clamped;
     _applyLoopAudio();
   }
-
-  int ffFrames = 4;
 
   bool _muted = false;
   int _volume = 80;
@@ -257,6 +324,9 @@ class PlayerController extends ChangeNotifier {
             // loop's statistics, never through a frame packet.
             rotation = stats.rotation;
             if (stats.fps > 0) _fps = stats.fps;
+            // The frames the loop has really run say what speed it reaches:
+            // a core too heavy for 4x shows the speed it kept up.
+            noteFrames(stats.framesRun);
             // The core asked the frontend to end the session (its main loop
             // returned, as ScummVM's does). Nothing more will render, so the
             // game screen closes the way leaving it does, keeping the save.
@@ -266,7 +336,7 @@ class PlayerController extends ChangeNotifier {
             }
             _notify();
           });
-          if (_fastForward) candidate.fastForward(ffFrames);
+          if (_fastForward) candidate.fastForward(_fastSpeed);
           if (_slowMotion) candidate.slowMotion(slowDivisor);
           _applyLoopAudio();
         } on Object {
@@ -372,7 +442,9 @@ class PlayerController extends ChangeNotifier {
   Future<void> _tick() async {
     final clock = Stopwatch()..start();
     try {
-      final packet = await worker.frame(count: fastForward ? ffFrames : 1);
+      final packet = await worker.frame(count: speed);
+      _framesRun += speed;
+      noteFrames(_framesRun);
       if (packet != null && !_closed && !paused) {
         final now = DateTime.now();
         final last = _lastFrameAt;
@@ -541,6 +613,24 @@ class PlayerController extends ChangeNotifier {
   Future<void> restore(SaveSyncProvider saves, String game, String slot) async {
     final bytes = await saves.download(game, slot);
     if (bytes == null) throw StateError('No state in this slot');
+    if (_usingNativeLoop) {
+      if (!_loop!.loadState(bytes)) throw StateError('Could not load the state');
+      return;
+    }
+    await worker.restore(bytes);
+  }
+
+  /// The running session's state as bytes, or null when the core has no save
+  /// states. Kept in the app, not written anywhere, so loading a snapshot can
+  /// be undone.
+  Future<Uint8List?> captureState() async {
+    if (!running || _closed) return null;
+    return _usingNativeLoop ? _loop!.saveState() : await worker.save();
+  }
+
+  /// Puts back bytes from [captureState].
+  Future<void> restoreState(Uint8List bytes) async {
+    if (!running || _closed) return;
     if (_usingNativeLoop) {
       if (!_loop!.loadState(bytes)) throw StateError('Could not load the state');
       return;
