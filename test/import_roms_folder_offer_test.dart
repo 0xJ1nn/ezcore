@@ -73,8 +73,10 @@ void main() {
 
   testWidgets('the player can put the folder elsewhere', (tester) async {
     late Directory docs;
+    late Directory elsewhere;
     await tester.runAsync(() async {
       docs = await Directory.systemTemp.createTemp('ezcore_docs_elsewhere');
+      elsewhere = await Directory.systemTemp.createTemp('ezcore_docs_new_base');
     });
     final state = await pump(tester, docs);
     expect(find.byKey(const Key('import-roms-folder-change')), findsNothing);
@@ -91,8 +93,29 @@ void main() {
       isTrue,
     );
 
+    // Picking another place re-opens the offer on it, and creating it puts
+    // the folder there.
+    ImportScreen.debugPickDirectory = () async => elsewhere.path;
+    addTearDown(() => ImportScreen.debugPickDirectory = null);
+    await tester.tap(find.byKey(const Key('roms-folder-change')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<Text>(find.byKey(const Key('roms-folder-path'))).data,
+      '${elsewhere.path}${Platform.pathSeparator}ezCORE ROMs',
+    );
+    await tester.tap(find.byKey(const Key('roms-folder-create')));
+    await tester.pumpAndSettle();
+    expect(
+      Directory('${elsewhere.path}${Platform.pathSeparator}ezCORE ROMs')
+          .existsSync(),
+      isTrue,
+    );
+
     await tester.pumpWidget(const SizedBox());
     state.dispose();
-    await tester.runAsync(() => docs.delete(recursive: true));
+    await tester.runAsync(() async {
+      await docs.delete(recursive: true);
+      await elsewhere.delete(recursive: true);
+    });
   });
 }

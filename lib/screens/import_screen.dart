@@ -53,6 +53,11 @@ class ImportScreen extends StatefulWidget {
   /// the home folder of the machine they run on does not decide the result.
   final List<String> Function() driveRoots;
 
+  /// Test seam: replaces the system folder picker, which no widget test can
+  /// answer. Production leaves it null and the real picker runs.
+  @visibleForTesting
+  static Future<String?> Function()? debugPickDirectory;
+
   @override
   State<ImportScreen> createState() => _ImportScreenState();
 }
@@ -584,12 +589,7 @@ class _ImportScreenState extends State<ImportScreen>
           _romsFolderCloud = AppState.cloudServiceFor(dir);
         });
       case 'change':
-        final dir = await getDirectoryPath();
-        if (dir == null || dir.isEmpty) return;
-        await state.chooseRomsFolderBase(dir);
-        await _refreshRomsFolderPath();
-        if (!mounted) return;
-        await _offerRomsFolder();
+        await _chooseRomsFolderBase();
       default:
         await state.declineEzcoreRomsFolder();
         if (mounted) setState(() {});
@@ -604,6 +604,18 @@ class _ImportScreenState extends State<ImportScreen>
       _romsFolderPath = planned;
       _romsFolderCloud = AppState.cloudServiceFor(planned);
     });
+  }
+
+  /// Picks a new base directory for the managed folder, then shows the offer
+  /// again with the new path.
+  Future<void> _chooseRomsFolderBase() async {
+    final pick = ImportScreen.debugPickDirectory ?? getDirectoryPath;
+    final dir = await pick();
+    if (dir == null || dir.isEmpty) return;
+    await state.chooseRomsFolderBase(dir);
+    await _refreshRomsFolderPath();
+    if (!mounted) return;
+    await _offerRomsFolder();
   }
 
   // ---------------------------------------------------------------------
