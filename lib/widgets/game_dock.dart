@@ -53,6 +53,8 @@ class GameDock extends StatelessWidget {
     this.showMore = true,
     this.showGlyph = true,
     this.detailsWithLabel = false,
+    this.compactActions = false,
+    this.showTitle = true,
   });
 
   final GameEntry game;
@@ -68,8 +70,10 @@ class GameDock extends StatelessWidget {
 
   /// Glyph chips follow the last input (§4.3); the library passes the current
   /// set, the defaults are the keyboard's.
-  final String glyphConfirm;
-  final String glyphDetails;
+  /// Null on a touch-only screen: a key chip appears only after a keyboard
+  /// was used (§4.3).
+  final String? glyphConfirm;
+  final String? glyphDetails;
 
   final bool showMeta;
   final bool showBadge;
@@ -92,6 +96,15 @@ class GameDock extends StatelessWidget {
   final bool showMore;
   final bool showGlyph;
   final bool detailsWithLabel;
+
+  /// A short phone: one line with the title, Resume and More only. The heart
+  /// and the system line move into the More sheet.
+  final bool compactActions;
+
+  /// Whether the one-line dock draws the game's title. False when the look
+  /// above already shows it in a large cover: the dock then gives the room to
+  /// Resume, which is announced with the title instead.
+  final bool showTitle;
 
   bool get _played => game.lastPlayedMs > 0;
 
@@ -140,7 +153,10 @@ class GameDock extends StatelessWidget {
           GameDockMode.mini => const EdgeInsets.fromLTRB(16, 0, 8, 0),
         };
     return Container(
-      height: height,
+      // A minimum, not a fixed height: at a large text size the dock grows
+      // with its content (the library above it shrinks) instead of
+      // overflowing. At the normal size nothing changes.
+      constraints: BoxConstraints(minHeight: height),
       padding: pad,
       // The glass surface from §3.5. A uniform ring keeps the radius legal;
       // the brighter top hairline is painted by the inner gradient.
@@ -190,8 +206,9 @@ class GameDock extends StatelessWidget {
                 const SizedBox(height: 5),
                 Text(
                   _miniMeta,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  // The mini dock is one short line; its fact wraps when the
+                  // text is large instead of being cut.
+                  maxLines: 4,
                   style: Tokens.body(
                     size: 12.5,
                     weight: FontWeight.w500,
@@ -215,7 +232,9 @@ class GameDock extends StatelessWidget {
           if (showMore) ...[
             const SizedBox(width: 8),
             _DockAction(
+              // A 38 px dot is drawn; the touch area is the 48 px minimum.
               size: 38,
+              minTouch: 48,
               tooltip: 'More options',
               semanticLabel: 'More options',
               onPressed: onMore,
@@ -235,7 +254,8 @@ class GameDock extends StatelessWidget {
       meta: _meta,
       status: _status,
       showMeta: showMeta,
-      showStatus: showStatus,
+      showStatus: showStatus && !compactActions,
+      showTitle: showTitle,
       showBadge: mode == GameDockMode.oneLine ? showBadgeOnOneLine : showBadge,
     );
     final heart = _DockAction(
@@ -282,7 +302,8 @@ class GameDock extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    _GlyphChip(glyphDetails, onPrimary: false),
+                    if (glyphDetails != null)
+                      _GlyphChip(glyphDetails!, onPrimary: false),
                     const SizedBox(width: 10),
                     const Icon(Symbols.info, size: 20, color: Tokens.text),
                     const SizedBox(width: 8),
@@ -303,8 +324,9 @@ class GameDock extends StatelessWidget {
           ],
         );
       case GameDockMode.oneLine:
-        final showHeart = showFavorite && width >= 470;
-        final detailsFit = detailsWithLabel || width >= 700;
+        final showHeart = showFavorite && !compactActions && width >= 470;
+        final detailsFit =
+            !compactActions && (detailsWithLabel || width >= 700);
         actions = Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -314,6 +336,7 @@ class GameDock extends StatelessWidget {
               glyph: showGlyph ? glyphConfirm : null,
               onPressed: onResume,
               size: buttonSize,
+              spokenGame: showTitle ? null : game.title,
             ),
             if (showDetails && detailsFit) ...[
               const SizedBox(width: 10),
@@ -399,6 +422,7 @@ class _Info extends StatelessWidget {
     required this.status,
     required this.showMeta,
     required this.showStatus,
+    this.showTitle = true,
     this.showBadge = false,
   });
 
@@ -408,14 +432,27 @@ class _Info extends StatelessWidget {
   final String status;
   final bool showMeta;
   final bool showStatus;
+  final bool showTitle;
   final bool showBadge;
+
+  /// The badge and meta line one short dock shows when the text is large:
+  /// the same facts, in one wrapping line instead of a fixed-width badge.
+  String get _compactMeta {
+    final year = game.year;
+    final parts = [
+      systemLabel(game.system),
+      if (year != null) '$year',
+      fileSizeLabel(game.fileSize),
+    ];
+    return parts.join(' · ');
+  }
 
   @override
   Widget build(BuildContext context) {
     final stacked = mode == GameDockMode.stacked;
     final oneLine = mode == GameDockMode.oneLine;
     final badge = Container(
-      height: stacked ? 24 : 26,
+      constraints: BoxConstraints(minHeight: stacked ? 24 : 26),
       padding: const EdgeInsets.symmetric(horizontal: Tokens.dockGap),
       decoration: BoxDecoration(
         color: Tokens.systemLabelBg,
@@ -424,13 +461,17 @@ class _Info extends StatelessWidget {
       ),
       child: Center(
         widthFactor: 1,
-        child: Text(
-          systemLabel(game.system).toUpperCase(),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Tokens.systemLabel.copyWith(
-            color: Tokens.systemLabelFg,
-            height: null,
+        // The badge is a fact, not a title: at a large text size it shrinks
+        // to fit instead of being cut.
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            systemLabel(game.system).toUpperCase(),
+            maxLines: 1,
+            style: Tokens.systemLabel.copyWith(
+              color: Tokens.systemLabelFg,
+              height: null,
+            ),
           ),
         ),
       ),
@@ -441,31 +482,40 @@ class _Info extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (showBadge && showMeta) ...[badge, const SizedBox(height: 8)],
-          Text(
-            game.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Tokens.display(
-              size: 24,
-              weight: FontWeight.w600,
-              ls: -0.02 * 24,
-              height: 1,
+          // The badge is a fixed 26 px band; when the text is large it is
+          // folded into the meta line below instead of being cut.
+          if (showBadge &&
+              showMeta &&
+              MediaQuery.textScalerOf(context).scale(14) <= 14) ...[
+            badge,
+            const SizedBox(height: 8),
+          ],
+          if (showTitle)
+            Text(
+              game.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Tokens.display(
+                size: 24,
+                weight: FontWeight.w600,
+                ls: -0.02 * 24,
+                height: 1,
+              ),
             ),
-          ),
           const SizedBox(height: 6),
           Text(
             showStatus
                 ? (showBadge
-                      ? (game.lastPlayedMs > 0
-                            ? 'Last played '
-                                  '${lastPlayedLabel(game.lastPlayedMs).toLowerCase()}'
-                            : 'Not played yet')
+                      ? '$_compactMeta · '
+                            '${game.lastPlayedMs > 0 ? lastPlayedLabel(game.lastPlayedMs).toLowerCase() : 'not played yet'}'
                       : '${systemLabel(game.system)} · '
                             '${game.lastPlayedMs > 0 ? lastPlayedLabel(game.lastPlayedMs).toLowerCase() : 'not played yet'}')
                 : (showMeta ? meta : ''),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+            // A fact line wraps rather than being cut; the dock grows. The
+            // narrow one-line dock has the least room, so it gets the most
+            // lines.
+            softWrap: true,
+            maxLines: stacked ? 3 : 4,
             style: Tokens.body(size: 14, color: Tokens.muted, height: null),
           ),
         ],
@@ -487,8 +537,8 @@ class _Info extends StatelessWidget {
                     game.lastPlayedMs > 0
                         ? lastPlayedLabel(game.lastPlayedMs).toLowerCase()
                         : 'Not played yet',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    // A fact, not a title: it wraps instead of being cut.
+                    maxLines: 2,
                     style: Tokens.body(
                       size: 13,
                       color: Tokens.muted,
@@ -498,12 +548,7 @@ class _Info extends StatelessWidget {
                 )
               else if (showMeta)
                 Flexible(
-                  child: Text(
-                    meta,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Tokens.dockMeta,
-                  ),
+                  child: Text(meta, maxLines: 2, style: Tokens.dockMeta),
                 ),
             ],
           ),
@@ -542,6 +587,7 @@ class _DockPrimary extends StatelessWidget {
     required this.onPressed,
     this.size = 56,
     this.expanded = false,
+    this.spokenGame,
   });
 
   final String label;
@@ -550,6 +596,10 @@ class _DockPrimary extends StatelessWidget {
   final double size;
   final bool expanded;
 
+  /// The game's title, added to the spoken label when the dock does not draw
+  /// it: a screen reader hears "Resume Lanterns of Vell".
+  final String? spokenGame;
+
   @override
   Widget build(BuildContext context) {
     return _DockAction(
@@ -557,7 +607,7 @@ class _DockPrimary extends StatelessWidget {
       primary: true,
       expanded: expanded,
       tooltip: label,
-      semanticLabel: label,
+      semanticLabel: spokenGame == null ? label : '$label $spokenGame',
       onPressed: onPressed,
       padding: EdgeInsets.symmetric(horizontal: size >= 56 ? 20 : 16),
       child: Row(
@@ -570,15 +620,21 @@ class _DockPrimary extends StatelessWidget {
           const Icon(Symbols.playArrow, size: 16, color: Colors.white, fill: 1),
           const SizedBox(width: 6),
           Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Tokens.body(
-                size: 17,
-                weight: FontWeight.w700,
-                color: Colors.white,
-                height: null,
+            // A button label is not body text: it stops growing at 1.3 so the
+            // button keeps its size and never overflows its dock row.
+            child: MediaQuery.withClampedTextScaling(
+              maxScaleFactor: 1.3,
+              child: Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: Tokens.body(
+                  size: 17,
+                  weight: FontWeight.w700,
+                  color: Colors.white,
+                  height: null,
+                ),
               ),
             ),
           ),
@@ -600,9 +656,13 @@ class _DockAction extends StatefulWidget {
     this.padding,
     this.tooltip,
     this.semanticLabel,
+    this.minTouch,
   });
 
   final double size;
+
+  /// The touch area around the drawn shape; the drawn size when null.
+  final double? minTouch;
   final VoidCallback onPressed;
   final Widget child;
   final bool primary;
@@ -653,10 +713,10 @@ class _DockActionState extends State<_DockAction> {
     final box = AnimatedContainer(
       duration: Tokens.fastDur,
       curve: Tokens.ease,
-      height: widget.size,
+      height: widget.minTouch ?? widget.size,
       constraints: widget.expanded
           ? const BoxConstraints(minWidth: 0)
-          : BoxConstraints(minWidth: widget.size),
+          : BoxConstraints(minWidth: widget.minTouch ?? widget.size),
       padding:
           widget.padding ??
           EdgeInsets.symmetric(horizontal: (widget.size - 22) / 2),

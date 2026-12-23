@@ -127,6 +127,8 @@ class MainFlutterWindow: NSWindow {
     let windowFrame = self.frame
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
+    // Below 480x360 the library has no layout left to give.
+    self.contentMinSize = NSSize(width: 480, height: 360)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 

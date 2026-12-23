@@ -1915,15 +1915,20 @@ class _TabButton extends StatelessWidget {
                 ),
                 const SizedBox(width: 14),
                 Expanded(
-                  child: Text(
-                    data.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Tokens.body(
-                      size: 16,
-                      weight: FontWeight.w600,
-                      height: 1,
-                      color: active ? Colors.white : Tokens.muted,
+                  // The tab row is 52 px: at a very large text size the name
+                  // shrinks to fit rather than being cut.
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      data.label,
+                      maxLines: 1,
+                      style: Tokens.body(
+                        size: 16,
+                        weight: FontWeight.w600,
+                        height: 1,
+                        color: active ? Colors.white : Tokens.muted,
+                      ),
                     ),
                   ),
                 ),

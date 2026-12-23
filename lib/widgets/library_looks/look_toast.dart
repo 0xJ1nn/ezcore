@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../../theme/symbols.dart';
 import '../../theme/tokens.dart';
+import '../orbit_toast.dart' show toastClearance;
 
 /// The small "Library look: Shelf" pill that confirms a look change (§8.1).
 ///
@@ -13,10 +14,13 @@ import '../../theme/tokens.dart';
 /// so it uses the design's 38 px pill instead of the app's 52 px one.
 void showLibraryLookToast(BuildContext context, String label) {
   final overlay = Overlay.of(context, rootOverlay: true);
+  // Above the bottom bar or dock, never on top of it.
+  final bottom = toastClearance(context);
   late final OverlayEntry entry;
   entry = OverlayEntry(
     builder: (_) => _LookToast(
       message: 'Library look: $label',
+      bottom: bottom,
       onDismissed: () {
         if (entry.mounted) entry.remove();
       },
@@ -26,9 +30,14 @@ void showLibraryLookToast(BuildContext context, String label) {
 }
 
 class _LookToast extends StatefulWidget {
-  const _LookToast({required this.message, required this.onDismissed});
+  const _LookToast({
+    required this.message,
+    required this.bottom,
+    required this.onDismissed,
+  });
 
   final String message;
+  final double bottom;
   final VoidCallback onDismissed;
 
   @override
@@ -68,7 +77,7 @@ class _LookToastState extends State<_LookToast>
     return Positioned(
       left: 0,
       right: 0,
-      bottom: 84,
+      bottom: widget.bottom,
       child: Center(
         child: FadeTransition(
           opacity: CurvedAnimation(parent: _controller, curve: Tokens.ease),
@@ -76,6 +85,8 @@ class _LookToastState extends State<_LookToast>
             height: 38,
             padding: const EdgeInsets.only(left: 14, right: 18),
             decoration: BoxDecoration(
+              // Opaque enough that the 13.5 px label keeps 4.5:1 over any
+              // content behind it (it sat at 2.9:1 on a cover).
               color: const Color(0xF20E1A24),
               borderRadius: BorderRadius.circular(19),
               border: Border.all(color: const Color(0xFF24384A)),

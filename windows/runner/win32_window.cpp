@@ -144,6 +144,10 @@ bool Win32Window::Create(const std::wstring& title,
     return false;
   }
 
+  // Below 480x360 the library has no layout left to give; the handle answers
+  // WM_GETMINMAXINFO with this floor, scaled for the monitor's DPI.
+  min_size_ = Size{480, 360};
+
   UpdateTheme(window);
 
   return OnCreate();
@@ -204,6 +208,17 @@ Win32Window::MessageHandler(HWND hwnd,
         MoveWindow(child_content_, rect.left, rect.top, rect.right - rect.left,
                    rect.bottom - rect.top, TRUE);
       }
+      return 0;
+    }
+
+    case WM_GETMINMAXINFO: {
+      // Stop the window before the UI runs out of layout (480x360 logical).
+      auto info = reinterpret_cast<MINMAXINFO*>(lparam);
+      const double scale = FlutterDesktopGetDpiForHWND(hwnd) / 96.0;
+      info->ptMinTrackSize.x =
+          static_cast<LONG>(min_size_.width * scale);
+      info->ptMinTrackSize.y =
+          static_cast<LONG>(min_size_.height * scale);
       return 0;
     }
 

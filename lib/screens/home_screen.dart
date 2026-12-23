@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -291,6 +289,18 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
+  /// The compact header's search button: opens the inline field, or closes
+  /// it and clears the query.
+  void _togglePhoneSearch() => setState(() {
+    _phoneSearchOpen = !_phoneSearchOpen;
+    if (!_phoneSearchOpen) {
+      _search.clear();
+      _searchFocus.unfocus();
+    } else {
+      _searchFocus.requestFocus();
+    }
+  });
+
   void _openImport() => Navigator.of(
     context,
   ).push(MaterialPageRoute(builder: (_) => ImportScreen(state: state)));
@@ -427,6 +437,9 @@ class _HomeScreenState extends State<HomeScreen> {
           : Orientation.portrait,
     );
     if (height < 300) return _LibraryShape.mini;
+    // A window shorter than a phone's content band has no room for a header
+    // and a full dock: it gets the miniature library, like 320x192.
+    if (height < 380 && screen.width < 560) return _LibraryShape.mini;
     // An unfolded foldable is a wide portrait window: the hinge splits list
     // from detail (Devices 1e). A taller tablet portrait keeps one pane.
     if (family == OrbitLayout.tabletPortrait &&
@@ -473,8 +486,10 @@ class _HomeScreenState extends State<HomeScreen> {
         focusNode: _screenFocus,
         autofocus: true,
         skipTraversal: true,
+        // The header's key names appear the moment a key is pressed, so the
+        // screen rebuilds with the input mode as well as the library.
         child: ListenableBuilder(
-          listenable: state,
+          listenable: Listenable.merge([state, InputMode.shared]),
           builder: (context, _) => Listener(
             // Right-click is the pointer's route to the same actions as X on
             // a pad, drawn as a menu at the pointer (Devices 4d).
@@ -555,6 +570,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final shape = _shape(MediaQuery.sizeOf(context), height);
     final visible = _visible();
     final selected = _selected(visible);
+    // A TV has no pointer: when its window is too short for the 3D shelf plus
+    // the header and dock, the shelf rows take its place rather than letting
+    // the dock cut the cover.
 
     // The unfolded foldable is its own two-pane layout, not a scaled phone
     // shelf: the grid stays put while the detail pane follows the selection.
@@ -578,46 +596,41 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
-    // Tablets keep the hub-style rows: the measured four looks are drawn for
-    // the desktop reference and the two phone device frames (§10).
+    // Every family draws the look the player picked: the same five looks
+    // exist on a phone, a tablet and a desktop (§8.1, §10). Shelf rows stay
+    // the tablet's reading of the default look only.
     final legacy =
         shape == _LibraryShape.tablet ||
         shape == _LibraryShape.tabletPortrait ||
         shape == _LibraryShape.phoneLandscape;
     final content = switch (look) {
-      LibraryLook.flow => _coverFlow(shape, visible, modifier),
-      LibraryLook.wall => legacy
-          ? _wall(shape, visible)
-          : WallLook(
-              actions: _lookActions(visible),
-              compact: compactLook,
-            ),
+      LibraryLook.flow => _coverFlow(shape, visible, modifier, height: height),
+      LibraryLook.wall =>
+        legacy
+            ? _wall(shape, visible)
+            : WallLook(actions: _lookActions(visible), compact: compactLook),
       LibraryLook.shelf =>
-        shape == _LibraryShape.tablet ||
-                shape == _LibraryShape.tabletPortrait
+        shape == _LibraryShape.tablet || shape == _LibraryShape.tabletPortrait
             ? _shelfRows(
                 visible,
                 showHeaders: shape != _LibraryShape.phoneLandscape,
-                continueAspect: shape == _LibraryShape.tabletPortrait ? 0.72 : 1.5,
+                continueAspect: shape == _LibraryShape.tabletPortrait
+                    ? 0.72
+                    : 1.5,
                 deviceFrame: true,
                 landscape: shape == _LibraryShape.tablet,
               )
-            : ShelfLook(
-                actions: _lookActions(visible),
-                compact: compactLook,
-              ),
-      LibraryLook.grid => legacy
-          ? _collectionPage(shape, visible)
-          : GridLook(
-              actions: _lookActions(visible),
-              compact: compactLook,
-            ),
-      LibraryLook.list => legacy
-          ? _collectionPage(shape, visible)
-          : ListLook(
-              actions: _lookActions(visible),
-              compact: compactLook,
-            ),
+            : ShelfLook(actions: _lookActions(visible), compact: compactLook),
+      // Grid and List always draw the look the player chose: their covers
+      // keep their shape and the page scrolls, on a tablet as on a phone.
+      LibraryLook.grid => GridLook(
+        actions: _lookActions(visible),
+        compact: compactLook,
+      ),
+      LibraryLook.list => ListLook(
+        actions: _lookActions(visible),
+        compact: compactLook,
+      ),
     };
 
     return _scaffold(
@@ -856,6 +869,15 @@ class _HomeScreenState extends State<HomeScreen> {
     };
   }
 
+  /// Whether the 3D shelf is drawn as a fan. A TV window too short for the
+  /// fan, the header and the dock draws the shelf rows instead, so the cover
+  /// is never cut by the dock.
+  bool _fanFits(_LibraryShape shape, double height) {
+    if (shape != _LibraryShape.desktop) return true;
+    if (!Layout.isTv(Layout.modifierOf(context))) return true;
+    return height >= 560;
+  }
+
   /// The shared frame: title/tools/chips, then the look, then the dock.
   Widget _scaffold({
     required _LibraryShape shape,
@@ -871,6 +893,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final handheld = Layout.isHandheld(modifier);
     final ultrawide = Layout.isUltrawide(modifier);
     final padFirst = tv || handheld;
+    final keyboard = InputMode.shared.keyboardUsed;
     final phone =
         shape == _LibraryShape.phonePortrait ||
         shape == _LibraryShape.phoneLandscape;
@@ -889,7 +912,10 @@ class _HomeScreenState extends State<HomeScreen> {
     // With 36 here the title lands at 88 and the shelf content at 236,
     // exactly as the 1440×900 reference.
     final top = mini ? 6.0 : (desktop ? 36.0 : 18.0);
-    final titleSize = mini
+    // A 320 px phone shares its one header row with three 48 px tools, so
+    // the title steps down one size there.
+    final tightPhone = phone && MediaQuery.sizeOf(context).width < 360;
+    final titleSize = mini || tightPhone
         ? 22.0
         : (phone ? Tokens.screenTitle * (28 / 44) : Tokens.screenTitle);
     // The short rhythm (tablet landscape) and the sideways phone drop the
@@ -902,6 +928,14 @@ class _HomeScreenState extends State<HomeScreen> {
         (_look == LibraryLook.grid || _look == LibraryLook.list);
     // A 10-foot, ultrawide or handheld window has no mouse to discover tools
     // with: the header stays at the title and count the device frames show.
+    // A sideways phone and a tablet keep one compact row of them (search and
+    // the look), because a thumb or a pointer is what uses those families.
+    final compactTools =
+        !padFirst &&
+        !ultrawide &&
+        (shape == _LibraryShape.phoneLandscape ||
+            shape == _LibraryShape.tablet ||
+            shape == _LibraryShape.tabletPortrait);
     final showChips =
         !mini &&
         !phoneFullScreen &&
@@ -914,19 +948,30 @@ class _HomeScreenState extends State<HomeScreen> {
         !padFirst &&
         !ultrawide &&
         (shape == _LibraryShape.desktop ||
-            shape == _LibraryShape.phonePortrait);
+            shape == _LibraryShape.phonePortrait ||
+            compactTools);
+    // A phone shorter than 620 px (and every other short family) has no
+    // room for a stacked dock under the cover: one line keeps the cover
+    // whole, with the heart and the system line moved into More.
+    final shortPhone =
+        shape == _LibraryShape.phonePortrait &&
+        MediaQuery.sizeOf(context).height < 700;
+    // The 3D shelf and Wall draw a big cover above the dock; Grid and List
+    // draw small ones, so there the dock is the only place a title appears.
+    final inlineCover =
+        _resolvedLook(shape) == LibraryLook.flow ||
+        _resolvedLook(shape) == LibraryLook.wall;
     final dockMode = tv
         ? GameDockMode.full
-        : handheld || ultrawide
+        : handheld || ultrawide || shortPhone
         ? GameDockMode.oneLine
         : switch (shape) {
-          _LibraryShape.desktop => GameDockMode.full,
-          _LibraryShape.phonePortrait => phoneFullScreen
-              ? GameDockMode.oneLine
-              : GameDockMode.stacked,
-          _LibraryShape.mini => GameDockMode.mini,
-          _ => GameDockMode.oneLine,
-        };
+            _LibraryShape.desktop => GameDockMode.full,
+            _LibraryShape.phonePortrait =>
+              phoneFullScreen ? GameDockMode.oneLine : GameDockMode.stacked,
+            _LibraryShape.mini => GameDockMode.mini,
+            _ => GameDockMode.oneLine,
+          };
     final bottomSpace = switch (shape) {
       _LibraryShape.phonePortrait => 14.0,
       _LibraryShape.phoneLandscape => 14.0,
@@ -963,8 +1008,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               const SizedBox(width: 12),
               LibraryLookSwitch(value: _look, onChanged: _setLook, height: 46),
-              const SizedBox(width: 12),
-              LibraryViewChip(key: _viewChipKey, onPressed: _openViewMenu),
             ],
           )
         : Row(
@@ -973,30 +1016,20 @@ class _HomeScreenState extends State<HomeScreen> {
               _RoundToolButton(
                 icon: _phoneSearchOpen ? Symbols.close : Symbols.search,
                 tooltip: _phoneSearchOpen ? 'Close search' : 'Search',
-                onPressed: () => setState(() {
-                  _phoneSearchOpen = !_phoneSearchOpen;
-                  if (!_phoneSearchOpen) {
-                    _search.clear();
-                    _searchFocus.unfocus();
-                  } else {
-                    _searchFocus.requestFocus();
-                  }
-                }),
+                onPressed: _togglePhoneSearch,
               ),
-              if (!phone) ...[
-                const SizedBox(width: 8),
-                LibraryLookSwitch(
-                  value: _look,
-                  onChanged: _setLook,
-                  height: 40,
-                  iconOnly: true,
-                ),
-              ],
+              // One look button on every compact family: a pill naming the
+              // current look, which opens the picker (design 4a). The five-way
+              // segmented switch is the desktop reference's control.
               const SizedBox(width: 8),
-              LibraryViewChip(
+              // The pill is the look control (design 4a); a second look
+              // button beside it would do the same thing twice. It carries
+              // the view key, so the title's long-press sort menu has an
+              // anchor when no V chip is drawn.
+              LookPill(
                 key: _viewChipKey,
+                value: _look,
                 onPressed: _openViewMenu,
-                size: 40,
               ),
             ],
           );
@@ -1006,26 +1039,108 @@ class _HomeScreenState extends State<HomeScreen> {
       children: [
         Padding(
           padding: EdgeInsets.fromLTRB(pad, top, pad, 0),
-          child: Row(
-            crossAxisAlignment: desktop
-                ? CrossAxisAlignment.start
-                : CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                // The phone look picker holds only the five looks (Devices
-                // 4b); sorting stays in the header through a long press on
-                // the title, so the header itself matches the design.
-                child: GestureDetector(
-                  onLongPress: phone ? _showSortMenu : null,
-                  child: title,
-                ),
-              ),
-              SizedBox(width: phone ? 6 : 16),
-              if (desktop)
-                Padding(padding: const EdgeInsets.only(top: 4), child: tools)
-              else
-                tools,
-            ],
+          child: LayoutBuilder(
+            builder: (context, row) {
+              // A narrow phone cannot fit the title and three controls on one
+              // line: the title keeps the row and the tools take the next one
+              // instead of squeezing the title into "L…". The width a title
+              // needs grows with the text scale.
+              final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+              final narrow = !desktop && row.maxWidth < 300 * scale;
+              // The tightest phone keeps title and tools on one row by
+              // drawing the look as its icon alone; anywhere wider the look
+              // keeps its name.
+              // Below a very large text size the three tools still fit one
+              // row; past it the title keeps the row alone.
+              final tight = narrow && phone && scale < 1.5;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    crossAxisAlignment: desktop
+                        ? CrossAxisAlignment.start
+                        : CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        // The phone look picker holds only the five looks
+                        // (Devices 4b); sorting stays in the header through a
+                        // long press on the title, so the header itself
+                        // matches the design.
+                        child: GestureDetector(
+                          // Sort lives in the look menu, opened by a long press
+                          // on the title; the menu is anchored on the view
+                          // control, or on the title itself when none is drawn.
+                          onLongPress: _showSortMenu,
+                          // On the tightest phone the title shares one row
+                          // with three 48 px tools: it stops growing before
+                          // it would push them off (never below 12 px).
+                          child: tight
+                              ? MediaQuery.withClampedTextScaling(
+                                  maxScaleFactor: 1.3,
+                                  child: title,
+                                )
+                              : title,
+                        ),
+                      ),
+                      SizedBox(width: phone ? 6 : 16),
+                      if (!narrow || tight)
+                        if (desktop)
+                          // The segmented switch is the look control; the V
+                          // chip beside it is only a key name, so it appears
+                          // once a keyboard has been used.
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                tools,
+                                if (keyboard) ...[
+                                  const SizedBox(width: 12),
+                                  LibraryViewChip(
+                                    key: _viewChipKey,
+                                    onPressed: _openViewMenu,
+                                  ),
+                                ],
+                              ],
+                            ),
+                          )
+                        else if (tight)
+                          // All three tools stay; only the look drops its name.
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _RoundToolButton(
+                                icon: _phoneSearchOpen
+                                    ? Symbols.close
+                                    : Symbols.search,
+                                tooltip: _phoneSearchOpen
+                                    ? 'Close search'
+                                    : 'Search',
+                                onPressed: _togglePhoneSearch,
+                              ),
+                              const SizedBox(width: 4),
+                              LookPill(
+                                value: _look,
+                                onPressed: _openViewMenu,
+                                iconOnly: true,
+                              ),
+                            ],
+                          )
+                        else
+                          tools,
+                    ],
+                  ),
+                  if (narrow && !tight && showTools)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: tools,
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
         ),
         if (!desktop && _phoneSearchOpen) ...[
@@ -1067,20 +1182,44 @@ class _HomeScreenState extends State<HomeScreen> {
               game: selected,
               mode: dockMode,
               height: shape == _LibraryShape.tabletPortrait ? 112 : null,
+              compactActions: shortPhone,
               showBadgeOnOneLine: shape == _LibraryShape.tabletPortrait,
               showGlyph: shape != _LibraryShape.tablet,
               detailsWithLabel: shape == _LibraryShape.tablet,
-              showMeta: !tv,
-              showFavorite: !tv && !handheld && !ultrawide &&
+              // A short phone's one-line dock carries the title and the actions
+              // only; the system and size lines live in More.
+              showMeta: !tv && !shortPhone,
+              showFavorite:
+                  !tv &&
+                  !handheld &&
+                  !ultrawide &&
                   shape != _LibraryShape.phoneLandscape &&
                   shape != _LibraryShape.tabletPortrait,
               showDetails: !handheld && !ultrawide,
-              showMore: !tv && !handheld && !ultrawide &&
+              showMore:
+                  !tv &&
+                  !handheld &&
+                  !ultrawide &&
                   !phoneFullScreen &&
                   shape != _LibraryShape.tablet &&
-                  shape != _LibraryShape.tabletPortrait,
-              glyphConfirm: padFirst ? 'A' : 'Enter',
-              glyphDetails: padFirst ? 'Y' : 'E',
+                  shape != _LibraryShape.tabletPortrait &&
+                  // On a short phone in Grid or List the title is what stays
+                  // and More steps aside (a long press on the card opens it).
+                  !(shortPhone && !inlineCover),
+              // A short phone's one-line dock keeps the title only where the
+              // look has no big cover above it; on the 3D shelf the cover
+              // already shows the title, so Resume takes the room instead.
+              showTitle: !shortPhone || !inlineCover,
+              glyphConfirm: padFirst
+                  ? 'A'
+                  : keyboard
+                  ? 'Enter'
+                  : null,
+              glyphDetails: padFirst
+                  ? 'Y'
+                  : keyboard
+                  ? 'E'
+                  : null,
               onResume: () => _play(selected),
               onDetails: () => _openDetail(selected),
               onFavorite: () => state.toggleFavorite(selected.id),
@@ -1133,9 +1272,10 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _openViewMenu() async {
     final size = MediaQuery.sizeOf(context);
     final layout = Layout.ofSize(size, MediaQuery.orientationOf(context));
-    if (layout == OrbitLayout.phonePortrait) {
-      // The picker holds only the five looks (Devices 4b). Sorting stays in
-      // the header's view control: a long press on the V chip opens it.
+    // On a phone (either way up) the looks open as the picker sheet with a
+    // miniature of each one (Devices 4a/4b); everywhere else a menu keeps the
+    // looks and the sorts together so every action stays reachable.
+    if (Layout.isPhone(layout)) {
       final look = await showLookPickerSheet(context, value: _look);
       if (!mounted || look == null) return;
       _setLook(look);
@@ -1181,7 +1321,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _showSortMenu() async {
-    final box = _viewChipKey.currentContext?.findRenderObject() as RenderBox?;
+    final box =
+        (_viewChipKey.currentContext ?? context).findRenderObject()
+            as RenderBox?;
     final overlay =
         Overlay.of(context).context.findRenderObject() as RenderBox?;
     if (box == null || overlay == null) return;
@@ -1288,16 +1430,14 @@ class _HomeScreenState extends State<HomeScreen> {
           shortcut: 'E',
         ),
         ContextMenuItem(
-          label: selected.favorite ? 'Remove from favorites' : 'Add to favorites',
+          label: selected.favorite
+              ? 'Remove from favorites'
+              : 'Add to favorites',
           icon: Symbols.favorite,
           value: 'favorite',
           shortcut: 'F',
         ),
-        ContextMenuItem(
-          label: 'Cheats',
-          icon: Symbols.bolt,
-          value: 'cheats',
-        ),
+        ContextMenuItem(label: 'Cheats', icon: Symbols.bolt, value: 'cheats'),
         ContextMenuItem(
           label: 'Show file',
           icon: Symbols.folderOpen,
@@ -1364,8 +1504,12 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _coverFlow(
     _LibraryShape shape,
     List<GameEntry> visible,
-    LayoutModifier modifier,
-  ) {
+    LayoutModifier modifier, {
+    double height = double.infinity,
+  }) {
+    if (!_fanFits(shape, height)) {
+      return _shelfRows(visible, showHeaders: true, continueAspect: 1.5);
+    }
     final phone =
         shape == _LibraryShape.phonePortrait ||
         shape == _LibraryShape.phoneLandscape;
@@ -1398,8 +1542,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 : const Size(270, 360);
           case _LibraryShape.phonePortrait:
             // Frame 1a: one wide featured cover with two neighbours peeking.
+            // The cover fits both the width and the height left above the
+            // dock, including its reflection (a 320x568 phone has little).
             final w = (c.maxWidth * 0.565).clamp(150.0, 250.0);
-            size = Size(w, w / 0.86);
+            final h = w / 0.86;
+            final room = c.maxHeight / 1.11;
+            final fit = room < h ? room : h;
+            size = Size(fit * 0.86, fit);
           case _LibraryShape.phoneLandscape:
             // Frame 1b: a short shelf, about 157×183 on an 844×390 window.
             final h = (c.maxHeight * 0.86).clamp(150.0, 184.0);
@@ -1458,7 +1607,12 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         );
-        if (shape != _LibraryShape.phonePortrait) return flow;
+        if (shape != _LibraryShape.phonePortrait) {
+          // The fan paints its outer neighbours past the content edges (the
+          // stack does not clip), which on a sideways phone puts covers over
+          // the rail. The content area is the bound (frame 1b).
+          return ClipRect(child: flow);
+        }
         // The dots belong directly under the front cover, not at the foot of
         // the content area: mirror the shelf's own vertical centring.
         final coverTop = (c.maxHeight - size.height * 1.11) / 2;
@@ -1686,186 +1840,6 @@ class _HomeScreenState extends State<HomeScreen> {
     ),
   );
 
-  /// Grid and List: the collection below Resume and Continue, with the same
-  /// sections and grouping the library has always had.
-  Widget _collectionPage(_LibraryShape shape, List<GameEntry> visible) {
-    final compact =
-        shape == _LibraryShape.phonePortrait ||
-        shape == _LibraryShape.phoneLandscape ||
-        shape == _LibraryShape.mini;
-    final pad = compact ? 20.0 : 44.0;
-    final everything = _filter == _allTab && _search.text.trim().isEmpty;
-    final last = everything ? lastPlayed(state.games) : null;
-    final recent = [
-      if (everything)
-        for (final g in state.games)
-          if (g.lastPlayedMs > 0 && g.id != last?.id) g,
-    ]..sort((a, b) => b.lastPlayedMs.compareTo(a.lastPlayedMs));
-
-    return CustomScrollView(
-      slivers: [
-        if (last != null)
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(pad, 4, pad, 0),
-            sliver: SliverToBoxAdapter(
-              child: _ResumeCard(
-                game: last,
-                state: state,
-                compact: compact,
-                short: shape == _LibraryShape.phoneLandscape,
-                onDetails: () => _openDetail(last),
-                onPlay: () => _play(last),
-              ),
-            ),
-          ),
-        if (recent.isNotEmpty) ...[
-          _sectionTitle('Continue playing', pad),
-          SliverToBoxAdapter(
-            child: SizedBox(
-              height: compact ? 200 : 236,
-              child: ListView.separated(
-                padding: EdgeInsets.symmetric(horizontal: pad),
-                scrollDirection: Axis.horizontal,
-                itemCount: recent.length.clamp(0, 12),
-                separatorBuilder: (_, _) => const SizedBox(width: 14),
-                itemBuilder: (context, i) => SizedBox(
-                  width: compact ? 116 : 140,
-                  child: _Tile(
-                    game: recent[i],
-                    footnote: lastPlayedLabel(recent[i].lastPlayedMs),
-                    contentPresent: contentPresentFor(
-                      recent[i],
-                      state.romFolders,
-                    ),
-                    onTap: () => _play(recent[i]),
-                    semanticsHint: 'Resume',
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-        if (last != null || recent.isNotEmpty)
-          _sectionTitle('All games', pad, key: const Key('library-all-games')),
-        if (_look == LibraryLook.list) ...[
-          if (_grouped)
-            for (final (i, group) in _bySystem(visible).indexed) ...[
-              _systemHeading(group, pad, first: i == 0),
-              _listSliver(group, pad, top: 0),
-            ]
-          else
-            _listSliver(visible, pad),
-        ] else if (_grouped)
-          for (final (i, group) in _bySystem(visible).indexed) ...[
-            _systemHeading(group, pad, first: i == 0),
-            _gridSliver(group, compact, pad, top: 0),
-          ]
-        else
-          _gridSliver(visible, compact, pad),
-        const SliverToBoxAdapter(child: SizedBox(height: 32)),
-      ],
-    );
-  }
-
-  bool get _grouped =>
-      _sort == _Sort.system &&
-      {for (final g in state.games) g.system}.length > 1;
-
-  List<List<GameEntry>> _bySystem(List<GameEntry> games) {
-    final out = <List<GameEntry>>[];
-    for (final g in games) {
-      if (out.isEmpty || out.last.first.system != g.system) out.add([]);
-      out.last.add(g);
-    }
-    return out;
-  }
-
-  Widget _listSliver(List<GameEntry> games, double pad, {double top = 12}) {
-    return SliverPadding(
-      padding: EdgeInsets.fromLTRB(pad, top, pad, 0),
-      sliver: SliverList.separated(
-        itemCount: games.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 8),
-        itemBuilder: (context, i) => _ListRow(
-          game: games[i],
-          selected: games[i].id == _selectedId,
-          contentPresent: contentPresentFor(games[i], state.romFolders),
-          onTap: () => _onShelfTap(games[i]),
-        ),
-      ),
-    );
-  }
-
-  Widget _gridSliver(
-    List<GameEntry> games,
-    bool compact,
-    double pad, {
-    double top = 12,
-  }) {
-    return SliverPadding(
-      padding: EdgeInsets.fromLTRB(pad, top, pad, 0),
-      sliver: SliverGrid.builder(
-        gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-          maxCrossAxisExtent: compact ? 130 : 160,
-          mainAxisSpacing: 18,
-          crossAxisSpacing: compact ? 12 : 18,
-          childAspectRatio: 0.60,
-        ),
-        itemCount: games.length,
-        itemBuilder: (context, i) => _Tile(
-          game: games[i],
-          footnote: shortSystemLabel(games[i].system),
-          contentPresent: contentPresentFor(games[i], state.romFolders),
-          onTap: () => _onShelfTap(games[i]),
-          semanticsHint: 'Open details',
-          selected: games[i].id == _selectedId,
-        ),
-      ),
-    );
-  }
-
-  Widget _systemHeading(
-    List<GameEntry> group,
-    double pad, {
-    required bool first,
-  }) {
-    final label = systemLabel(group.first.system);
-    final count = group.length == 1 ? '1 game' : '${group.length} games';
-    return SliverPadding(
-      padding: EdgeInsets.fromLTRB(pad, first ? 20 : 30, pad, 12),
-      sliver: SliverToBoxAdapter(
-        child: Semantics(
-          header: true,
-          label: '$label, $count',
-          excludeSemantics: true,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Tokens.display(size: 17, weight: FontWeight.w600),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Text(count, style: Tokens.body(size: 12, color: Tokens.muted)),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _sectionTitle(String text, double pad, {Key? key}) => SliverPadding(
-    padding: EdgeInsets.fromLTRB(pad, 28, pad, 12),
-    sliver: SliverToBoxAdapter(
-      child: Text(text, key: key, style: Tokens.sectionTitle),
-    ),
-  );
-
   /// Why nothing shows, and what to do about it.
   Widget _noMatch() => Align(
     alignment: Alignment.topLeft,
@@ -1883,7 +1857,6 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     ),
   );
-
 }
 
 /// Where you are on a short shelf: a small run of dots, the current one a
@@ -1989,16 +1962,23 @@ class _RoundToolButton extends StatelessWidget {
           child: InkWell(
             onTap: onPressed,
             customBorder: const CircleBorder(),
-            child: Container(
-              width: 40,
-              height: 40,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: const Color(0x8C060A11),
-                border: Border.all(color: const Color(0x2BFFFFFF)),
+            // The drawn circle is 40; the touch area is the 48 px minimum.
+            child: SizedBox(
+              width: 48,
+              height: 48,
+              child: Center(
+                child: Container(
+                  width: 40,
+                  height: 40,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: const Color(0x8C060A11),
+                    border: Border.all(color: const Color(0x2BFFFFFF)),
+                  ),
+                  child: Icon(icon, size: 20, color: Tokens.text),
+                ),
               ),
-              child: Icon(icon, size: 20, color: Tokens.text),
             ),
           ),
         ),
@@ -2119,306 +2099,6 @@ class _ShelfTile extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// One tap back into the game played last — on any core.
-class _ResumeCard extends StatelessWidget {
-  const _ResumeCard({
-    required this.game,
-    required this.state,
-    required this.compact,
-    required this.short,
-    required this.onDetails,
-    required this.onPlay,
-  });
-
-  final GameEntry game;
-  final AppState state;
-  final bool compact;
-  final bool short;
-  final VoidCallback onDetails;
-  final VoidCallback onPlay;
-
-  @override
-  Widget build(BuildContext context) {
-    final present = contentPresentFor(game, state.romFolders);
-    final cover = GameCover(
-      gameId: game.id,
-      title: balanceCoverTitle(game.title),
-      systemId: game.system,
-      year: game.year,
-      favorite: game.favorite,
-      width: compact || short ? 60 : 112,
-      height: compact || short ? 80 : 150,
-      contentPresent: present,
-    );
-    final info = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          'RESUME',
-          style: Tokens.body(
-            size: 12,
-            weight: FontWeight.w700,
-            ls: 1.2,
-            color: Tokens.systemLabelFg,
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          game.title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: Tokens.display(
-            size: compact || short ? 20 : 28,
-            weight: FontWeight.w600,
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          '${systemLabel(game.system)} · ${lastPlayedLabel(game.lastPlayedMs)}',
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: Tokens.body(size: 13, color: Tokens.muted),
-        ),
-      ],
-    );
-    final resume = OrbitPrimary(
-      label: 'Resume',
-      expanded: compact,
-      minHeight: compact ? 48 : 52,
-      onPressed: onPlay,
-    );
-    final details = OrbitSecondary(label: 'Details', onPressed: onDetails);
-
-    final content = compact
-        ? Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  cover,
-                  const SizedBox(width: 14),
-                  Expanded(child: info),
-                ],
-              ),
-              const SizedBox(height: 14),
-              resume,
-            ],
-          )
-        : Row(
-            children: [
-              cover,
-              const SizedBox(width: 20),
-              Expanded(child: info),
-              const SizedBox(width: 16),
-              details,
-              const SizedBox(width: 12),
-              resume,
-            ],
-          );
-    final radius = BorderRadius.circular(Tokens.dockPanelRadius);
-    return ClipRRect(
-      borderRadius: radius,
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: ImageFiltered(
-              imageFilter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
-              child: Transform.scale(
-                scale: 1.4,
-                child: GameCover(
-                  gameId: game.id,
-                  title: balanceCoverTitle(game.title),
-                  systemId: game.system,
-                  year: game.year,
-                  radius: 0,
-                  contentPresent: present,
-                ),
-              ),
-            ),
-          ),
-          const Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [Color(0xE6101B2B), Color(0x99101B2B)],
-                ),
-              ),
-            ),
-          ),
-          Container(
-            padding: EdgeInsets.all(compact || short ? 14 : 20),
-            decoration: BoxDecoration(
-              borderRadius: radius,
-              border: Border.all(color: Tokens.lineStrong),
-            ),
-            child: content,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// A game in a row or the grid: cover, title, one honest fact. Focusable,
-/// so a keyboard or controller can move between games.
-class _Tile extends StatelessWidget {
-  const _Tile({
-    required this.game,
-    required this.footnote,
-    required this.contentPresent,
-    required this.onTap,
-    required this.semanticsHint,
-    this.selected = false,
-  });
-
-  final GameEntry game;
-  final String footnote;
-  final bool contentPresent;
-  final VoidCallback onTap;
-  final String semanticsHint;
-  final bool selected;
-
-  @override
-  Widget build(BuildContext context) {
-    return FocusGlow(
-      onTap: onTap,
-      radius: Tokens.radiusCover,
-      semanticLabel: game.title,
-      semanticHint: semanticsHint,
-      child: Padding(
-        padding: const EdgeInsets.all(2),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  GameCover(
-                    gameId: game.id,
-                    title: balanceCoverTitle(game.title),
-                    systemId: game.system,
-                    year: game.year,
-                    favorite: game.favorite,
-                    contentPresent: contentPresent,
-                  ),
-                  if (selected)
-                    IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(
-                            Tokens.radiusCover,
-                          ),
-                          border: Border.all(color: Tokens.accent, width: 2),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              game.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Tokens.body(size: 13, weight: FontWeight.w600),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              footnote,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Tokens.body(size: 11, color: Tokens.muted),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// A game as one row: small cover, title, system and when it was played.
-class _ListRow extends StatelessWidget {
-  const _ListRow({
-    required this.game,
-    required this.selected,
-    required this.contentPresent,
-    required this.onTap,
-  });
-
-  final GameEntry game;
-  final bool selected;
-  final bool contentPresent;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return FocusGlow(
-      onTap: onTap,
-      lift: 1.005,
-      semanticLabel: game.title,
-      semanticHint: 'Open details',
-      child: Container(
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          color: selected ? const Color(0x14007BFF) : const Color(0x0CDDE6F4),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: selected ? const Color(0x80007BFF) : Tokens.line,
-          ),
-        ),
-        child: Row(
-          children: [
-            GameCover(
-              gameId: game.id,
-              title: balanceCoverTitle(game.title),
-              systemId: game.system,
-              year: game.year,
-              width: 38,
-              height: 50,
-              contentPresent: contentPresent,
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    game.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Tokens.body(size: 14, weight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    '${systemLabel(game.system)} · '
-                    '${game.lastPlayedMs > 0 ? lastPlayedLabel(game.lastPlayedMs) : 'Not played yet'}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Tokens.body(size: 12, color: Tokens.muted),
-                  ),
-                ],
-              ),
-            ),
-            if (game.favorite)
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 6),
-                child: Icon(
-                  Symbols.favorite,
-                  size: 16,
-                  color: Tokens.systemLabelFg,
-                  fill: 1,
-                ),
-              ),
-            const Icon(Symbols.chevronRight, color: Tokens.muted),
-          ],
-        ),
       ),
     );
   }
