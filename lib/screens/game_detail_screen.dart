@@ -801,6 +801,7 @@ List<Widget> _actionChildren(
         width: compactWidths ? 148 : null,
         height: compactWidths ? 44 : 52,
         fontSize: compactWidths ? 14 : 15,
+        hint: fromStartHint,
         onPressed: () => data.actions.play(false),
       ),
     _ActionButton(
@@ -936,6 +937,7 @@ class _PhonePortrait extends StatelessWidget {
                           icon: Symbols.restartAlt,
                           height: 56,
                           fontSize: 16,
+                          hint: fromStartHint,
                           onPressed: () => data.actions.play(false),
                         ),
                       ),
@@ -1032,6 +1034,11 @@ class _RoomTintPainter extends CustomPainter {
   @override
   bool shouldRepaint(_RoomTintPainter oldDelegate) => oldDelegate.tint != tint;
 }
+
+/// What "From start" means: the game begins again, and the autosave of where
+/// the player stopped is not touched, so Resume still finds it.
+const fromStartHint =
+    'The autosave stays: Resume still picks up where you left off';
 
 enum _BadgeMode { full, tablet, phone }
 
@@ -1429,6 +1436,7 @@ class _ActionRow extends StatelessWidget {
             width: fromStart,
             height: height,
             fontSize: fontSize,
+            hint: fromStartHint,
             onPressed: () => data.actions.play(false),
           ),
         _ActionButton(
@@ -1467,6 +1475,7 @@ class _ActionButton extends StatefulWidget {
     this.height = 56,
     this.glyph,
     this.fontSize = 16,
+    this.hint,
   });
 
   final String label;
@@ -1477,6 +1486,10 @@ class _ActionButton extends StatefulWidget {
   final double height;
   final String? glyph;
   final double fontSize;
+
+  /// A note on what the button does beyond its name, read by screen readers
+  /// and shown on hover.
+  final String? hint;
 
   @override
   State<_ActionButton> createState() => _ActionButtonState();
@@ -1506,63 +1519,70 @@ class _ActionButtonState extends State<_ActionButton> {
       child: Semantics(
         button: true,
         label: widget.label,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(Tokens.radiusPrimary),
-            onTap: widget.onPressed,
-            child: AnimatedContainer(
-              duration: Tokens.fastDur,
-              curve: Tokens.ease,
-              width: widget.width,
-              height: widget.height,
-              padding: EdgeInsets.symmetric(horizontal: actionPad),
-              decoration: decoration,
-              child: Row(
-                mainAxisSize: widget.width == null
-                    ? MainAxisSize.max
-                    : MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (widget.glyph != null) ...[
-                    Container(
-                      height: 20,
-                      constraints: const BoxConstraints(minWidth: 24),
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(10),
+        // A note says what a button does beyond its name: starting over
+        // leaves the autosave where it is.
+        hint: widget.hint,
+        child: Tooltip(
+          message: widget.hint ?? '',
+          // An empty message shows no tooltip at all.
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(Tokens.radiusPrimary),
+              onTap: widget.onPressed,
+              child: AnimatedContainer(
+                duration: Tokens.fastDur,
+                curve: Tokens.ease,
+                width: widget.width,
+                height: widget.height,
+                padding: EdgeInsets.symmetric(horizontal: actionPad),
+                decoration: decoration,
+                child: Row(
+                  mainAxisSize: widget.width == null
+                      ? MainAxisSize.max
+                      : MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (widget.glyph != null) ...[
+                      Container(
+                        height: 20,
+                        constraints: const BoxConstraints(minWidth: 24),
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          widget.glyph!,
+                          style: Tokens.display(
+                            size: 10.5,
+                            weight: FontWeight.w700,
+                            ls: 0,
+                            color: Colors.white,
+                            height: 1,
+                          ),
+                        ),
                       ),
+                      SizedBox(width: gap),
+                    ],
+                    Icon(widget.icon, size: 21, color: fg, fill: 1),
+                    SizedBox(width: gap),
+                    Flexible(
                       child: Text(
-                        widget.glyph!,
-                        style: Tokens.display(
-                          size: 10.5,
-                          weight: FontWeight.w700,
-                          ls: 0,
-                          color: Colors.white,
-                          height: 1,
+                        widget.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Tokens.body(
+                          size: widget.fontSize,
+                          weight: FontWeight.w600,
+                          color: fg,
+                          height: null,
                         ),
                       ),
                     ),
-                    SizedBox(width: gap),
                   ],
-                  Icon(widget.icon, size: 21, color: fg, fill: 1),
-                  SizedBox(width: gap),
-                  Flexible(
-                    child: Text(
-                      widget.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Tokens.body(
-                        size: widget.fontSize,
-                        weight: FontWeight.w600,
-                        color: fg,
-                        height: null,
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),

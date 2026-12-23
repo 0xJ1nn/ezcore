@@ -284,11 +284,38 @@ void main() {
     });
   }
 
+  testWidgets('an unknown fact is left out, never shown as a dash', (t) async {
+    // A game with no year, no size recorded and no playtime: the badges and
+    // the stats strip show only what is known.
+    await pump(t, slots: const [], size: const Size(1440, 900), fileSize: 0);
+    expect(find.textContaining('·'), findsNothing, reason: 'no empty join');
+    expect(find.text('PLAYED'), findsNothing);
+    expect(find.text('LAST PLAYED'), findsOneWidget);
+    expect(find.text('SNAPSHOTS'), findsOneWidget);
+    expect(find.text('CORE'), findsOneWidget);
+  });
+
+  testWidgets('Play from start says the autosave stays', (t) async {
+    await pump(t, slots: ['auto'], size: const Size(1440, 900));
+    final button = find.ancestor(
+      of: find.text('Play from start'),
+      matching: find.byType(Semantics),
+    );
+    expect(button, findsWidgets);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.hint == fromStartHint,
+      ),
+      findsOneWidget,
+    );
+    expect(fromStartHint, contains('autosave stays'));
+  });
+
   testWidgets('deleting a snapshot asks first', (t) async {
     final s = await pump(t, slots: ['slot0']);
     await t.longPress(find.byKey(const Key('snapshot-slot0')));
     await t.pumpAndSettle();
-    await t.tap(find.text('Delete snapshot'));
+    await t.tap(find.text('Delete'));
     await t.pumpAndSettle();
     expect(find.textContaining('cannot be undone'), findsOneWidget);
     await t.tap(find.text('Delete'));
