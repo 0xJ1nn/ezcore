@@ -141,6 +141,87 @@ void main() {
     });
   });
 
+  testWidgets('a drop during the scan is ignored, with no ring',
+      (tester) async {
+    final state = AppState.ephemeral();
+    late Directory folder;
+    late Directory other;
+    await tester.runAsync(() async {
+      folder = await Directory.systemTemp.createTemp('ezcore_drop_busy');
+      other = await Directory.systemTemp.createTemp('ezcore_drop_busy2');
+      await writeRom(folder, 'paper-lunar');
+      await writeRom(other, 'ember-circuit');
+      await state.load();
+      installGba(state);
+    });
+    await pumpImport(tester, state);
+
+    await drop(tester, [folder.path]);
+    await tester.pump();
+    expect(find.text('Looking for games…'), findsOneWidget);
+
+    // A second drop while the first scan runs must not start beside it.
+    await send('entered', [200.0, 200.0]);
+    await tester.pump();
+    expect(find.byKey(const Key('import-drop-overlay')), findsNothing);
+    await send('performOperation', [other.path]);
+    await tester.pump();
+
+    await settleScan(tester);
+    // One scan's worth: the dropped folder of the first drop, not both.
+    expect(find.text('Paper Lunar'), findsOneWidget);
+    expect(find.text('Ember Circuit'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    state.dispose();
+    await tester.runAsync(() async {
+      await folder.delete(recursive: true);
+      await other.delete(recursive: true);
+    });
+  });
+
+  testWidgets('a drop on Review adds the files to the list', (tester) async {
+    final state = AppState.ephemeral();
+    late Directory folder;
+    late Directory other;
+    await tester.runAsync(() async {
+      folder = await Directory.systemTemp.createTemp('ezcore_drop_review');
+      other = await Directory.systemTemp.createTemp('ezcore_drop_review2');
+      await writeRom(folder, 'paper-lunar');
+      await writeRom(other, 'ember-circuit');
+      await state.load();
+      installGba(state);
+    });
+    await pumpImport(tester, state);
+
+    await drop(tester, [folder.path]);
+    await settleScan(tester);
+    expect(find.text('Paper Lunar'), findsOneWidget);
+    expect(find.text('Add 1 game'), findsOneWidget);
+
+    // The review is not thrown away: the new file joins the list.
+    await drop(tester, [other.path]);
+    for (var i = 0; i < 250; i++) {
+      if (find.text('Ember Circuit').evaluate().isNotEmpty) break;
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('Here’s what I found'), findsOneWidget);
+    expect(find.text('Paper Lunar'), findsOneWidget);
+    expect(find.text('Ember Circuit'), findsOneWidget);
+    expect(find.text('Add 2 games'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    state.dispose();
+    await tester.runAsync(() async {
+      await folder.delete(recursive: true);
+      await other.delete(recursive: true);
+    });
+  });
+
   test('the desktop platforms are the ones with a drop channel', () {
     // Phones have no window to drop onto; the plugin is desktop-only here.
     expect(

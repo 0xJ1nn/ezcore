@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import '../services/content_importer.dart';
 import '../services/game_titles.dart';
 import '../services/hash_verifier.dart';
+import '../services/live_batch.dart';
 import '../services/scoped_files.dart';
 import '../services/system_labels.dart';
 import '../state/app_state.dart';
@@ -145,6 +146,14 @@ class _ImportScreenState extends State<ImportScreen>
   /// A drag carrying files is over the window right now.
   bool _dragOver = false;
 
+  /// The library's titles by content hash and by file path, as they were when
+  /// the current scan started.
+  Map<String, String> _libraryByHash = const {};
+  Map<String, String> _libraryByPath = const {};
+
+  /// How often the scan's counter and log may repaint while files arrive.
+  static const _liveInterval = Duration(milliseconds: 100);
+
   /// The source card showing the focus halo. One at a time, like every
   /// other surface in the shell.
   int _focusedSource = 0;
@@ -229,15 +238,47 @@ class _ImportScreenState extends State<ImportScreen>
   /// scans in place and a file is imported, exactly as if they had been
   /// picked; empty drops (a drag of text, or a failed portal hand-off) are
   /// ignored rather than scanning nothing.
+  ///
+  /// While a scan runs the drop is ignored (a second scan beside the first
+  /// would fight it for the same counters), and on Review the new files join
+  /// the list being reviewed instead of replacing it.
   Future<void> _onDrop(DropDoneDetails details) async {
     if (!mounted) return;
     setState(() => _dragOver = false);
+    if (busy) return;
     final paths = [
       for (final item in details.files)
         if (item.path.trim().isNotEmpty) item.path,
     ];
     if (paths.isEmpty) return;
-    await _startScan(paths);
+    if (_step == _Step.review) {
+      await _addToReview(paths);
+    } else {
+      await _startScan(paths);
+    }
+  }
+
+  /// Scans [paths] and appends what they add to the Review already on screen,
+  /// keeping its order (ready, duplicate, needs a system).
+  Future<void> _addToReview(List<String> paths) async {
+    final generation = ++_generation;
+    setState(() => busy = true);
+    List<ImportResult> scanned;
+    try {
+      scanned = await _runScan(paths);
+    } catch (e) {
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        busy = false;
+        error = e.toString();
+      });
+      return;
+    }
+    if (!mounted || generation != _generation) return;
+    setState(() {
+      busy = false;
+      results = [...results, ...scanned];
+    });
   }
 
   // ---------------------------------------------------------------------
@@ -256,6 +297,8 @@ class _ImportScreenState extends State<ImportScreen>
       return;
     }
     final generation = ++_generation;
+    // One index of the library for every row this scan will show.
+    _indexLibrary();
     final normalized = fixture != null
         ? inputs
         : [
@@ -331,43 +374,57 @@ class _ImportScreenState extends State<ImportScreen>
       toScan = await state.copyGamesIntoRomsFolder(inputs);
     }
     // The screen's counter and log follow the scan as it runs; the scan
-    // itself is the only source of these rows, so nothing is invented.
-    void live(ImportResult r) {
-      if (!mounted) return;
-      setState(() => _live = [..._live, r]);
-    }
-
-    for (final input in toScan) {
-      if (await File(input).exists()) {
-        final one = await importer.importFile(
-          File(input).absolute.path,
-          knownShas: known,
-          catalog: catalog,
-          knownTitles: knownTitles,
-        );
-        scanned.add(one);
-        live(one);
-      } else if (await Directory(input).exists()) {
-        final scan = await importer.scanDirectory(
-          Directory(input).absolute.path,
-          knownShas: known,
-          catalog: catalog,
-          knownTitles: knownTitles,
-          onResult: live,
-        );
-        if (scan.manifestError != null) throw StateError(scan.manifestError!);
-        scanned.addAll(scan.results);
-      } else {
-        throw StateError('Directory does not exist: $input');
-      }
-    }
-    // Stable order regardless of how the filesystem listed the directory.
-    scanned.sort(
-      (a, b) => a.filePath
-          .toLowerCase()
-          .compareTo(b.filePath.toLowerCase()),
+    // itself is the only source of these rows, so nothing is invented. One
+    // append into one list, delivered at most once per [_liveInterval]: a
+    // folder of thousands of files would otherwise rebuild once per file.
+    final liveBatch = LiveBatch<ImportResult>(
+      interval: _liveInterval,
+      onFlush: (rows) {
+        if (mounted) setState(() => _live = rows);
+      },
     );
-    return scanned;
+
+    void live(ImportResult r) => liveBatch.add(r);
+
+    try {
+      for (final input in toScan) {
+        if (await File(input).exists()) {
+          final one = await importer.importFile(
+            File(input).absolute.path,
+            knownShas: known,
+            catalog: catalog,
+            knownTitles: knownTitles,
+          );
+          scanned.add(one);
+          live(one);
+        } else if (await Directory(input).exists()) {
+          final scan = await importer.scanDirectory(
+            Directory(input).absolute.path,
+            knownShas: known,
+            catalog: catalog,
+            knownTitles: knownTitles,
+            onResult: live,
+          );
+          if (scan.manifestError != null) {
+            throw StateError(scan.manifestError!);
+          }
+          scanned.addAll(scan.results);
+        } else {
+          throw StateError('Directory does not exist: $input');
+        }
+      }
+      // Stable order regardless of how the filesystem listed the directory.
+      scanned.sort(
+        (a, b) => a.filePath
+            .toLowerCase()
+            .compareTo(b.filePath.toLowerCase()),
+      );
+      return scanned;
+    } finally {
+      // The counter shows every file the scan saw, even the last few inside
+      // one interval.
+      liveBatch.close();
+    }
   }
 
   void _onProgressStatus(AnimationStatus status) {
@@ -698,17 +755,30 @@ class _ImportScreenState extends State<ImportScreen>
   /// content hash, or by file when the hash is not known), else the cleaned
   /// file name, and the cartridge header only when the file name says
   /// nothing. The same order the importer uses when it stores a title.
+  ///
+  /// The lookup maps are built once per scan ([_indexLibrary]), not walked
+  /// per row on every build: Review of a big folder draws thousands of rows.
   String _titleOf(ImportResult r) {
-    final path = r.filePath;
     final sha = r.game?.sha1 ?? '';
-    for (final g in state.games) {
-      if (sha.isNotEmpty && g.sha1 == sha) return g.title;
-      if (g.filePath == path) return g.title;
-    }
+    final byHash = sha.isEmpty ? null : _libraryByHash[sha];
+    if (byHash != null) return byHash;
+    final byPath = _libraryByPath[r.filePath];
+    if (byPath != null) return byPath;
     return gameTitle(
-      filePath: path,
+      filePath: r.filePath,
       headerTitle: r.game?.headerTitle ?? '',
     );
+  }
+
+  /// Fills the two title maps from the library as it is when the scan starts.
+  void _indexLibrary() {
+    _libraryByHash = {};
+    _libraryByPath = {};
+    for (final g in state.games) {
+      if (g.title.trim().isEmpty) continue;
+      if (g.sha1.isNotEmpty) _libraryByHash[g.sha1] = g.title;
+      _libraryByPath[g.filePath] = g.title;
+    }
   }
 
   // ---------------------------------------------------------------------
@@ -754,7 +824,9 @@ class _ImportScreenState extends State<ImportScreen>
         },
         child: _DropArea(
           enabled: ImportScreen.supportsDrop,
-          active: _dragOver,
+          // A scan already running has no room for a second one, so the
+          // ring would promise a drop that is then ignored.
+          active: _dragOver && !busy,
           onEnter: () => setState(() => _dragOver = true),
           onLeave: () => setState(() => _dragOver = false),
           onDrop: _onDrop,
