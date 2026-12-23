@@ -10,6 +10,7 @@ import '../services/gamepad.dart';
 import '../state/app_state.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
+import '../widgets/tv_text.dart';
 import '../widgets/collection_view.dart' show libraryViewKey;
 import '../widgets/library_header.dart' show LibraryLook;
 import '../widgets/onboarding_look_picker.dart';
@@ -102,7 +103,41 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         !MediaQuery.disableAnimationsOf(context);
 
     if (wide) {
-      return Scaffold(
+      return TvTextFloor(
+        child: Scaffold(
+          backgroundColor: Tokens.bg,
+          body: Stack(
+            fit: StackFit.expand,
+            children: [
+              const RepaintBoundary(
+                child: CustomPaint(painter: _FirstRunBackdrop()),
+              ),
+              LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight,
+                    ),
+                    child: Center(child: _centredContent(true, motion)),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 64,
+                child: Center(
+                  child: _StepDots(index: _step, count: _stepCount),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return TvTextFloor(
+      child: Scaffold(
         backgroundColor: Tokens.bg,
         body: Stack(
           fit: StackFit.expand,
@@ -110,43 +145,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             const RepaintBoundary(
               child: CustomPaint(painter: _FirstRunBackdrop()),
             ),
-            LayoutBuilder(
-              builder: (context, constraints) => SingleChildScrollView(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                  child: Center(child: _centredContent(true, motion)),
-                ),
-              ),
-            ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 64,
-              child: Center(
-                child: _StepDots(index: _step, count: _stepCount),
-              ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: _content(false, motion)),
+                _phoneFooter(),
+              ],
             ),
           ],
         ),
-      );
-    }
-
-    return Scaffold(
-      backgroundColor: Tokens.bg,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          const RepaintBoundary(
-            child: CustomPaint(painter: _FirstRunBackdrop()),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: _content(false, motion)),
-              _phoneFooter(),
-            ],
-          ),
-        ],
       ),
     );
   }

@@ -21,10 +21,12 @@ import '../support/tips_sheet.dart';
 import '../services/pad_mapping.dart';
 import '../services/ui_sounds.dart';
 import '../state/app_state.dart';
+import '../state/input_mode.dart';
 import '../theme/accessibility.dart';
 import '../theme/layout.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
+import '../widgets/tv_text.dart';
 import '../update/update_checker.dart';
 import '../update/update_service.dart';
 import '../version.dart';
@@ -425,7 +427,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         return AccessibilityScope(
           reducedMotion: _motionPreference,
           textScale: _textScale,
-          child: _content(context),
+          child: TvTextFloor(child: _content(context)),
         );
       },
     );
@@ -699,6 +701,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   // ---- Row stacks --------------------------------------------------------
 
+  /// How the library look is switched from the library, in the words of the
+  /// input the person is using.
+  String _lookSwitchHint() {
+    final mode = InputMode.shared;
+    return switch (mode.lastSource) {
+      OrbitInputSource.pad =>
+        'The ${mode.glyph(OrbitAction.changeLook)} '
+            'button',
+      OrbitInputSource.pointer => 'The look switcher',
+      OrbitInputSource.keyboard =>
+        'The ${mode.glyph(OrbitAction.changeLook)} '
+            'key',
+    };
+  }
+
   Widget _rowStack(String forTab, bool reduceMotion, {bool compact = false}) {
     final rows = <Widget>[];
     void add(Widget row) {
@@ -723,8 +740,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           label: 'Library look',
           description: compact
               ? 'Same games, five ways to browse.'
-              : '3D shelf, shelf rows, curved wall, grid or list. The V '
-                    'button switches it from the library too.',
+              // Name the control of the input in use: "V" on a keyboard,
+              // the View button on a pad, nothing to press on touch.
+              : '3D shelf, shelf rows, curved wall, grid or list. '
+                    '${_lookSwitchHint()} switches it from the library too.',
           trailing: _ValuePill(value: _lookLabel),
           onTap: _cycleLook,
         );
@@ -866,20 +885,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       case 'Controls':
         add(_remapRow('ctl.a', 'Confirm', input: 'a'));
         add(_remapRow('ctl.b', 'Back', input: 'b'));
-        add(
-          _remapRow(
-            'ctl.qs',
-            'Quick save',
-            hostKey: _quickSaveKey,
-          ),
-        );
-        add(
-          _remapRow(
-            'ctl.ff',
-            'Fast-forward',
-            hostKey: _fastForwardKey,
-          ),
-        );
+        add(_remapRow('ctl.qs', 'Quick save', hostKey: _quickSaveKey));
+        add(_remapRow('ctl.ff', 'Fast-forward', hostKey: _fastForwardKey));
         // The phone design puts the touch overlay before haptics, because it
         // is the row a phone player changes most often.
         if (Layout.of(context) == OrbitLayout.phonePortrait) {
@@ -909,8 +916,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 reduceMotion: reduceMotion,
                 onChanged: (v) => _toggleSetting('hideTouchWithPad', v),
               ),
-              onTap: () =>
-                  _toggleSetting('hideTouchWithPad', !_pref('hideTouchWithPad', true)),
+              onTap: () => _toggleSetting(
+                'hideTouchWithPad',
+                !_pref('hideTouchWithPad', true),
+              ),
             ),
           );
         }
@@ -1230,12 +1239,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Widget _remapRow(
-    String id,
-    String label, {
-    String? input,
-    String? hostKey,
-  }) {
+  Widget _remapRow(String id, String label, {String? input, String? hostKey}) {
     final listening = _listening == id;
     final button = hostKey == null
         ? _padMap.buttonFor(input!)

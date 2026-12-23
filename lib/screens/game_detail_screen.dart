@@ -16,6 +16,7 @@ import '../theme/layout.dart';
 import '../theme/symbols.dart';
 import '../theme/system_hues.dart';
 import '../theme/tokens.dart';
+import '../widgets/tv_text.dart';
 import '../widgets/orbit_chrome.dart';
 import '../widgets/orbit_cover.dart';
 import '../widgets/orbit_dialog.dart';
@@ -269,112 +270,114 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: state,
-      builder: (context, _) {
-        final game = state.games
-            .where((g) => g.id == widget.gameId)
-            .firstOrNull;
-        if (game == null) return const Scaffold(backgroundColor: Tokens.bg);
-        final media = MediaQuery.of(context);
-        final layout = Layout.ofSize(media.size, media.orientation);
-        // The design shows the OS bar, backdrop and hint row on the full
-        // desktop composition only; the tablet and phone frames carry just
-        // the page content.
-        final desktopChrome =
-            layout == OrbitLayout.desktop && media.size.width >= 1360;
-        return Scaffold(
-          backgroundColor: desktopChrome ? Colors.transparent : Tokens.bg,
-          body: Stack(
-            fit: StackFit.expand,
-            children: [
-              // The same backdrop Library sits inside. Motion is static
-              // here: it is a still scene behind a page, not its own loop.
-              if (desktopChrome) const Ambient(motion: false),
-              _RoomTint(system: game.system),
-              LayoutBuilder(
-                builder: (context, c) {
-                  return FutureBuilder<List<SaveSlot>>(
-                    future: _saves,
-                    builder: (context, snap) {
-                      final saves = snap.data ?? const <SaveSlot>[];
-                      final cores = state.registry.compatibleCores(
-                        game.extension,
-                      );
-                      final cheatsOn = state
-                          .cheatsFor(game.id)
-                          .where((c) => c.enabled)
-                          .length;
-                      final data = _DetailData(
-                        game: game,
-                        saves: saves,
-                        cheatsOn: cheatsOn,
-                        core: _coreFor(game, cores),
-                        canChangeCore: cores.length > 1,
-                        playtime: playtimeLabel(state, game.id),
-                        actions: _DetailActions(
-                          back: _back,
-                          play: (resume) => _play(game, resume: resume),
-                          playSlot: (id) => _play(game, slot: id),
-                          cheats: () => _openCheats(game),
-                          favourite: () => state.toggleFavorite(game.id),
-                          core: cores.length > 1
-                              ? () => _chooseCore(game, cores)
-                              : null,
-                          snapshotMenu: _snapshotMenu,
-                        ),
-                      );
-                      final content = _content(
-                        data,
-                        layout,
-                        c.maxWidth,
-                        c.maxHeight,
-                        media.padding,
-                      );
-                      return Semantics(
-                        // The whole page answers a long press with the
-                        // game's options; without a label the gesture is
-                        // invisible to a screen reader.
-                        label: '${game.title} options',
-                        onLongPress: () => _gameMenu(game, cores),
-                        child: GestureDetector(
-                          // The Semantics above already names this gesture;
-                          // a second, unlabelled node from the detector would
-                          // only repeat the actions without the name.
-                          excludeFromSemantics: true,
-                          behavior: HitTestBehavior.translucent,
+    return TvTextFloor(
+      child: ListenableBuilder(
+        listenable: state,
+        builder: (context, _) {
+          final game = state.games
+              .where((g) => g.id == widget.gameId)
+              .firstOrNull;
+          if (game == null) return const Scaffold(backgroundColor: Tokens.bg);
+          final media = MediaQuery.of(context);
+          final layout = Layout.ofSize(media.size, media.orientation);
+          // The design shows the OS bar, backdrop and hint row on the full
+          // desktop composition only; the tablet and phone frames carry just
+          // the page content.
+          final desktopChrome =
+              layout == OrbitLayout.desktop && media.size.width >= 1360;
+          return Scaffold(
+            backgroundColor: desktopChrome ? Colors.transparent : Tokens.bg,
+            body: Stack(
+              fit: StackFit.expand,
+              children: [
+                // The same backdrop Library sits inside. Motion is static
+                // here: it is a still scene behind a page, not its own loop.
+                if (desktopChrome) const Ambient(motion: false),
+                _RoomTint(system: game.system),
+                LayoutBuilder(
+                  builder: (context, c) {
+                    return FutureBuilder<List<SaveSlot>>(
+                      future: _saves,
+                      builder: (context, snap) {
+                        final saves = snap.data ?? const <SaveSlot>[];
+                        final cores = state.registry.compatibleCores(
+                          game.extension,
+                        );
+                        final cheatsOn = state
+                            .cheatsFor(game.id)
+                            .where((c) => c.enabled)
+                            .length;
+                        final data = _DetailData(
+                          game: game,
+                          saves: saves,
+                          cheatsOn: cheatsOn,
+                          core: _coreFor(game, cores),
+                          canChangeCore: cores.length > 1,
+                          playtime: playtimeLabel(state, game.id),
+                          actions: _DetailActions(
+                            back: _back,
+                            play: (resume) => _play(game, resume: resume),
+                            playSlot: (id) => _play(game, slot: id),
+                            cheats: () => _openCheats(game),
+                            favourite: () => state.toggleFavorite(game.id),
+                            core: cores.length > 1
+                                ? () => _chooseCore(game, cores)
+                                : null,
+                            snapshotMenu: _snapshotMenu,
+                          ),
+                        );
+                        final content = _content(
+                          data,
+                          layout,
+                          c.maxWidth,
+                          c.maxHeight,
+                          media.padding,
+                        );
+                        return Semantics(
+                          // The whole page answers a long press with the
+                          // game's options; without a label the gesture is
+                          // invisible to a screen reader.
+                          label: '${game.title} options',
                           onLongPress: () => _gameMenu(game, cores),
-                          onSecondaryTap: () => _gameMenu(game, cores),
-                          child: content,
-                        ),
-                      );
-                    },
-                  );
-                },
-              ),
-              if (desktopChrome) ...[
-                const Positioned(
-                  left: 152,
-                  right: 44,
-                  top: 24,
-                  child: OrbitTopBar(compact: false),
+                          child: GestureDetector(
+                            // The Semantics above already names this gesture;
+                            // a second, unlabelled node from the detector would
+                            // only repeat the actions without the name.
+                            excludeFromSemantics: true,
+                            behavior: HitTestBehavior.translucent,
+                            onLongPress: () => _gameMenu(game, cores),
+                            onSecondaryTap: () => _gameMenu(game, cores),
+                            child: content,
+                          ),
+                        );
+                      },
+                    );
+                  },
                 ),
-                const Positioned(
-                  right: 44,
-                  bottom: 18,
-                  child: OrbitKeyHints(
-                    hints: [
-                      (['Enter'], 'Select'),
-                      (['E'], 'Favorite'),
-                      (['Esc'], 'Back'),
-                    ],
+                if (desktopChrome) ...[
+                  const Positioned(
+                    left: 152,
+                    right: 44,
+                    top: 24,
+                    child: OrbitTopBar(compact: false),
                   ),
-                ),
+                  const Positioned(
+                    right: 44,
+                    bottom: 18,
+                    child: OrbitKeyHints(
+                      hints: [
+                        (['Enter'], 'Select'),
+                        (['E'], 'Favorite'),
+                        (['Esc'], 'Back'),
+                      ],
+                    ),
+                  ),
+                ],
               ],
-            ],
-          ),
-        );
-      },
+            ),
+          );
+        },
+      ),
     );
   }
 

@@ -9,6 +9,7 @@ import '../models/memory_region.dart';
 import '../services/memory_search.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
+import '../widgets/tv_text.dart';
 import '../widgets/orbit_widgets.dart';
 
 /// What the cheat search needs from the running player.
@@ -184,52 +185,52 @@ class _MemorySearchScreenState extends State<MemorySearchScreen> {
   @override
   Widget build(BuildContext context) {
     final matches = _session.matches;
-    return Scaffold(
-      backgroundColor: Tokens.bg,
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-          // At a large text size the controls alone can fill a short window,
-          // so the body scrolls rather than overflowing; the result list
-          // keeps its own scroll inside that.
-          child: CustomScrollView(
-            slivers: [
-              SliverToBoxAdapter(
-                child: _toolbar(matches),
-              ),
-              if (matches.isNotEmpty)
-                SliverList.builder(
-                  key: const Key('memory-results'),
-                  itemCount: matches.length,
-                  itemBuilder: (context, index) {
-                    final match = matches[index];
-                    return ListTile(
-                      dense: true,
-                      key: Key('memory-result-${match.address}'),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                      ),
-                      title: Text(
-                        '0x${_hex(match.address, 8)}',
-                        style: Tokens.mono(size: 13),
-                      ),
-                      subtitle: Text(
-                        '${match.region} · ${_hex(match.value, _width.bytes * 2)}',
-                        style: Tokens.body(size: 12, color: Tokens.muted),
-                      ),
-                      trailing: IconButton(
-                        key: Key('memory-add-${match.address}'),
-                        tooltip: 'Save as cheat',
-                        icon: const Icon(
-                          Symbols.addCircle,
-                          color: Tokens.accent,
+    return TvTextFloor(
+      child: Scaffold(
+        backgroundColor: Tokens.bg,
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+            // At a large text size the controls alone can fill a short window,
+            // so the body scrolls rather than overflowing; the result list
+            // keeps its own scroll inside that.
+            child: CustomScrollView(
+              slivers: [
+                SliverToBoxAdapter(child: _toolbar(matches)),
+                if (matches.isNotEmpty)
+                  SliverList.builder(
+                    key: const Key('memory-results'),
+                    itemCount: matches.length,
+                    itemBuilder: (context, index) {
+                      final match = matches[index];
+                      return ListTile(
+                        dense: true,
+                        key: Key('memory-result-${match.address}'),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 4,
                         ),
-                        onPressed: () => _save(match),
-                      ),
-                    );
-                  },
-                ),
-            ],
+                        title: Text(
+                          '0x${_hex(match.address, 8)}',
+                          style: Tokens.mono(size: 13),
+                        ),
+                        subtitle: Text(
+                          '${match.region} · ${_hex(match.value, _width.bytes * 2)}',
+                          style: Tokens.body(size: 12, color: Tokens.muted),
+                        ),
+                        trailing: IconButton(
+                          key: Key('memory-add-${match.address}'),
+                          tooltip: 'Save as cheat',
+                          icon: const Icon(
+                            Symbols.addCircle,
+                            color: Tokens.accent,
+                          ),
+                          onPressed: () => _save(match),
+                        ),
+                      );
+                    },
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -307,7 +308,10 @@ class _MemorySearchScreenState extends State<MemorySearchScreen> {
             ),
             SizedBox(
               // Grows with the text size so the hint always fits.
-              width: math.max(160, 160 * MediaQuery.textScalerOf(context).scale(1)),
+              width: math.max(
+                160,
+                160 * MediaQuery.textScalerOf(context).scale(1),
+              ),
               child: TextField(
                 key: const Key('memory-value'),
                 controller: _value,

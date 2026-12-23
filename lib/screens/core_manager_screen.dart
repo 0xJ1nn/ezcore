@@ -15,6 +15,7 @@ import '../services/system_labels.dart';
 import '../state/app_state.dart';
 import '../theme/layout.dart';
 import '../theme/tokens.dart';
+import '../widgets/tv_text.dart';
 import '../widgets/hardware_art.dart';
 import '../widgets/orbit_widgets.dart';
 import 'core_options_screen.dart';
@@ -86,86 +87,96 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
     final layout = Layout.of(context);
     final tv = Layout.isTv(Layout.modifierOf(context));
     final phone = layout == OrbitLayout.phonePortrait;
-    return ListenableBuilder(
-      listenable: state,
-      builder: (context, _) => LayoutBuilder(
-        builder: (context, c) {
-          // One layout, five families: phone portrait turns the card grid into
-          // a list (§10); every other family keeps the grid.
-          final showPanel =
-              layout == OrbitLayout.desktop ||
-              (layout == OrbitLayout.tablet && c.maxWidth >= 1000);
-          final side = phone ? 18.0 : (Layout.isPhone(layout) ? 20.0 : 44.0);
-          final top = phone ? 18.0 : (Layout.isShort(layout) ? 20.0 : 36.0);
-          final bottom = showPanel
-              ? 84.0
-              : (Layout.isPhone(layout) ? 16.0 : 32.0);
-          final list = _visible;
-          if (tv) {
-            // The 10-foot frame opens on Nintendo DS and walks the systems in
-            // the order the room-facing grid was drawn in, not catalog order.
-            const systems = [
-              'nds', 'snes', 'gba', 'gb', 'n64', 'psx', 'psp', 'nes',
-            ];
-            int rank(CoreManifest m) {
-              final ranks = m.systems
-                  .map(systems.indexOf)
-                  .where((r) => r >= 0)
-                  .toList()..sort();
-              return ranks.isEmpty ? systems.length : ranks.first;
+    return TvTextFloor(
+      child: ListenableBuilder(
+        listenable: state,
+        builder: (context, _) => LayoutBuilder(
+          builder: (context, c) {
+            // One layout, five families: phone portrait turns the card grid into
+            // a list (§10); every other family keeps the grid.
+            final showPanel =
+                layout == OrbitLayout.desktop ||
+                (layout == OrbitLayout.tablet && c.maxWidth >= 1000);
+            final side = phone ? 18.0 : (Layout.isPhone(layout) ? 20.0 : 44.0);
+            final top = phone ? 18.0 : (Layout.isShort(layout) ? 20.0 : 36.0);
+            final bottom = showPanel
+                ? 84.0
+                : (Layout.isPhone(layout) ? 16.0 : 32.0);
+            final list = _visible;
+            if (tv) {
+              // The 10-foot frame opens on Nintendo DS and walks the systems in
+              // the order the room-facing grid was drawn in, not catalog order.
+              const systems = [
+                'nds',
+                'snes',
+                'gba',
+                'gb',
+                'n64',
+                'psx',
+                'psp',
+                'nes',
+              ];
+              int rank(CoreManifest m) {
+                final ranks =
+                    m.systems.map(systems.indexOf).where((r) => r >= 0).toList()
+                      ..sort();
+                return ranks.isEmpty ? systems.length : ranks.first;
+              }
+
+              list.sort((a, b) => rank(a).compareTo(rank(b)));
             }
-            list.sort((a, b) => rank(a).compareTo(rank(b)));
-          }
-          final selected = showPanel && list.isNotEmpty
-              ? list.where((m) => m.id == _selectedId).firstOrNull ?? list.first
-              : null;
-          // Width the grid actually gets beside the detail panel.
-          final gridWidth = showPanel
-              ? (c.maxWidth - side * 2 - 380 - 24).clamp(0.0, 830.0)
-              : c.maxWidth - side * 2;
-          final content = _content(
-            list,
-            selected,
-            layout: layout,
-            showPanel: showPanel,
-            columns: _columnsFor(gridWidth, phone: phone),
-          );
-          final body = Padding(
-            padding: EdgeInsets.fromLTRB(side, top, side, bottom),
-            child: content,
-          );
-          if (!showPanel) return body;
-          return Padding(
-            padding: EdgeInsets.fromLTRB(side, top, side, bottom),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.topLeft,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 830),
-                      child: content,
+            final selected = showPanel && list.isNotEmpty
+                ? list.where((m) => m.id == _selectedId).firstOrNull ??
+                      list.first
+                : null;
+            // Width the grid actually gets beside the detail panel.
+            final gridWidth = showPanel
+                ? (c.maxWidth - side * 2 - 380 - 24).clamp(0.0, 830.0)
+                : c.maxWidth - side * 2;
+            final content = _content(
+              list,
+              selected,
+              layout: layout,
+              showPanel: showPanel,
+              columns: _columnsFor(gridWidth, phone: phone),
+            );
+            final body = Padding(
+              padding: EdgeInsets.fromLTRB(side, top, side, bottom),
+              child: content,
+            );
+            if (!showPanel) return body;
+            return Padding(
+              padding: EdgeInsets.fromLTRB(side, top, side, bottom),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.topLeft,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 830),
+                        child: content,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 24),
-                SizedBox(
-                  width: 380,
-                  child: selected == null
-                      ? const SizedBox.shrink()
-                      : _CoreDetail(
-                          key: ValueKey(selected.id),
-                          manifest: selected,
-                          state: state,
-                          busy: _busyId == selected.id,
-                          actions: this,
-                        ),
-                ),
-              ],
-            ),
-          );
-        },
+                  const SizedBox(width: 24),
+                  SizedBox(
+                    width: 380,
+                    child: selected == null
+                        ? const SizedBox.shrink()
+                        : _CoreDetail(
+                            key: ValueKey(selected.id),
+                            manifest: selected,
+                            state: state,
+                            busy: _busyId == selected.id,
+                            actions: this,
+                          ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -232,11 +243,7 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
           Text(
             'Every core here is included with the app; Apple does not allow '
             'downloading cores.',
-            style: Tokens.body(
-              size: 13,
-              color: Tokens.muted,
-              height: 1.5,
-            ),
+            style: Tokens.body(size: 13, color: Tokens.muted, height: 1.5),
           ),
         ],
       ],
@@ -576,8 +583,10 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: Tokens.panel,
-        title: Text('Could not install ${coreTitle(m)}',
-            style: Tokens.display(size: 20)),
+        title: Text(
+          'Could not install ${coreTitle(m)}',
+          style: Tokens.display(size: 20),
+        ),
         content: Text(
           failure.sentence,
           style: Tokens.body(size: 13, color: Tokens.muted, height: 1.6),
@@ -780,10 +789,9 @@ class _CoreRowState extends State<_CoreRow> {
             curve: Tokens.ease,
             height: 76,
             clipBehavior: Clip.antiAlias,
-            decoration: (lit
-                    ? Tokens.coreCardSelectedDecor
-                    : Tokens.coreCardDecor)
-                .copyWith(borderRadius: BorderRadius.circular(16)),
+            decoration:
+                (lit ? Tokens.coreCardSelectedDecor : Tokens.coreCardDecor)
+                    .copyWith(borderRadius: BorderRadius.circular(16)),
             child: Stack(
               children: [
                 Padding(
@@ -1251,11 +1259,8 @@ class _CoreDetail extends StatelessWidget {
             _PanelButton(
               label: 'Core options',
               icon: Icons.tune,
-              onPressed: () => showCoreOptionsSheet(
-                context,
-                state: state,
-                coreId: m.id,
-              ),
+              onPressed: () =>
+                  showCoreOptionsSheet(context, state: state, coreId: m.id),
             ),
             const SizedBox(height: 8),
             _PanelButton(
@@ -1268,7 +1273,9 @@ class _CoreDetail extends StatelessWidget {
               label: busy
                   ? (state.needsDownload(m) ? 'Cancel download' : 'Installing…')
                   : 'Install',
-              icon: busy && state.needsDownload(m) ? Icons.close : Icons.download,
+              icon: busy && state.needsDownload(m)
+                  ? Icons.close
+                  : Icons.download,
               primary: true,
               onPressed: busy
                   ? (state.needsDownload(m) ? state.cancelCoreDownload : null)
@@ -1303,8 +1310,8 @@ class _CoreDetail extends StatelessWidget {
                   installed
                       ? 'Installed from the app bundle'
                       : state.needsDownload(m)
-                          ? 'Downloaded on demand and SHA-256 verified'
-                          : 'Bundled with ezCORE · installs offline',
+                      ? 'Downloaded on demand and SHA-256 verified'
+                      : 'Bundled with ezCORE · installs offline',
                 ),
                 fact(
                   'Trust',

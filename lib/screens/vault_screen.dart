@@ -12,6 +12,7 @@ import '../state/save_sync.dart';
 import '../theme/layout.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
+import '../widgets/tv_text.dart';
 import '../widgets/orbit_toast.dart';
 import '../widgets/orbit_widgets.dart';
 import 'game_detail_screen.dart' show saveName;
@@ -109,101 +110,103 @@ class _VaultScreenState extends State<VaultScreen> {
         ? 18.0
         : 36.0;
 
-    return ListenableBuilder(
-      listenable: state,
-      builder: (context, _) {
-        if (_stamp != _gameStamp) {
-          _stamp = _gameStamp;
-          _future = _load();
-        }
-        return FutureBuilder<List<_GameSaves>>(
-          future: _future,
-          builder: (context, snap) {
-            final groups = snap.data ?? const <_GameSaves>[];
-            final total = groups.fold<int>(
-              0,
-              (sum, g) =>
-                  sum + g.slots.fold<int>(0, (s, slot) => s + slot.size),
-            );
-            final sizeLabel = _vaultSize(total, capacity: false);
-            final meterSize = _vaultSize(total, capacity: true);
-            final titleSize = phonePortrait
-                ? 30.0
-                : layout == OrbitLayout.phoneLandscape
-                ? 26.0
-                : layout == OrbitLayout.tablet
-                ? 34.0
-                : 44.0;
-            final header = _Header(
-              titleSize: titleSize,
-              compactMeter: phonePortrait,
-              meterWidth: desktop
-                  ? 320.0
-                  : layout == OrbitLayout.tabletPortrait
-                  ? 230.0
-                  : phone
-                  ? 250.0
-                  : 260.0,
-              vaultLabel: _vaultLabel,
-              sizeLabel: sizeLabel,
-              meterSize: meterSize,
-            );
+    return TvTextFloor(
+      child: ListenableBuilder(
+        listenable: state,
+        builder: (context, _) {
+          if (_stamp != _gameStamp) {
+            _stamp = _gameStamp;
+            _future = _load();
+          }
+          return FutureBuilder<List<_GameSaves>>(
+            future: _future,
+            builder: (context, snap) {
+              final groups = snap.data ?? const <_GameSaves>[];
+              final total = groups.fold<int>(
+                0,
+                (sum, g) =>
+                    sum + g.slots.fold<int>(0, (s, slot) => s + slot.size),
+              );
+              final sizeLabel = _vaultSize(total, capacity: false);
+              final meterSize = _vaultSize(total, capacity: true);
+              final titleSize = phonePortrait
+                  ? 30.0
+                  : layout == OrbitLayout.phoneLandscape
+                  ? 26.0
+                  : layout == OrbitLayout.tablet
+                  ? 34.0
+                  : 44.0;
+              final header = _Header(
+                titleSize: titleSize,
+                compactMeter: phonePortrait,
+                meterWidth: desktop
+                    ? 320.0
+                    : layout == OrbitLayout.tabletPortrait
+                    ? 230.0
+                    : phone
+                    ? 250.0
+                    : 260.0,
+                vaultLabel: _vaultLabel,
+                sizeLabel: sizeLabel,
+                meterSize: meterSize,
+              );
 
-            final Widget body;
-            if (snap.connectionState != ConnectionState.done) {
-              body = const Center(
-                child: CircularProgressIndicator(color: Tokens.accent),
-              );
-            } else if (groups.isEmpty) {
-              body = _EmptyState(scale: scale, noGames: state.games.isEmpty);
-            } else if (phonePortrait) {
-              body = _VerticalTimeline(
-                groups: groups,
-                selected: _selected,
-                onSelect: _select,
-                onOpen: _open,
-                onMenu: (g, s) => _menu(context, g, s),
-              );
-            } else {
-              body = _RailsTimeline(
-                groups: groups,
-                selected: _selected,
-                scale: scale,
-                romFolders: state.romFolders,
-                leftPad: railBodyInset,
-                bottomPad: desktop
-                    ? 70
-                    : layout == OrbitLayout.phoneLandscape
-                    ? 12
-                    : 40,
-                onSelect: _select,
-                onOpen: _open,
-                onMenu: (g, s) => _menu(context, g, s),
-              );
-            }
+              final Widget body;
+              if (snap.connectionState != ConnectionState.done) {
+                body = const Center(
+                  child: CircularProgressIndicator(color: Tokens.accent),
+                );
+              } else if (groups.isEmpty) {
+                body = _EmptyState(scale: scale, noGames: state.games.isEmpty);
+              } else if (phonePortrait) {
+                body = _VerticalTimeline(
+                  groups: groups,
+                  selected: _selected,
+                  onSelect: _select,
+                  onOpen: _open,
+                  onMenu: (g, s) => _menu(context, g, s),
+                );
+              } else {
+                body = _RailsTimeline(
+                  groups: groups,
+                  selected: _selected,
+                  scale: scale,
+                  romFolders: state.romFolders,
+                  leftPad: railBodyInset,
+                  bottomPad: desktop
+                      ? 70
+                      : layout == OrbitLayout.phoneLandscape
+                      ? 12
+                      : 40,
+                  onSelect: _select,
+                  onOpen: _open,
+                  onMenu: (g, s) => _menu(context, g, s),
+                );
+              }
 
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: EdgeInsets.fromLTRB(side, top, right, 0),
-                  child: header,
-                ),
-                SizedBox(
-                  height: phonePortrait
-                      ? 20
-                      : Layout.isShort(layout)
-                      ? 14
-                      : desktop
-                      ? 40
-                      : 22,
-                ),
-                Expanded(child: body),
-              ],
-            );
-          },
-        );
-      },
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(side, top, right, 0),
+                    child: header,
+                  ),
+                  SizedBox(
+                    height: phonePortrait
+                        ? 20
+                        : Layout.isShort(layout)
+                        ? 14
+                        : desktop
+                        ? 40
+                        : 22,
+                  ),
+                  Expanded(child: body),
+                ],
+              );
+            },
+          );
+        },
+      ),
     );
   }
 

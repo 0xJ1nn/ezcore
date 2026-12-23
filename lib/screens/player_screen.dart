@@ -42,6 +42,7 @@ import '../theme/tokens.dart';
 import '../widgets/orbit_overlays.dart';
 import '../widgets/orbit_widgets.dart';
 import '../widgets/pad_navigator.dart';
+import '../widgets/tv_text.dart';
 import 'cheats_screen.dart';
 import 'memory_search_screen.dart';
 
@@ -227,7 +228,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     _cancelAxis = _gamepads.onAxis((e) {
       final r = e.retro;
       if (r == null || _menuOpen) return;
-      _action(() => player.analog(e.port, r.$1, r.$2, (e.value * 32767).round()));
+      _action(
+        () => player.analog(e.port, r.$1, r.$2, (e.value * 32767).round()),
+      );
     });
     // A connected controller makes the touch overlay redundant, so it hides
     // unless the player turned that off. Disconnecting brings it back, and so
@@ -647,11 +650,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (still != null) {
       for (final slot in ['slot0', 'slot-$stamp']) {
         try {
-          await widget.state.saves.putThumbnail(
-            widget.gameId,
-            slot,
-            still,
-          );
+          await widget.state.saves.putThumbnail(widget.gameId, slot, still);
         } catch (_) {
           // A save without its still is the behaviour before stills existed.
         }
@@ -728,10 +727,11 @@ class _PlayerScreenState extends State<PlayerScreen>
   final _chord = PadChord();
   late final _padMap = PadMapping(
     widget.state,
-    coreId: widget.state.games
-        .where((g) => g.id == widget.gameId)
-        .firstOrNull
-        ?.coreId ??
+    coreId:
+        widget.state.games
+            .where((g) => g.id == widget.gameId)
+            .firstOrNull
+            ?.coreId ??
         '',
     gameId: widget.gameId,
   );
@@ -750,7 +750,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   void _sendTurbo(String code, bool pressed) {
     final id = _padMap.retroIdFor(code);
     if (id == null) return;
-    _action(() => player.button(id, pressed, port: _turboPulse.portOf(code) ?? 0));
+    _action(
+      () => player.button(id, pressed, port: _turboPulse.portOf(code) ?? 0),
+    );
   }
 
   /// Controller input during play, through the user's button mapping.
@@ -921,8 +923,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       _mouseButtons = now;
     }
     final turned = player.rotation % 2 == 1;
-    final displayAspect =
-        turned ? frame.height / frame.width : frame.width / frame.height;
+    final displayAspect = turned
+        ? frame.height / frame.width
+        : frame.width / frame.height;
     final at = frameCoordinate(screen, size, displayAspect, e.localPosition);
     if (at != null) {
       // The picture is drawn turned, so a point picked on the displayed
@@ -945,27 +948,29 @@ class _PlayerScreenState extends State<PlayerScreen>
   @override
   Widget build(BuildContext context) {
     final game = widget.state.games.firstWhere((g) => g.id == widget.gameId);
-    return PopScope(
-      canPop: false,
-      // Back (gesture or button) opens the pause menu; leaving the game is
-      // a deliberate choice there, so a stray swipe never loses progress.
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        if (_menuOpen) {
-          unawaited(_closeMenu());
-        } else {
-          unawaited(_openMenu());
-        }
-      },
-      child: Scaffold(
-        backgroundColor: Colors.black,
-        body: Focus(
-          focusNode: _stageFocus,
-          autofocus: true,
-          onKeyEvent: _onKey,
-          child: SafeArea(
-            child: LayoutBuilder(
-              builder: (context, c) => _stage(game, c.biggest),
+    return TvTextFloor(
+      child: PopScope(
+        canPop: false,
+        // Back (gesture or button) opens the pause menu; leaving the game is
+        // a deliberate choice there, so a stray swipe never loses progress.
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          if (_menuOpen) {
+            unawaited(_closeMenu());
+          } else {
+            unawaited(_openMenu());
+          }
+        },
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          body: Focus(
+            focusNode: _stageFocus,
+            autofocus: true,
+            onKeyEvent: _onKey,
+            child: SafeArea(
+              child: LayoutBuilder(
+                builder: (context, c) => _stage(game, c.biggest),
+              ),
             ),
           ),
         ),
@@ -1012,18 +1017,26 @@ class _PlayerScreenState extends State<PlayerScreen>
     // Phone portrait: the picture runs edge to edge and keeps the game's
     // own shape. With the touch controls visible it sits above their band.
     if (family == OrbitLayout.phonePortrait) {
-      var scale = size.width / frameWidth;
-      final maxHeight = size.height * 0.70;
-      if (frameHeight * scale > maxHeight) {
-        scale = maxHeight / frameHeight;
-      }
+      // Design 2a: both screens run edge to edge across the phone, controls
+      // below them. So the scale is the full width, capped only where the
+      // touch controls begin (nothing may run under them) and, with no
+      // controls, at 70% of the height so the picture stays above the HUD.
       final pinned = showControls || _menuOpen;
+      final top = size.height * 0.0664;
+      final lowest = showControls
+          ? _controlsBand(layout, size).top
+          : size.height * 0.70 + top;
+      final scale = math.min(
+        size.width / frameWidth,
+        math.max(0.0, lowest - top - 2) / frameHeight,
+      );
+      // Centred when the height cap makes it narrower, never pinned to the
+      // left edge.
+      final w = frameWidth * scale;
       final box = Rect.fromLTWH(
-        0,
-        pinned
-            ? size.height * 0.0664
-            : (size.height - frameHeight * scale) / 2,
-        frameWidth * scale,
+        (size.width - w) / 2,
+        pinned ? top : (size.height - frameHeight * scale) / 2,
+        w,
         frameHeight * scale,
       );
       return (
@@ -1039,24 +1052,26 @@ class _PlayerScreenState extends State<PlayerScreen>
     // Phone landscape: the picture keeps the centre at the largest whole
     // scale that fits, and the controls live in the side gutters. When the
     // two cannot both fit (a notch narrows the stage), the picture gives way
-    // first: it is slid inside the free band, and only a band too narrow for
-    // it drops the scale. Without controls (a pad) the whole stage is free.
+    // first: it drops to the largest fractional scale that fits between the
+    // gutters, so no control ever lies on it. Without controls (a pad) the
+    // whole stage is free.
     if (family == OrbitLayout.phoneLandscape) {
       final band = showControls
           ? _sideGutters(layout, size)
-          : (left: 0.0, right: size.width);
-      final fit = math.min(size.width / frameWidth, size.height / frameHeight);
-      final scale = fit >= 1 ? fit.floorToDouble() : fit;
+          : (left: 0.0, right: size.width, bottom: size.height);
+      final room = math.max(0.0, band.right - band.left);
+      final tall = math.max(0.0, band.bottom);
+      final fit = math.min(room / frameWidth, tall / frameHeight);
+      // The design's whole-number scale when it fits; otherwise the picture
+      // gives way to the space the controls leave.
+      final whole = fit >= 1 ? fit.floorToDouble() : fit;
+      final scale = whole * frameWidth <= room && whole * frameHeight <= tall
+          ? whole
+          : fit;
       final w = frameWidth * scale;
       final h = frameHeight * scale;
-      final top = math.max(0.0, (size.height - h - 26) / 2);
-      var left = (size.width - w) / 2;
-      final room = band.right - band.left;
-      if (left < band.left || left + w > band.right) {
-        left = room >= w
-            ? left.clamp(band.left, band.right - w)
-            : band.left + (room - w) / 2;
-      }
+      final top = math.max(0.0, (tall - h) / 2);
+      final left = (band.left + band.right - w) / 2;
       final box = Rect.fromLTWH(left, top, w, h);
       return (
         box: box,
@@ -1068,10 +1083,35 @@ class _PlayerScreenState extends State<PlayerScreen>
         ),
       );
     }
+    // Every family with the touch controls on: the picture takes the free
+    // middle of them, never a rectangle a control sits on. The design's
+    // whole-number scale is kept whenever it fits; otherwise the picture
+    // gives way by a smaller scale before a control ever overlaps it.
     if (showControls) {
+      final band = _sideGutters(layout, size);
+      final room = math.max(0.0, band.right - band.left);
+      final tall = math.max(0.0, band.bottom);
+      final fit = math.min(room / frameWidth, tall / frameHeight);
+      final whole = fit >= 1 ? fit.floorToDouble() : fit;
+      final scale = whole * frameWidth <= room && whole * frameHeight <= tall
+          ? whole
+          : fit;
+      final w = frameWidth * scale;
+      final h = frameHeight * scale;
+      final box = Rect.fromLTWH(
+        (band.left + band.right - w) / 2,
+        math.max(0.0, (tall - h) / 2),
+        w,
+        h,
+      );
       return (
-        box: layout.screen.rect.resolve(size.width, size.height),
-        screen: layout.screen,
+        box: box,
+        screen: specFor(
+          box,
+          split: layout.screen.split,
+          arrange: layout.screen.arrange,
+          gap: layout.screen.gap,
+        ),
       );
     }
     // Desktop and tablet: the largest integer scale that fits, centred.
@@ -1088,23 +1128,56 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   /// The free band between the touch controls on a sideways phone, in stage
   /// coordinates: right of the d-pad (and shoulders), left of the face
-  /// cluster. The controls keep the gutters; the picture gets the middle.
-  ({double left, double right}) _sideGutters(ControlLayout layout, Size size) {
-    double rightEdge = 0, leftEdge = size.width;
+  /// cluster, above the bottom row of pills. The controls keep the gutters;
+  /// the picture gets the middle.
+  ({double left, double right, double bottom}) _sideGutters(
+    ControlLayout layout,
+    Size size,
+  ) {
+    double rightEdge = 0, leftEdge = size.width, bottomEdge = size.height;
     for (final c in layout.controls) {
       final r = c.rect.resolve(size.width, size.height);
       switch (c.id) {
-        case 'dpad' || 'l' || 'l2' || 'z' || 'select':
+        case 'dpad' || 'l' || 'l2' || 'z':
           rightEdge = math.max(rightEdge, r.right);
-        case 'a' || 'b' || 'x' || 'y' || 'r' || 'r2' ||
-            'triangle' || 'square' || 'circle' || 'cross' ||
-            'ga' || 'gb' || 'gc' || 'i' || 'ii' || 'fire' || 'start':
+        case 'a' ||
+            'b' ||
+            'x' ||
+            'y' ||
+            'r' ||
+            'r2' ||
+            'triangle' ||
+            'square' ||
+            'circle' ||
+            'cross' ||
+            'ga' ||
+            'gb' ||
+            'gc' ||
+            'i' ||
+            'ii' ||
+            'fire':
           leftEdge = math.min(leftEdge, r.left);
+      }
+      // The bottom row of pills (Select, Menu, Start) caps the picture from
+      // below; the shoulders sit at the top and do not.
+      if (c.id == 'select' || c.id == 'menu' || c.id == 'start') {
+        bottomEdge = math.min(bottomEdge, r.top);
       }
     }
     // A little breathing room so a thumb resting on the d-pad's edge does
     // not also land on the picture.
-    return (left: rightEdge + 8, right: leftEdge - 8);
+    return (left: rightEdge + 8, right: leftEdge - 8, bottom: bottomEdge - 4);
+  }
+
+  /// The top edge of the touch controls on an upright phone: the lowest a
+  /// full-width picture may reach without running under them.
+  Rect _controlsBand(ControlLayout layout, Size size) {
+    var top = size.height;
+    for (final c in layout.controls) {
+      final r = c.rect.resolve(size.width, size.height);
+      top = math.min(top, r.top);
+    }
+    return Rect.fromLTRB(0, top, size.width, size.height);
   }
 
   Widget _stage(GameEntry game, Size size) {
@@ -1118,15 +1191,17 @@ class _PlayerScreenState extends State<PlayerScreen>
       portrait: portrait,
       coreId: game.coreId,
     );
-    final controlsLayout =
-        Layout.isPhone(family) && _layouts.custom(layout.id) == null
+    final controlsLayout = _layouts.custom(layout.id) == null
         ? phoneControls(layout, portrait: family == OrbitLayout.phonePortrait)
         : layout;
-    final showControls = padVisible && _running && !_menuOpen &&
+    final showControls =
+        padVisible &&
+        _running &&
+        !_menuOpen &&
         !(_padInUse && _hideTouchWithPad);
     final frame = _frame;
     final failed = launchError ?? player.error;
-    final place = _placement(size, layout, showControls, family);
+    final place = _placement(size, controlsLayout, showControls, family);
     // The painter works inside the picture's own box, so split screens
     // (a DS) keep their arrangement at any scale.
     final localSpec = ScreenSpec(
@@ -1467,10 +1542,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       clipBehavior: Clip.antiAlias,
       child: Stack(
         fit: StackFit.expand,
-        children: [
-          _videoPicture(image, local),
-          _shutterFlash(),
-        ],
+        children: [_videoPicture(image, local), _shutterFlash()],
       ),
     );
     if (t > 0.001) {
@@ -1988,8 +2060,11 @@ class _PlayerScreenState extends State<PlayerScreen>
       items: [
         for (final button in padButtons)
           OrbitSheetItem(
-            label: '${padButtonLabel(button)} · ${_turbo.contains(button) ? 'turbo' : 'normal'}',
-            icon: _turbo.contains(button) ? Symbols.bolt : Symbols.sportsEsports,
+            label:
+                '${padButtonLabel(button)} · ${_turbo.contains(button) ? 'turbo' : 'normal'}',
+            icon: _turbo.contains(button)
+                ? Symbols.bolt
+                : Symbols.sportsEsports,
             value: button,
           ),
       ],
@@ -2096,32 +2171,32 @@ class _PauseMetrics {
 
   static _PauseMetrics of(_PauseKind kind, Size size, {bool tv = false}) =>
       switch (kind) {
-    _PauseKind.panel => _PauseMetrics(
-      kind: kind,
-      panelWidth: math.min(470, size.width * 0.5),
-      sheetTop: 0,
-      stripTop: size.height * (tv ? 0.80 : 0.7133),
-      cardWidth: 198,
-      cardHeight: tv ? 90 : 112,
-      tv: tv,
-    ),
-    _PauseKind.compact => _PauseMetrics(
-      kind: kind,
-      panelWidth: (size.width * 0.498).clamp(320.0, 520.0),
-      sheetTop: 0,
-      stripTop: size.height * 0.749,
-      cardWidth: 103,
-      cardHeight: 56,
-    ),
-    _PauseKind.sheet => _PauseMetrics(
-      kind: kind,
-      panelWidth: size.width,
-      sheetTop: size.height * 0.409,
-      stripTop: 0,
-      cardWidth: 108,
-      cardHeight: 59,
-    ),
-  };
+        _PauseKind.panel => _PauseMetrics(
+          kind: kind,
+          panelWidth: math.min(470, size.width * 0.5),
+          sheetTop: 0,
+          stripTop: size.height * (tv ? 0.80 : 0.7133),
+          cardWidth: 198,
+          cardHeight: tv ? 90 : 112,
+          tv: tv,
+        ),
+        _PauseKind.compact => _PauseMetrics(
+          kind: kind,
+          panelWidth: (size.width * 0.498).clamp(320.0, 520.0),
+          sheetTop: 0,
+          stripTop: size.height * 0.749,
+          cardWidth: 103,
+          cardHeight: 56,
+        ),
+        _PauseKind.sheet => _PauseMetrics(
+          kind: kind,
+          panelWidth: size.width,
+          sheetTop: size.height * 0.409,
+          stripTop: 0,
+          cardWidth: 108,
+          cardHeight: 59,
+        ),
+      };
 
   /// The phone sheet's picture: a 4:3 still above the sheet, not the game's
   /// own shape.
@@ -2691,7 +2766,7 @@ class _SheetActionState extends State<_SheetAction> {
             key: ValueKey('pause-sheet-${e.id}'),
             duration: Tokens.fastDur,
             curve: Tokens.ease,
-            height: 74,
+            constraints: const BoxConstraints(minHeight: 74),
             decoration: active
                 ? BoxDecoration(
                     color: const Color(0xFF2E3A4B),
@@ -2736,15 +2811,16 @@ class _SheetActionState extends State<_SheetAction> {
                 const SizedBox(height: 6),
                 Text(
                   e.shortLabel,
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
                   style: Tokens.body(
                     size: 13,
                     weight: FontWeight.w600,
                     color: e.enabled
                         ? Tokens.text
                         : Tokens.muted.withValues(alpha: 0.5),
-                    height: null,
+                    height: 1.1,
                   ),
                 ),
               ],
@@ -3129,35 +3205,46 @@ class _LandscapeActionBar extends StatelessWidget {
         .resolve(size.width, size.height);
     Widget chip(Rect r, {IconData? icon, required String label}) =>
         Positioned.fromRect(
-          rect: r,
+          // The drawn pill is small; the hit area around it is a finger.
+          rect: ControlOverlayState.hitRect(r),
           child: IgnorePointer(
-            child: Container(
-              decoration: BoxDecoration(
-                color: const Color(0x5517263A),
-                borderRadius: BorderRadius.circular(r.height / 2),
-                border: Border.all(color: const Color(0x66DDE6F4), width: 1.5),
-              ),
-              child: Center(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (icon != null) ...[
-                        Icon(icon, size: 12, color: Tokens.text, fill: 0),
-                        const SizedBox(width: 6),
-                      ],
-                      Text(
-                        label,
-                        style: Tokens.display(
-                          size: 14,
-                          weight: FontWeight.w600,
-                          ls: 0,
-                          color: Tokens.text,
-                          height: 1,
-                        ),
+            child: Center(
+              child: SizedBox(
+                width: r.width,
+                height: r.height,
+                child: Container(
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: const Color(0x5517263A),
+                    borderRadius: BorderRadius.circular(r.height / 2),
+                    border: Border.all(
+                      color: const Color(0x66DDE6F4),
+                      width: 1.5,
+                    ),
+                  ),
+                  child: Center(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (icon != null) ...[
+                            Icon(icon, size: 12, color: Tokens.text, fill: 0),
+                            const SizedBox(width: 6),
+                          ],
+                          Text(
+                            label,
+                            style: Tokens.display(
+                              size: 14,
+                              weight: FontWeight.w600,
+                              ls: 0,
+                              color: Tokens.text,
+                              height: 1,
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),

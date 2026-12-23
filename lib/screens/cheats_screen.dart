@@ -16,6 +16,7 @@ import '../state/app_state.dart';
 import '../theme/layout.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
+import '../widgets/tv_text.dart';
 import '../widgets/orbit_widgets.dart';
 import 'memory_search_screen.dart';
 
@@ -71,65 +72,67 @@ class _CheatsScreenState extends State<CheatsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: widget.state,
-      builder: (context, _) {
-        final game = widget.state.games
-            .where((g) => g.id == widget.gameId)
-            .firstOrNull;
-        if (game == null) {
-          return const Scaffold(backgroundColor: Tokens.bg);
-        }
+    return TvTextFloor(
+      child: ListenableBuilder(
+        listenable: widget.state,
+        builder: (context, _) {
+          final game = widget.state.games
+              .where((g) => g.id == widget.gameId)
+              .firstOrNull;
+          if (game == null) {
+            return const Scaffold(backgroundColor: Tokens.bg);
+          }
 
-        final core = _coreFor(game);
-        final cheats = widget.state.cheatsFor(game.id);
-        final families = core?.cheatFamilies ?? const <String>[];
-        final media = MediaQuery.of(context);
-        final layout = Layout.ofSize(media.size, media.orientation);
-        final phone = Layout.isPhone(layout);
-        final scale = phone ? 0.85 : 1.0;
-        final focused = cheats.isEmpty
-            ? 0
-            : _focused.clamp(0, cheats.length - 1).toInt();
+          final core = _coreFor(game);
+          final cheats = widget.state.cheatsFor(game.id);
+          final families = core?.cheatFamilies ?? const <String>[];
+          final media = MediaQuery.of(context);
+          final layout = Layout.ofSize(media.size, media.orientation);
+          final phone = Layout.isPhone(layout);
+          final scale = phone ? 0.85 : 1.0;
+          final focused = cheats.isEmpty
+              ? 0
+              : _focused.clamp(0, cheats.length - 1).toInt();
 
-        return Scaffold(
-          backgroundColor: Tokens.bg,
-          body: SafeArea(
-            child: LayoutBuilder(
-              builder: (context, c) {
-                final wide = !phone && c.maxWidth >= 1292;
-                final side = wide ? 44.0 : (phone ? 20.0 : 32.0);
-                final right = wide ? 48.0 : side;
-                final top = wide ? 36.0 : (phone ? 28.0 : 32.0);
-                final gap = c.maxWidth - side - right - 720 - 440;
+          return Scaffold(
+            backgroundColor: Tokens.bg,
+            body: SafeArea(
+              child: LayoutBuilder(
+                builder: (context, c) {
+                  final wide = !phone && c.maxWidth >= 1292;
+                  final side = wide ? 44.0 : (phone ? 20.0 : 32.0);
+                  final right = wide ? 48.0 : side;
+                  final top = wide ? 36.0 : (phone ? 28.0 : 32.0);
+                  final gap = c.maxWidth - side - right - 720 - 440;
 
-                return SingleChildScrollView(
-                  padding: EdgeInsets.fromLTRB(side, top, right, 32),
-                  child: wide
-                      ? _wide(
-                          game: game,
-                          core: core,
-                          cheats: cheats,
-                          families: families,
-                          scale: scale,
-                          focused: focused,
-                          gap: gap,
-                        )
-                      : _narrow(
-                          game: game,
-                          core: core,
-                          cheats: cheats,
-                          families: families,
-                          scale: scale,
-                          focused: focused,
-                          phone: phone,
-                        ),
-                );
-              },
+                  return SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(side, top, right, 32),
+                    child: wide
+                        ? _wide(
+                            game: game,
+                            core: core,
+                            cheats: cheats,
+                            families: families,
+                            scale: scale,
+                            focused: focused,
+                            gap: gap,
+                          )
+                        : _narrow(
+                            game: game,
+                            core: core,
+                            cheats: cheats,
+                            families: families,
+                            scale: scale,
+                            focused: focused,
+                            phone: phone,
+                          ),
+                  );
+                },
+              ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 
@@ -1015,10 +1018,8 @@ class _CheatRowState extends State<_CheatRow>
       },
       child: AnimatedBuilder(
         animation: _shake,
-        builder: (context, child) => Transform.translate(
-          offset: Offset(_dx, 0),
-          child: child,
-        ),
+        builder: (context, child) =>
+            Transform.translate(offset: Offset(_dx, 0), child: child),
         child: MouseRegion(
           onEnter: (_) => widget.onFocus(),
           child: GestureDetector(
@@ -1036,9 +1037,7 @@ class _CheatRowState extends State<_CheatRow>
                 curve: Tokens.ease,
                 // 80 is the design's row; it grows with the text size so a
                 // wrapped name or reason is never squeezed out.
-                constraints: BoxConstraints(
-                  minHeight: 80,
-                ),
+                constraints: BoxConstraints(minHeight: 80),
                 padding: EdgeInsets.symmetric(
                   horizontal: 24 * widget.scale,
                   vertical: 12,
@@ -1266,11 +1265,7 @@ class _CodePanel extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(
-                    Symbols.error,
-                    size: 20,
-                    color: Tokens.dangerText,
-                  ),
+                  Icon(Symbols.error, size: 20, color: Tokens.dangerText),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
@@ -1362,9 +1357,7 @@ class _DashedBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return CustomPaint(
-      painter: _DashedRRectPainter(
-        color: Tokens.text.withValues(alpha: 0.16),
-      ),
+      painter: _DashedRRectPainter(color: Tokens.text.withValues(alpha: 0.16)),
       child: child,
     );
   }
