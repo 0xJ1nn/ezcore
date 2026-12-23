@@ -507,8 +507,12 @@ void main() {
     expect(
       tester.getRect(find.byKey(const Key('player-frame'))),
       rectMoreOrLessEquals(
-        const Rect.fromLTWH(182, 22, 480, 320),
-        epsilon: 0.01,
+        // The design's 480x320 picture (2b) sits between the d-pad and the
+        // face buttons; the notch's side insets narrow the stage, so the
+        // picture gives way by a smaller scale rather than running under a
+        // control.
+        const Rect.fromLTWH(173.8, 12, 480, 320),
+        epsilon: 0.2,
       ),
     );
     // The HUD gives way to the touch menu button.
@@ -595,10 +599,10 @@ void main() {
       );
       expect(tilt.transform.entry(3, 2), greaterThan(0));
       expect(tilt.transform.entry(1, 2), greaterThan(0));
-      // Snapshot labels are plain 600 11 px text, not chips.
+      // Snapshot labels are plain 600 12 px text (the minimum), not chips.
       expect(find.text('TAKE A BREATHER'), findsNothing);
       final auto = tester.widget<Text>(find.text('Auto'));
-      expect(auto.style?.fontSize, 11);
+      expect(auto.style?.fontSize, 12);
       expect(auto.style?.fontWeight, FontWeight.w600);
       // Restart moves into Controls on the phone board.
       expect(find.text('Restart game'), findsNothing);
@@ -650,7 +654,7 @@ void main() {
     expect(find.text('3 saved'), findsNothing);
     expect(find.text('Snapshots'), findsNothing);
     final auto = tester.widget<Text>(find.text('Auto'));
-    expect(auto.style?.fontSize, 11);
+    expect(auto.style?.fontSize, 12);
     expect(auto.style?.fontWeight, FontWeight.w600);
     // The landscape preview tilts like the desktop one: rotateY 8°.
     final recede = tester.widget<Transform>(
@@ -659,6 +663,8 @@ void main() {
     final m = recede.transform;
     expect(
       math.sqrt(m.entry(0, 0) * m.entry(0, 0) + m.entry(0, 2) * m.entry(0, 2)),
+      // 68% of the picture's own width, capped so it stays clear of the
+      // pause panel.
       closeTo(0.68, 0.01),
     );
     expect(

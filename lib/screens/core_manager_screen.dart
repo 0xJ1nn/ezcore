@@ -15,6 +15,8 @@ import '../services/system_labels.dart';
 import '../state/app_state.dart';
 import '../theme/layout.dart';
 import '../theme/tokens.dart';
+import '../widgets/scroll_fade.dart';
+import '../widgets/tv_text.dart';
 import '../widgets/hardware_art.dart';
 import '../widgets/orbit_widgets.dart';
 import 'core_options_screen.dart';
@@ -86,86 +88,100 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
     final layout = Layout.of(context);
     final tv = Layout.isTv(Layout.modifierOf(context));
     final phone = layout == OrbitLayout.phonePortrait;
-    return ListenableBuilder(
-      listenable: state,
-      builder: (context, _) => LayoutBuilder(
-        builder: (context, c) {
-          // One layout, five families: phone portrait turns the card grid into
-          // a list (§10); every other family keeps the grid.
-          final showPanel =
-              layout == OrbitLayout.desktop ||
-              (layout == OrbitLayout.tablet && c.maxWidth >= 1000);
-          final side = phone ? 18.0 : (Layout.isPhone(layout) ? 20.0 : 44.0);
-          final top = phone ? 18.0 : (Layout.isShort(layout) ? 20.0 : 36.0);
-          final bottom = showPanel
-              ? 84.0
-              : (Layout.isPhone(layout) ? 16.0 : 32.0);
-          final list = _visible;
-          if (tv) {
-            // The 10-foot frame opens on Nintendo DS and walks the systems in
-            // the order the room-facing grid was drawn in, not catalog order.
-            const systems = [
-              'nds', 'snes', 'gba', 'gb', 'n64', 'psx', 'psp', 'nes',
-            ];
-            int rank(CoreManifest m) {
-              final ranks = m.systems
-                  .map(systems.indexOf)
-                  .where((r) => r >= 0)
-                  .toList()..sort();
-              return ranks.isEmpty ? systems.length : ranks.first;
+    return TvTextFloor(
+      child: ListenableBuilder(
+        listenable: state,
+        builder: (context, _) => LayoutBuilder(
+          builder: (context, c) {
+            // One layout, five families: phone portrait turns the card grid into
+            // a list (§10); every other family keeps the grid.
+            final showPanel =
+                layout == OrbitLayout.desktop ||
+                (layout == OrbitLayout.tablet && c.maxWidth >= 1000);
+            // The 10-foot layout keeps a 64 px title-safe margin.
+            final safe = Layout.safeArea(Layout.modifierOf(context));
+            final side = phone
+                ? 18.0
+                : (Layout.isPhone(layout) ? 20.0 : 44.0) + safe;
+            final top = phone ? 18.0 : (Layout.isShort(layout) ? 20.0 : 36.0);
+            final bottom = showPanel
+                ? 84.0
+                : (Layout.isPhone(layout) ? 16.0 : 32.0);
+            final list = _visible;
+            if (tv) {
+              // The 10-foot frame opens on Nintendo DS and walks the systems in
+              // the order the room-facing grid was drawn in, not catalog order.
+              const systems = [
+                'nds',
+                'snes',
+                'gba',
+                'gb',
+                'n64',
+                'psx',
+                'psp',
+                'nes',
+              ];
+              int rank(CoreManifest m) {
+                final ranks =
+                    m.systems.map(systems.indexOf).where((r) => r >= 0).toList()
+                      ..sort();
+                return ranks.isEmpty ? systems.length : ranks.first;
+              }
+
+              list.sort((a, b) => rank(a).compareTo(rank(b)));
             }
-            list.sort((a, b) => rank(a).compareTo(rank(b)));
-          }
-          final selected = showPanel && list.isNotEmpty
-              ? list.where((m) => m.id == _selectedId).firstOrNull ?? list.first
-              : null;
-          // Width the grid actually gets beside the detail panel.
-          final gridWidth = showPanel
-              ? (c.maxWidth - side * 2 - 380 - 24).clamp(0.0, 830.0)
-              : c.maxWidth - side * 2;
-          final content = _content(
-            list,
-            selected,
-            layout: layout,
-            showPanel: showPanel,
-            columns: _columnsFor(gridWidth, phone: phone),
-          );
-          final body = Padding(
-            padding: EdgeInsets.fromLTRB(side, top, side, bottom),
-            child: content,
-          );
-          if (!showPanel) return body;
-          return Padding(
-            padding: EdgeInsets.fromLTRB(side, top, side, bottom),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.topLeft,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 830),
-                      child: content,
+            final selected = showPanel && list.isNotEmpty
+                ? list.where((m) => m.id == _selectedId).firstOrNull ??
+                      list.first
+                : null;
+            // Width the grid actually gets beside the detail panel.
+            final gridWidth = showPanel
+                ? (c.maxWidth - side * 2 - 380 - 24).clamp(0.0, 830.0)
+                : c.maxWidth - side * 2;
+            final content = _content(
+              list,
+              selected,
+              layout: layout,
+              showPanel: showPanel,
+              columns: _columnsFor(gridWidth, phone: phone),
+            );
+            final body = Padding(
+              padding: EdgeInsets.fromLTRB(side, top, side, bottom),
+              child: content,
+            );
+            if (!showPanel) return body;
+            return Padding(
+              padding: EdgeInsets.fromLTRB(side, top, side, bottom),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.topLeft,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 830),
+                        child: content,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 24),
-                SizedBox(
-                  width: 380,
-                  child: selected == null
-                      ? const SizedBox.shrink()
-                      : _CoreDetail(
-                          key: ValueKey(selected.id),
-                          manifest: selected,
-                          state: state,
-                          busy: _busyId == selected.id,
-                          actions: this,
-                        ),
-                ),
-              ],
-            ),
-          );
-        },
+                  const SizedBox(width: 24),
+                  SizedBox(
+                    width: 380,
+                    child: selected == null
+                        ? const SizedBox.shrink()
+                        : _CoreDetail(
+                            key: ValueKey(selected.id),
+                            manifest: selected,
+                            state: state,
+                            busy: _busyId == selected.id,
+                            actions: this,
+                          ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -232,11 +248,7 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
           Text(
             'Every core here is included with the app; Apple does not allow '
             'downloading cores.',
-            style: Tokens.body(
-              size: 13,
-              color: Tokens.muted,
-              height: 1.5,
-            ),
+            style: Tokens.body(size: 13, color: Tokens.muted, height: 1.5),
           ),
         ],
       ],
@@ -285,11 +297,14 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
     if (list.isEmpty) {
       return Align(alignment: Alignment.topLeft, child: _emptyMessage(compact));
     }
+    // The card's text block grows with the text size, so its fixed height
+    // follows: at 1.0 it is the design's 236 px, and larger text scales it.
+    final textScale = MediaQuery.textScalerOf(context).scale(1);
     return GridView.builder(
       padding: EdgeInsets.only(bottom: compact ? 8 : 24),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: columns,
-        mainAxisExtent: 236,
+        mainAxisExtent: 236 * (textScale > 1 ? textScale : 1),
         mainAxisSpacing: 16,
         crossAxisSpacing: 16,
       ),
@@ -573,8 +588,10 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: Tokens.panel,
-        title: Text('Could not install ${coreTitle(m)}',
-            style: Tokens.display(size: 20)),
+        title: Text(
+          'Could not install ${coreTitle(m)}',
+          style: Tokens.display(size: 20),
+        ),
         content: Text(
           failure.sentence,
           style: Tokens.body(size: 13, color: Tokens.muted, height: 1.6),
@@ -775,12 +792,13 @@ class _CoreRowState extends State<_CoreRow> {
           child: AnimatedContainer(
             duration: Tokens.fastDur,
             curve: Tokens.ease,
-            height: 76,
+            // The design's 76 px row; it grows with the text so a wrapped
+            // name or status is never squeezed out.
+            constraints: const BoxConstraints(minHeight: 76),
             clipBehavior: Clip.antiAlias,
-            decoration: (lit
-                    ? Tokens.coreCardSelectedDecor
-                    : Tokens.coreCardDecor)
-                .copyWith(borderRadius: BorderRadius.circular(16)),
+            decoration:
+                (lit ? Tokens.coreCardSelectedDecor : Tokens.coreCardDecor)
+                    .copyWith(borderRadius: BorderRadius.circular(16)),
             child: Stack(
               children: [
                 Padding(
@@ -801,10 +819,14 @@ class _CoreRowState extends State<_CoreRow> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
                               widget.title,
-                              maxLines: 1,
+                              // A core covering many systems lists them all;
+                              // the row grows with the text rather than
+                              // ending the list in "Game ...".
+                              maxLines: 4,
                               overflow: TextOverflow.ellipsis,
                               style: Tokens.body(
                                 size: 17,
@@ -967,24 +989,31 @@ class _CoreCardState extends State<_CoreCard> {
                   left: 18,
                   right: 18,
                   top: 146,
+                  bottom: 14,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.start,
                     children: [
-                      Text(
-                        widget.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Tokens.body(
-                          size: 16,
-                          weight: FontWeight.w700,
-                          color: Colors.white,
-                          height: 1.15,
+                      Flexible(
+                        child: Text(
+                          widget.title,
+                          // A core that covers many systems lists them; at a
+                          // narrow width or a large text size the list wraps
+                          // further instead of being cut.
+                          maxLines: 4,
+                          overflow: TextOverflow.ellipsis,
+                          style: Tokens.body(
+                            size: 16,
+                            weight: FontWeight.w700,
+                            color: Colors.white,
+                            height: 1.15,
+                          ),
                         ),
                       ),
                       const SizedBox(height: 7),
                       Text(
                         '${widget.manifest.name} ${widget.manifest.version}',
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: Tokens.body(
                           size: 13,
@@ -1187,129 +1216,139 @@ class _CoreDetail extends StatelessWidget {
           : Tokens.panelGlass.copyWith(
               border: Border.all(color: Tokens.lineStrong),
             ),
-      child: ListView(
-        padding: EdgeInsets.fromLTRB(
-          24,
-          inSheet ? 16 : 24,
-          24,
-          24 + (inSheet ? MediaQuery.paddingOf(context).bottom : 0),
-        ),
-        children: [
-          if (inSheet) ...[
-            Center(
-              child: Container(
-                width: 44,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: Tokens.lineStrong,
-                  borderRadius: BorderRadius.circular(Tokens.radiusPill),
+      // The facts and buttons can run past a short panel or a TV's taller
+      // text; the fade at the edge says the panel scrolls.
+      child: OrbitScrollFade(
+        fadeColor: const Color(0xFF0C1522),
+        child: ListView(
+          padding: EdgeInsets.fromLTRB(
+            24,
+            inSheet ? 16 : 24,
+            24,
+            24 + (inSheet ? MediaQuery.paddingOf(context).bottom : 0),
+          ),
+          children: [
+            if (inSheet) ...[
+              Center(
+                child: Container(
+                  width: 44,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: Tokens.lineStrong,
+                    borderRadius: BorderRadius.circular(Tokens.radiusPill),
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 18),
-          ],
-          SizedBox(
-            height: 170,
-            child: CoreConsoleArt(coreId: m.id, systems: m.systems),
-          ),
-          const SizedBox(height: 14),
-          Text(
-            coreTitle(m),
-            style: Tokens.displayPanel.copyWith(color: Colors.white),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Flexible(
-                child: Text(
-                  '${m.name} ${m.version}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Tokens.body(size: 14, color: Tokens.muted, height: 1),
-                ),
-              ),
-              const SizedBox(width: 10),
-              _TrustPill(label: trust),
+              const SizedBox(height: 18),
             ],
-          ),
-          const SizedBox(height: 18),
-          if (installed) ...[
-            _PanelButton(
-              label: 'Show games',
-              icon: Icons.grid_view,
-              primary: true,
-              onPressed: () => actions.showGames(m),
+            SizedBox(
+              height: 170,
+              child: CoreConsoleArt(coreId: m.id, systems: m.systems),
             ),
-            const SizedBox(height: 8),
-            _PanelButton(
-              label: 'Core options',
-              icon: Icons.tune,
-              onPressed: () => showCoreOptionsSheet(
-                context,
-                state: state,
-                coreId: m.id,
-              ),
+            const SizedBox(height: 14),
+            Text(
+              coreTitle(m),
+              style: Tokens.displayPanel.copyWith(color: Colors.white),
             ),
-            const SizedBox(height: 8),
-            _PanelButton(
-              label: 'Remove',
-              icon: Icons.delete_outline,
-              onPressed: busy ? null : () => actions.confirmRemove(m),
-            ),
-          ] else ...[
-            _PanelButton(
-              label: busy
-                  ? (state.needsDownload(m) ? 'Cancel download' : 'Installing…')
-                  : 'Install',
-              icon: busy && state.needsDownload(m) ? Icons.close : Icons.download,
-              primary: true,
-              onPressed: busy
-                  ? (state.needsDownload(m) ? state.cancelCoreDownload : null)
-                  : (!canAdd ? null : () => actions.install(m)),
-            ),
-            const SizedBox(height: 8),
-            _PanelButton(
-              label: 'Install core from file',
-              icon: Icons.folder_open_outlined,
-              onPressed: busy ? null : actions.installPackageFlow,
-            ),
-          ],
-          const SizedBox(height: 20),
-          Container(
-            decoration: const BoxDecoration(
-              border: Border(top: BorderSide(color: Color(0x1ADDE6F4))),
-            ),
-            child: Column(
+            const SizedBox(height: 14),
+            Row(
               children: [
-                fact('Plays', exts.isEmpty ? '—' : exts),
-                fact('Licence', m.license.isEmpty ? '—' : m.license),
-                fact(
-                  'BIOS',
-                  m.biosRequired
-                      ? 'Required: ${m.biosFiles.join(', ')}. You supply these '
-                            'from hardware you own.'
-                      : 'Not required',
-                  color: m.biosRequired && installed ? Tokens.warn : null,
+                Flexible(
+                  child: Text(
+                    '${m.name} ${m.version}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Tokens.body(
+                      size: 14,
+                      color: Tokens.muted,
+                      height: 1,
+                    ),
+                  ),
                 ),
-                fact(
-                  'Source',
-                  installed
-                      ? 'Installed from the app bundle'
-                      : state.needsDownload(m)
-                          ? 'Downloaded on demand and SHA-256 verified'
-                          : 'Bundled with ezCORE · installs offline',
-                ),
-                fact(
-                  'Trust',
-                  trust == 'Verified'
-                      ? 'Built and checked by the ezCORE project.'
-                      : 'Installed by you from a file. Not reviewed by the '
-                            'project and never updated automatically.',
-                ),
+                const SizedBox(width: 10),
+                _TrustPill(label: trust),
               ],
             ),
-          ),
-        ],
+            const SizedBox(height: 18),
+            if (installed) ...[
+              _PanelButton(
+                label: 'Show games',
+                icon: Icons.grid_view,
+                primary: true,
+                onPressed: () => actions.showGames(m),
+              ),
+              const SizedBox(height: 8),
+              _PanelButton(
+                label: 'Core options',
+                icon: Icons.tune,
+                onPressed: () =>
+                    showCoreOptionsSheet(context, state: state, coreId: m.id),
+              ),
+              const SizedBox(height: 8),
+              _PanelButton(
+                label: 'Remove',
+                icon: Icons.delete_outline,
+                onPressed: busy ? null : () => actions.confirmRemove(m),
+              ),
+            ] else ...[
+              _PanelButton(
+                label: busy
+                    ? (state.needsDownload(m)
+                          ? 'Cancel download'
+                          : 'Installing…')
+                    : 'Install',
+                icon: busy && state.needsDownload(m)
+                    ? Icons.close
+                    : Icons.download,
+                primary: true,
+                onPressed: busy
+                    ? (state.needsDownload(m) ? state.cancelCoreDownload : null)
+                    : (!canAdd ? null : () => actions.install(m)),
+              ),
+              const SizedBox(height: 8),
+              _PanelButton(
+                label: 'Install core from file',
+                icon: Icons.folder_open_outlined,
+                onPressed: busy ? null : actions.installPackageFlow,
+              ),
+            ],
+            const SizedBox(height: 20),
+            Container(
+              decoration: const BoxDecoration(
+                border: Border(top: BorderSide(color: Color(0x1ADDE6F4))),
+              ),
+              child: Column(
+                children: [
+                  fact('Plays', exts.isEmpty ? '—' : exts),
+                  fact('Licence', m.license.isEmpty ? '—' : m.license),
+                  fact(
+                    'BIOS',
+                    m.biosRequired
+                        ? 'Required: ${m.biosFiles.join(', ')}. You supply these '
+                              'from hardware you own.'
+                        : 'Not required',
+                    color: m.biosRequired && installed ? Tokens.warn : null,
+                  ),
+                  fact(
+                    'Source',
+                    installed
+                        ? 'Installed from the app bundle'
+                        : state.needsDownload(m)
+                        ? 'Downloaded on demand and SHA-256 verified'
+                        : 'Bundled with ezCORE · installs offline',
+                  ),
+                  fact(
+                    'Trust',
+                    trust == 'Verified'
+                        ? 'Built and checked by the ezCORE project.'
+                        : 'Installed by you from a file. Not reviewed by the '
+                              'project and never updated automatically.',
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
