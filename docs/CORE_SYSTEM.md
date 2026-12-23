@@ -147,7 +147,7 @@ Cores run **in-process** (a libretro requirement) with these boundaries:
 |---|---|
 | Symbol isolation | `RTLD_LOCAL` — core symbols don't leak into the process namespace |
 | File access | Host dirs handed to the core explicitly (`ezcore_set_dirs`): system + per-game save dirs |
-| Network | Cores are built without network code paths; the app ships no network permissions (Android manifest: `VIBRATE` only) |
+| Network | Cores are built without network code paths. The app itself uses the network only when you turn cover lookups on, download a core, or check for updates (Android: `INTERNET`; macOS: the `network.client` entitlement) |
 | Integrity | Artifact sha256 checked against the manifest pin before load |
 | Crash containment | Harness tests fork() per core so a native crash can't kill the test VM; in-app crash isolation is post-v1 |
 

@@ -1,8 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Haptics on the touch pad (Settings → Controllers). No storage or
-         network permissions: files arrive via the system picker, cores and
-         the runtime ship inside the APK. -->
+    <!-- Haptics on the touch pad (Settings → Controllers). -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Covers, core downloads and the desktop update check are HTTP requests
+         (lib/services/art_fetcher.dart, core_downloader.dart,
+         update/update_checker.dart). The debug and profile manifests carry
+         this too, for hot reload; without it in the release manifest every
+         one of those requests fails on a shipped build. Files still arrive
+         through the system picker and cores ship inside the APK, so no
+         storage permission is needed. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="ezCORE"
         android:name="${applicationName}"

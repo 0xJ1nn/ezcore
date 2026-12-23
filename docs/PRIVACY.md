@@ -24,7 +24,7 @@ You can remove any of this by clearing the app's data or deleting its folder.
 
 ## What leaves the device
 
-Ordinarily, nothing. There are two exceptions:
+Ordinarily, nothing. There are three exceptions:
 
 - **Store purchases.** In the App Store and Google Play builds, a Diamond
   subscription or a tip is checked by Apple or Google on the device. ezCORE
@@ -36,6 +36,15 @@ Ordinarily, nothing. There are two exceptions:
   information about you, your library or your saves. You can turn it off in
   Settings › About under "Check for updates automatically". Store builds never
   make this request.
+- **Cover lookups and core downloads, when you ask for them.** Turning on
+  cover lookups in Settings sends a game's title (and its system) to the
+  Libretro thumbnail library to fetch its box art, and downloading a core
+  fetches that core's file from the project's GitHub releases. Both are off
+  until you choose them, and nothing about your library, files or saves is
+  sent with either request.
+
+Android and macOS release builds carry the network permission these requests
+need; nothing is sent except the requests above.
 
 ## What ezCORE does not do
 

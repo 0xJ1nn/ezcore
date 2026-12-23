@@ -28,19 +28,15 @@ class MainActivity : FlutterActivity() {
     // so a cancel and a success each answer Dart exactly once.
     private var pendingBackupPick: MethodChannel.Result? = null
     private val backupPickRequestCode = 0x4255434B // 'BUCK'
-    private var padConnected: Boolean = false
-    // Stick-as-dpad latch state so held sticks don't spam releases wrongly.
-    private val stickHeld = mutableSetOf<String>()
+    // One state per connected pad: its player port and what it holds, so a
+    // disconnect releases only that pad and the others keep playing.
+    private val pads = mutableMapOf<Int, PadState>()
+    private val ports = PadPorts()
     private var inputManager: InputManager? = null
     private val deviceListener = object : InputManager.InputDeviceListener {
         override fun onInputDeviceAdded(deviceId: Int) {}
         override fun onInputDeviceRemoved(deviceId: Int) {
-            if (padConnected) {
-                padConnected = false
-                stickHeld.clear()
-                gamepadChannel?.invokeMethod(
-                    "connection", mapOf("connected" to false, "name" to ""))
-            }
+            dropPad(deviceId)
         }
         override fun onInputDeviceChanged(deviceId: Int) {}
     }
@@ -158,28 +154,62 @@ class MainActivity : FlutterActivity() {
         event.source and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD ||
             event.source and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK
 
-    private fun announcePad(deviceId: Int) {
+    private fun padFor(deviceId: Int): PadState {
+        pads[deviceId]?.let { return it }
         val name = InputDevice.getDevice(deviceId)?.name ?: "Controller"
-        if (!padConnected) {
-            padConnected = true
-            gamepadChannel?.invokeMethod(
-                "connection", mapOf("connected" to true, "name" to name))
+        val state = PadState(name, ports.portOf(deviceId))
+        pads[deviceId] = state
+        gamepadChannel?.invokeMethod(
+            "connection", mapOf("connected" to true, "name" to name))
+        return state
+    }
+
+    private fun emitButton(pad: PadState, code: String, pressed: Boolean) {
+        if (pressed) {
+            if (!pad.held.add(code)) return
+        } else {
+            if (!pad.held.remove(code)) return
         }
+        // The stick or trigger already holds this code: nothing changes.
+        if (code in pad.analogHeld) return
+        gamepadChannel?.invokeMethod(
+            "button",
+            mapOf("code" to code, "pressed" to pressed, "port" to pad.port))
+    }
+
+    /**
+     * One pad left: its held codes are released first (a pad unplugged
+     * mid-press never sends its own key-up), then its port is freed. The
+     * other pads keep their own state and the connection only reports
+     * "disconnected" when none is left.
+     */
+    private fun dropPad(deviceId: Int) {
+        val pad = pads.remove(deviceId) ?: return
+        for (code in GamepadMapping.releaseCodes(pad.held + pad.analogHeld)) {
+            gamepadChannel?.invokeMethod(
+                "button",
+                mapOf("code" to code, "pressed" to false, "port" to pad.port))
+        }
+        pad.held.clear()
+        pad.analogHeld.clear()
+        ports.release(deviceId)
+        val remaining = pads.values.firstOrNull()
+        gamepadChannel?.invokeMethod(
+            "connection",
+            mapOf("connected" to (remaining != null),
+                "name" to (remaining?.name ?: "")))
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (isGamepadEvent(event)) {
-            announcePad(event.deviceId)
+            val pad = padFor(event.deviceId)
             val code = padCode(event.keyCode)
             if (code != null &&
                 (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP)) {
                 // Suppress key repeat: only genuine transitions cross the channel.
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 ||
                     event.action == KeyEvent.ACTION_UP) {
-                    gamepadChannel?.invokeMethod(
-                        "button",
-                        mapOf("code" to code,
-                            "pressed" to (event.action == KeyEvent.ACTION_DOWN)))
+                    emitButton(pad, code, event.action == KeyEvent.ACTION_DOWN)
                 }
                 return true
             }
@@ -187,48 +217,66 @@ class MainActivity : FlutterActivity() {
         return super.dispatchKeyEvent(event)
     }
 
-    private fun stickDirection(axis: Int, value: Float): String? {
-        val v = if (value.isNaN()) 0f else value
-        return when (axis) {
-            MotionEvent.AXIS_X, MotionEvent.AXIS_Z ->
-                if (v > 0.5f) "right" else if (v < -0.5f) "left" else null
-            MotionEvent.AXIS_Y, MotionEvent.AXIS_RZ ->
-                if (v > 0.5f) "down" else if (v < -0.5f) "up" else null
-            MotionEvent.AXIS_HAT_X ->
-                if (v > 0.5f) "right" else if (v < -0.5f) "left" else null
-            MotionEvent.AXIS_HAT_Y ->
-                if (v > 0.5f) "down" else if (v < -0.5f) "up" else null
-            else -> null
+    /** Strongest reading of the axes that mean the same trigger. */
+    private fun triggerValue(event: MotionEvent, axes: IntArray): Float {
+        var value = 0f
+        for (axis in axes) {
+            val v = event.getAxisValue(axis)
+            if (!v.isNaN() && v > value) value = v
         }
+        return value
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-        if (event.source and InputDevice.SOURCE_JOYSTICK ==
-            InputDevice.SOURCE_JOYSTICK &&
+        val source = event.source
+        if ((source and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK ||
+                source and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD) &&
             event.action == MotionEvent.ACTION_MOVE) {
-            announcePad(event.deviceId)
-            val axes = intArrayOf(
-                MotionEvent.AXIS_X, MotionEvent.AXIS_Y,
-                MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ,
-                MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y)
+            val pad = padFor(event.deviceId)
             val now = mutableSetOf<String>()
-            for (axis in axes) {
-                stickDirection(axis, event.getAxisValue(axis))?.let { now.add(it) }
+            for ((axis, name) in stickAxes) {
+                val value = event.getAxisValue(axis)
+                val normalized = GamepadMapping.axisValue(value)
+                now.addAll(GamepadMapping.stickCodes(name, value))
+                if (pad.axes[name] != normalized) {
+                    pad.axes[name] = normalized
+                    gamepadChannel?.invokeMethod(
+                        "axis",
+                        mapOf("axis" to name, "value" to normalized, "port" to pad.port))
+                }
             }
-            for (code in now - stickHeld) {
+            now.addAll(GamepadMapping.stickCodes("lx", event.getAxisValue(MotionEvent.AXIS_HAT_X)))
+            now.addAll(GamepadMapping.stickCodes("ly", event.getAxisValue(MotionEvent.AXIS_HAT_Y)))
+            now.addAll(GamepadMapping.triggerCodes(
+                triggerValue(event, intArrayOf(
+                    MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE)),
+                triggerValue(event, intArrayOf(
+                    MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS))))
+            for (code in now - pad.analogHeld) {
+                pad.analogHeld.add(code)
+                if (code in pad.held) continue
                 gamepadChannel?.invokeMethod(
-                    "button", mapOf("code" to code, "pressed" to true))
+                    "button",
+                    mapOf("code" to code, "pressed" to true, "port" to pad.port))
             }
-            for (code in stickHeld - now) {
+            for (code in pad.analogHeld - now) {
+                pad.analogHeld.remove(code)
+                if (code in pad.held) continue
                 gamepadChannel?.invokeMethod(
-                    "button", mapOf("code" to code, "pressed" to false))
+                    "button",
+                    mapOf("code" to code, "pressed" to false, "port" to pad.port))
             }
-            stickHeld.clear()
-            stickHeld.addAll(now)
             return true
         }
         return super.dispatchGenericMotionEvent(event)
     }
+
+    /** Left/right stick axes and the analog name each one reports. */
+    private val stickAxes = mapOf(
+        MotionEvent.AXIS_X to "lx",
+        MotionEvent.AXIS_Y to "ly",
+        MotionEvent.AXIS_Z to "rx",
+        MotionEvent.AXIS_RZ to "ry")
 
     private fun start(rate: Int) {
         stop()
@@ -333,6 +381,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         inputManager?.unregisterInputDeviceListener(deviceListener)
+        pads.clear()
+        ports.clear()
         videoBridge?.release()
         videoBridge = null
         stop()

@@ -31,6 +31,7 @@
 		5BFE0A20BCE4E4F22FB91717 /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9AB79B229E41A88BC4C72DF9 /* Pods_Runner.framework */; };
 		EAC000000000000000000001 /* PcmAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAC000000000000000000002 /* PcmAudio.swift */; };
 		BBBB00000000000000000001 /* EzcoreVideoTexture.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBBB00000000000000000002 /* EzcoreVideoTexture.swift */; };
+		BBBB00000000000000000003 /* EzcoreGamepad.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBBB00000000000000000004 /* EzcoreGamepad.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -92,6 +93,7 @@
 		E5C0AE2CC01BDE3A9B053745 /* Pods-Runner.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.debug.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.debug.xcconfig"; sourceTree = "<group>"; };
 		EAC000000000000000000002 /* PcmAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PcmAudio.swift; sourceTree = "<group>"; };
 		BBBB00000000000000000002 /* EzcoreVideoTexture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = EzcoreVideoTexture.swift; path = ../apple/EzcoreVideoTexture.swift; sourceTree = SOURCE_ROOT; };
+		BBBB00000000000000000004 /* EzcoreGamepad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = EzcoreGamepad.swift; path = ../apple/EzcoreGamepad.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -183,6 +185,7 @@
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
 				EAC000000000000000000002 /* PcmAudio.swift */,
 				BBBB00000000000000000002 /* EzcoreVideoTexture.swift */,
+				BBBB00000000000000000004 /* EzcoreGamepad.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
 				33CC11242044D66E0003C045 /* Resources */,
@@ -446,6 +449,7 @@
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
 				EAC000000000000000000001 /* PcmAudio.swift in Sources */,
 				BBBB00000000000000000001 /* EzcoreVideoTexture.swift in Sources */,
+				BBBB00000000000000000003 /* EzcoreGamepad.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
 			);

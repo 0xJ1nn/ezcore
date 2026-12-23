@@ -6,8 +6,8 @@ import '../emu/emulation_worker.dart' show kControllerPorts;
 ///
 /// The core has four controller ports; a pad takes one in connection order,
 /// keeps it while it stays connected, and a disconnect frees it for the next
-/// pad. Identity is the pad's name, the only stable label the platform
-/// backends report. Pure data: hot-plug order is decided here, in one place,
+/// pad. Identity is the device path the backend opened, never the model name:
+/// two controllers of the same model share that. Pure data: hot-plug order is decided here, in one place,
 /// and the player asks this map instead of assuming every pad is player one.
 class PadPorts {
   final Map<String, int> _portOf = {};

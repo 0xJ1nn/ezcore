@@ -6,6 +6,10 @@ All notable changes to ezCORE are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Network requests work in release builds on Android and macOS. The release Android manifest had no internet permission and the macOS release entitlements had no network client grant, so every cover lookup, core download and update check failed in a shipped build while debug builds worked. [android, macos]
+- Controllers on iOS, macOS and Android now behave like the desktop ones: every connected pad is followed with its own player number (the first pad is player one, two pads of the same model are two players, and a pad that comes back takes the lowest free number), the stick sends its analog position as well as its direction, up and down are no longer swapped on Apple systems, and Android reads the L2/R2 triggers however a pad reports them (as buttons or as analog axes). Unplugging one pad now releases only that pad's held buttons and leaves the others playing, instead of clearing every pad and reporting no controller while one is still connected. [ios, android, macos]
+
 ### Changed
 - Play time is now recorded while a game really runs, so the game page and the List show a real figure instead of a dash. Only time actually spent playing counts -- not the pause menu, not a game left in the background -- it is written about once a minute and when you leave, so a crash loses at most a minute, and fast-forward counts as real time. It is kept with the game's saves, so removing a game keeps or drops it exactly as it keeps or drops them. An unknown figure is left out rather than shown as a dash. [ios, android, macos, linux, windows]
 - The pause menu has a Speed row with 1x, 2x and 4x side by side, chosen with left and right on keys or pad or with a tap. The speed applies at once and the menu stays open; a small pill shows the speed while you play, and a tap on it returns to 1x. The hold and toggle fast-forward bindings use the last speed you chose, and a core that cannot keep the chosen speed says the speed it reached instead of pretending. [ios, android, macos, linux, windows]
