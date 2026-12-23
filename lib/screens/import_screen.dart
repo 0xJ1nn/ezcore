@@ -1106,6 +1106,7 @@ class _ImportScreenState extends State<ImportScreen>
             constraints: const BoxConstraints(maxWidth: 320),
             child: _OrbitAction(
               key: const Key('import-empty-choose-another'),
+              autofocus: true,
               label: 'Choose another folder',
               primary: false,
               compact: phone,
@@ -2440,6 +2441,7 @@ class _ReviewSummary extends StatelessWidget {
       primary: true,
       compact: compact,
       enabled: ready > 0 && !busy,
+      autofocus: true,
       onTap: onAdd,
     );
     return Column(
@@ -2473,6 +2475,7 @@ class _ReviewSummary extends StatelessWidget {
         const SizedBox(height: 12),
         _OrbitAction(
           key: const Key('import-different-folder'),
+          autofocus: ready == 0,
           label: 'Choose a different folder',
           primary: false,
           compact: compact,
@@ -2484,7 +2487,7 @@ class _ReviewSummary extends StatelessWidget {
   }
 }
 
-class _OrbitAction extends StatelessWidget {
+class _OrbitAction extends StatefulWidget {
   const _OrbitAction({
     super.key,
     required this.label,
@@ -2493,6 +2496,7 @@ class _OrbitAction extends StatelessWidget {
     required this.enabled,
     required this.onTap,
     this.glyph,
+    this.autofocus = false,
   });
 
   final String label;
@@ -2502,8 +2506,28 @@ class _OrbitAction extends StatelessWidget {
   final VoidCallback onTap;
   final String? glyph;
 
+  /// Selected as soon as the step opens, so Enter or a controller's A works
+  /// without looking for the button first.
+  final bool autofocus;
+
+  @override
+  State<_OrbitAction> createState() => _OrbitActionState();
+}
+
+class _OrbitActionState extends State<_OrbitAction> {
+  bool _focused = false;
+
   @override
   Widget build(BuildContext context) {
+    final _OrbitAction(
+      :label,
+      :primary,
+      :compact,
+      :enabled,
+      :onTap,
+      :glyph,
+      :autofocus,
+    ) = widget;
     final decoration = primary
         ? Tokens.primaryButton(
             state: enabled ? OrbitButtonState.rest : OrbitButtonState.disabled,
@@ -2518,10 +2542,19 @@ class _OrbitAction extends StatelessWidget {
         child: Material(
           color: Colors.transparent,
           child: InkWell(
+            autofocus: autofocus && enabled,
+            onFocusChange: (v) => setState(() => _focused = v),
             onTap: enabled ? onTap : null,
             borderRadius: BorderRadius.circular(12),
             child: Container(
-              decoration: decoration,
+              // The halo would shine through the see-through second button.
+              decoration: switch ((_focused, primary)) {
+                (false, _) => decoration,
+                (true, true) => decoration.copyWith(boxShadow: Tokens.halo),
+                (true, false) => decoration.copyWith(
+                  border: Border.all(color: Tokens.accent, width: 2),
+                ),
+              },
               alignment: Alignment.center,
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Row(
@@ -2538,7 +2571,7 @@ class _OrbitAction extends StatelessWidget {
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Text(
-                        glyph!,
+                        glyph,
                         style: Tokens.display(
                           size: 12,
                           weight: FontWeight.w700,

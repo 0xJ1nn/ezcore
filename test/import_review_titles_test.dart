@@ -3,6 +3,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:ezcore/models/game_entry.dart';
@@ -170,6 +171,26 @@ void main() {
       contains('1 file was not added. The list says why.'),
     );
     expect(shown.whereType<String>().join(' '), isNot(contains('.txt')));
+  });
+
+  testWidgets('Enter adds the games, as the button says', (tester) async {
+    final state = await open(
+      tester,
+      scanFixture: ImportScanFixture(
+        root: '~/Games',
+        results: [
+          ImportResult(
+            filePath: 'Games/GBA/invented_title.gba',
+            game: game('Games/GBA/invented_title.gba'),
+          ),
+        ],
+      ),
+    );
+    await scan(tester);
+    expect(state.games, isEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(state.games, hasLength(1));
   });
 
   testWidgets('a title the library knows wins over the file name',
