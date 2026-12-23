@@ -714,6 +714,9 @@ class _PortraitStack extends StatelessWidget {
   }
 }
 
+/// The width the game page's four actions need on one row, compact.
+const _landscapeActions = 526.0;
+
 class _LandscapeStack extends StatelessWidget {
   const _LandscapeStack({required this.data});
   final _DetailData data;
@@ -724,14 +727,19 @@ class _LandscapeStack extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, c) {
           final pad = 20.0;
-          final coverWidth = math.min(150.0, c.maxHeight * 0.36);
+          // The four actions measure 526 px side by side at their compact
+          // widths. The cover takes what is left (the design's 150 on a
+          // wide window), so no button drops onto a second row on a short
+          // phone and pushes the snapshots off the screen.
+          final coverWidth = (c.maxWidth - pad * 2 - 16 - _landscapeActions)
+              .clamp(56.0, 150.0);
           return SingleChildScrollView(
             padding: EdgeInsets.fromLTRB(pad, 12, pad, 16),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _CoverArt(game: data.game, width: coverWidth, yaw: 8, pitch: 2),
-                const SizedBox(width: 26),
+                const SizedBox(width: 16),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1693,7 +1701,11 @@ class _FavouriteButtonState extends State<_FavouriteButton> {
               // drops below 48 px.
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                // Both factors: the target is 48 px around the heart, not the
+                // whole row it is laid out in.
                 child: Center(
+                  widthFactor: 1,
+                  heightFactor: 1,
                   child: AnimatedContainer(
                     duration: Tokens.fastDur,
                     curve: Tokens.ease,
@@ -1756,6 +1768,8 @@ class _RoundButtonState extends State<_RoundButton> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
               child: Center(
+                widthFactor: 1,
+                heightFactor: 1,
                 child: AnimatedContainer(
                   duration: Tokens.fastDur,
                   curve: Tokens.ease,
