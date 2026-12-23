@@ -7,6 +7,8 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- The installed Linux app loads its own runtime library at startup instead of printing "cannot open shared object file" and depending on another part of the app to load it first. [linux]
+- A touchpad, touch screen or drawing tablet is no longer taken for a controller on Linux. It could press directions in menus and games and take the place of player one. [linux]
 - Network requests work in release builds on Android and macOS. The release Android manifest had no internet permission and the macOS release entitlements had no network client grant, so every cover lookup, core download and update check failed in a shipped build while debug builds worked. [android, macos]
 - Controllers on iOS, macOS and Android now behave like the desktop ones: every connected pad is followed with its own player number (the first pad is player one, two pads of the same model are two players, and a pad that comes back takes the lowest free number), the stick sends its analog position as well as its direction, up and down are no longer swapped on Apple systems, and Android reads the L2/R2 triggers however a pad reports them (as buttons or as analog axes). Unplugging one pad now releases only that pad's held buttons and leaves the others playing, instead of clearing every pad and reporting no controller while one is still connected. [ios, android, macos]
 

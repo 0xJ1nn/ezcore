@@ -30,13 +30,27 @@ import 'pad_ports.dart';
 /// callback as raw axis deltas, never as a button and never as a
 /// connection announcement (a mouse node streams EV_REL continuously
 /// and would otherwise present itself as a gamepad).
+///
+/// Only controllers are opened. A touchpad, touch screen or tablet reports
+/// ABS_X/Y exactly like a stick, so [isController] asks the kernel what a
+/// node can do before it gets a player number.
 class LinuxEvdevPads {
-  LinuxEvdevPads();
+  LinuxEvdevPads({
+    this.devInputRoot = '/dev/input',
+    this.sysInputRoot = '/sys/class/input',
+  });
+
+  /// Where the event nodes and their descriptions live; tests use a folder.
+  final String devInputRoot;
+  final String sysInputRoot;
 
   bool _running = false;
   Timer? _rescan;
   final _devices = <String, _EvdevDevice>{};
   final _announced = <String>{};
+
+  /// Nodes that are not controllers, until they disappear.
+  final _ignored = <String>{};
 
   /// Which player each open device is; a reconnect takes the lowest free one.
   final _ports = PadPorts();
@@ -66,6 +80,54 @@ class LinuxEvdevPads {
   };
 
   static const absAxes = <int>{0, 1, 3, 4}; // ABS_X/Y/RX/RY
+
+  /// The codes set in one kernel capability file: hex words of 64 bits, the
+  /// highest codes first. Throws [FormatException] on anything else.
+  static Set<int> parseCapabilities(String text) {
+    final words = text.trim().split(RegExp(r'\s+')).reversed.toList();
+    return {
+      for (final (i, word) in words.indexed)
+        for (final (bit, digit)
+            in BigInt.parse(word, radix: 16).toRadixString(2).split('').reversed.indexed)
+          if (digit == '1') i * 64 + bit,
+    };
+  }
+
+  /// Whether a node with these buttons, axes and properties is a controller.
+  static bool isController({
+    required Set<int> key,
+    required Set<int> abs,
+    required Set<int> props,
+  }) {
+    // BTN_SOUTH on a gamepad, BTN_TRIGGER on a joystick.
+    if (!key.contains(0x130) && !key.contains(0x120)) return false;
+    // INPUT_PROP_ACCELEROMETER: the motion sensor inside a pad.
+    if (props.contains(6)) return false;
+    // BTN_TOOL_* and BTN_TOUCH: touchpad, touch screen or tablet.
+    if (key.any((code) => code >= 0x140 && code <= 0x14f)) return false;
+    // Mouse buttons on absolute axes: a pointer in a virtual machine.
+    if (abs.contains(0) && key.contains(0x110)) return false;
+    // KEY_A, KEY_ENTER and KEY_SPACE: a keyboard with spare button codes.
+    return !key.containsAll(const {30, 28, 57});
+  }
+
+  /// [isController] for a node such as `event3`, or null when the kernel's
+  /// description of it cannot be read.
+  bool? _isControllerNode(String node) {
+    Set<int> read(String file) => parseCapabilities(
+        File('$sysInputRoot/$node/device/$file').readAsStringSync());
+    try {
+      return isController(
+        key: read('capabilities/key'),
+        abs: read('capabilities/abs'),
+        props: read('properties'),
+      );
+    } on FileSystemException {
+      return null;
+    } on FormatException {
+      return null;
+    }
+  }
 
   // Linux input-event-codes.h relative-axis numbers.
   static const relCodes = <int, String>{
@@ -338,8 +400,18 @@ class LinuxEvdevPads {
       void Function(bool, String) onConnection,
       [void Function(String, int)? onPointer]) {
     for (var i = 0; i < 32; i++) {
-      final path = '/dev/input/event$i';
+      final path = '$devInputRoot/event$i';
       if (_devices.containsKey(path)) continue;
+      if (!File(path).existsSync()) {
+        _ignored.remove(path);
+        continue;
+      }
+      if (_ignored.contains(path)) continue;
+      final controller = _isControllerNode('event$i');
+      if (controller != true) {
+        if (controller == false) _ignored.add(path);
+        continue;
+      }
       RandomAccessFile? raf;
       try {
         raf = File(path).openSync(mode: FileMode.read);
@@ -419,6 +491,7 @@ class LinuxEvdevPads {
     }
     _devices.clear();
     _announced.clear();
+    _ignored.clear();
     _ports.clear();
   }
 
