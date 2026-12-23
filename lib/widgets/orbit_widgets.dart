@@ -127,24 +127,47 @@ class OrbitRail extends StatelessWidget {
       ),
       child: short
           ? _shortColumn(context, items)
-          : Column(
-              children: [
-                for (final it in items) ...[
-                  if (it.id == 'import')
-                    const SizedBox(height: Tokens.railAddGap),
-                  _RailButton(
-                    item: it,
-                    active: page == it.id,
-                    short: false,
-                    hideLabel: handheld,
-                    height: Tokens.railItemHeight,
-                    onTap: () =>
-                        it.id == 'import' ? onAddGames?.call() : onGo(it.id),
-                  ),
-                  const SizedBox(height: Tokens.railItemGap),
-                ],
-              ],
-            ),
+          : _fullColumn(items, handheld: handheld),
+    );
+  }
+
+  /// The full rail with labels. A large text size (or a short TV window)
+  /// would make the five stops taller than the window: the gaps close first
+  /// and the button height then shrinks, down to a 48 px minimum, so the rail
+  /// never overflows and never needs to scroll.
+  Widget _fullColumn(List<OrbitNavItem> items, {required bool handheld}) {
+    return LayoutBuilder(
+      builder: (context, c) {
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final wanted = Tokens.railItemHeight * scale;
+        final fixed = 96 + 28 + Tokens.railAddGap;
+        final count = items.length;
+        var gap = Tokens.railItemGap;
+        var itemHeight = wanted;
+        final room = c.maxHeight - fixed - gap * count;
+        if (room < wanted * count) {
+          gap = 4;
+          final room2 = c.maxHeight - fixed - gap * count;
+          itemHeight = (room2 / count).clamp(48.0, wanted);
+        }
+        return Column(
+          children: [
+            for (final it in items) ...[
+              if (it.id == 'import') SizedBox(height: Tokens.railAddGap),
+              _RailButton(
+                item: it,
+                active: page == it.id,
+                short: false,
+                hideLabel: handheld,
+                height: itemHeight,
+                onTap: () =>
+                    it.id == 'import' ? onAddGames?.call() : onGo(it.id),
+              ),
+              SizedBox(height: gap),
+            ],
+          ],
+        );
+      },
     );
   }
 
