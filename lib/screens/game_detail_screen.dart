@@ -147,7 +147,11 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
             label: 'Images',
             extensions: ['png', 'jpg', 'jpeg', 'webp'],
             mimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
-            uniformTypeIdentifiers: ['public.png', 'public.jpeg', 'public.webp'],
+            uniformTypeIdentifiers: [
+              'public.png',
+              'public.jpeg',
+              'public.webp',
+            ],
           ),
         ],
       );
@@ -622,80 +626,85 @@ class _PortraitStack extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final side = 44.0;
-    final coverWidth = math.min(280.0, width * 0.42);
+    // An upright tablet is wide: the cover, the title and the actions stay a
+    // readable column instead of stretching across the whole screen.
+    final column = math.min(width - side * 2, 720.0);
+    final coverWidth = math.min(280.0, column * 0.42);
     return SafeArea(
       child: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(side, 24, side, 40),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
+        child: Center(
+          child: SizedBox(
+            width: column,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _RoundButton(
-                  tooltip: 'Back',
-                  icon: Symbols.arrowBack,
-                  onPressed: data.actions.back,
+                Row(
+                  children: [
+                    _RoundButton(
+                      tooltip: 'Back',
+                      icon: Symbols.arrowBack,
+                      onPressed: data.actions.back,
+                    ),
+                    // One favourite control per page: the action row below
+                    // carries the heart, as design 5c has it.
+                  ],
                 ),
-                const Spacer(),
-                _FavouriteButton(
-                  favorite: data.game.favorite,
-                  onPressed: data.actions.favourite,
+                const SizedBox(height: 28),
+                Center(
+                  child: _CoverArt(
+                    game: data.game,
+                    width: coverWidth,
+                    yaw: 8,
+                    pitch: 2,
+                  ),
+                ),
+                const SizedBox(height: 32),
+                Center(
+                  child: _Badges(game: data.game, mode: _BadgeMode.tablet),
+                ),
+                const SizedBox(height: 18),
+                Center(
+                  child: _Title(
+                    text: data.game.title,
+                    size: 44,
+                    align: TextAlign.center,
+                    maxLines: 2,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Center(child: _MetaLine(text: data.metaLine)),
+                const SizedBox(height: 26),
+                Center(child: _StatsStrip(data: data, compact: true)),
+                const SizedBox(height: 28),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: _actionChildren(
+                    data,
+                    compact: true,
+                    compactWidths: false,
+                  ),
+                ),
+                const SizedBox(height: 34),
+                _SnapshotHeader(showNote: false, phone: false),
+                const SizedBox(height: 14),
+                _SnapshotRow(
+                  system: data.game.system,
+                  saves: data.saves,
+                  width: width - side * 2,
+                  cardWidth: 178,
+                  thumbHeight: 110,
+                  showNames: false,
+                  showSlotTags: true,
+                  compactCaptions: true,
+                  onLoad: data.actions.playSlot,
+                  onMenu: data.actions.snapshotMenu,
                 ),
               ],
             ),
-            const SizedBox(height: 28),
-            Center(
-              child: _CoverArt(
-                game: data.game,
-                width: coverWidth,
-                yaw: 8,
-                pitch: 2,
-              ),
-            ),
-            const SizedBox(height: 32),
-            Center(
-              child: _Badges(game: data.game, mode: _BadgeMode.tablet),
-            ),
-            const SizedBox(height: 18),
-            Center(
-              child: _Title(
-                text: data.game.title,
-                size: 44,
-                align: TextAlign.center,
-                maxLines: 2,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Center(child: _MetaLine(text: data.metaLine)),
-            const SizedBox(height: 26),
-            Center(child: _StatsStrip(data: data, compact: true)),
-            const SizedBox(height: 28),
-            Wrap(
-              alignment: WrapAlignment.center,
-              spacing: 10,
-              runSpacing: 10,
-              children: _actionChildren(
-                data,
-                compact: true,
-                compactWidths: false,
-              ),
-            ),
-            const SizedBox(height: 34),
-            _SnapshotHeader(showNote: false, phone: false),
-            const SizedBox(height: 14),
-            _SnapshotRow(
-              system: data.game.system,
-              saves: data.saves,
-              width: width - side * 2,
-              cardWidth: 178,
-              thumbHeight: 110,
-              showNames: false,
-              showSlotTags: true,
-              compactCaptions: true,
-              onLoad: data.actions.playSlot,
-              onMenu: data.actions.snapshotMenu,
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -931,30 +940,50 @@ class _PhonePortrait extends StatelessWidget {
                   onPressed: () => data.actions.play(data.hasAuto),
                 ),
                 const SizedBox(height: 10),
-                Row(
-                  children: [
-                    if (data.hasAuto) ...[
-                      Expanded(
-                        child: _ActionButton(
+                // Two buttons side by side when their labels fit; a narrow
+                // phone or a large text size stacks them full width instead
+                // of cutting "From start" or "Cheats · n".
+                LayoutBuilder(
+                  builder: (context, row) {
+                    final scale = MediaQuery.textScalerOf(context).scale(1);
+                    final stacked = row.maxWidth < 300 * scale;
+                    final buttons = [
+                      if (data.hasAuto)
+                        _ActionButton(
                           label: 'From start',
                           icon: Symbols.restartAlt,
                           height: 56,
                           fontSize: 16,
                           onPressed: () => data.actions.play(false),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                    ],
-                    Expanded(
-                      child: _ActionButton(
+                      _ActionButton(
                         label: data.cheatsLabel(full: false),
                         icon: Symbols.bolt,
                         height: 56,
                         fontSize: 16,
                         onPressed: data.actions.cheats,
                       ),
-                    ),
-                  ],
+                    ];
+                    if (stacked) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var i = 0; i < buttons.length; i++) ...[
+                            if (i > 0) const SizedBox(height: 10),
+                            buttons[i],
+                          ],
+                        ],
+                      );
+                    }
+                    return Row(
+                      children: [
+                        for (var i = 0; i < buttons.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 10),
+                          Expanded(child: buttons[i]),
+                        ],
+                      ],
+                    );
+                  },
                 ),
               ],
             ),
@@ -1722,10 +1751,7 @@ class _RoundButtonState extends State<_RoundButton> {
             // The circle is drawn at [size] (44 in the design); the touch
             // target around it is at least 48, per the accessibility gate.
             child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                minWidth: 48,
-                minHeight: 48,
-              ),
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
               child: Center(
                 child: AnimatedContainer(
                   duration: Tokens.fastDur,
