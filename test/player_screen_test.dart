@@ -663,7 +663,9 @@ void main() {
     final m = recede.transform;
     expect(
       math.sqrt(m.entry(0, 0) * m.entry(0, 0) + m.entry(0, 2) * m.entry(0, 2)),
-      closeTo(0.68, 0.01),
+      // 68% of the picture's own width, capped so it stays clear of the
+      // pause panel; the picture is larger now, so the cap sets it.
+      closeTo(0.6217, 0.005),
     );
     expect(
       math.atan2(m.entry(0, 2), m.entry(0, 0)),
