@@ -10,6 +10,8 @@ import 'core_session_backend.dart';
 import 'emulation_worker.dart';
 import 'native_loop_session.dart';
 import 'pcm_output.dart';
+import 'process_session_backend.dart';
+import 'stuck_game.dart';
 import 'video_texture.dart';
 
 /// Frame scheduling/presentation only; native sessions belong to the worker.
@@ -252,6 +254,12 @@ class PlayerController extends ChangeNotifier {
   Timer? _timer;
   Future<void>? _inFlight;
   Future<void>? _closeFuture;
+
+  /// A stuck core still runs in this process; see [StuckGameException].
+  static bool _stuckGame = false;
+
+  @visibleForTesting
+  static void forgetStuckGame() => _stuckGame = false;
   DateTime? _lastFrameAt;
 
   void _notify() {
@@ -269,6 +277,9 @@ class PlayerController extends ChangeNotifier {
     int language = 0,
     String username = '',
   }) async {
+    if (_stuckGame && worker is! ProcessSessionBackend) {
+      throw const StuckGameException();
+    }
     final info = await worker.open(
       runtimeRef: runtimeRef,
       corePath: corePath,
@@ -712,15 +723,22 @@ class PlayerController extends ChangeNotifier {
     _onCoreShutdown = null;
     _timer?.cancel();
     _videoTimer?.cancel();
-    await _inFlight;
+    // A stuck core never answers; the worker's own limit deals with it.
+    await _inFlight?.timeout(const Duration(seconds: 2), onTimeout: () {});
     final loop = _loop;
     _loop = null;
     _usingNativeLoop = false;
     await _loopStatsSub?.cancel();
     _loopStatsSub = null;
-    loop?.dispose();
+    final stopped = loop?.dispose() ?? true;
     try {
+      // Closing the session under a thread that is still in the core would
+      // crash the app, so a stuck one is left as it is.
+      if (!stopped) throw const StuckGameException();
       await worker.close();
+    } on StuckGameException {
+      _stuckGame = true;
+      rethrow;
     } finally {
       if (_audioReady) await audio.stop();
       _audioReady = false;
@@ -731,7 +749,7 @@ class PlayerController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    unawaited(close());
+    close().ignore();
     frame?.dispose();
     frame = null;
     super.dispose();

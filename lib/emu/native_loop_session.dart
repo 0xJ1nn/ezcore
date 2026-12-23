@@ -92,7 +92,10 @@ abstract interface class NativeLoopBinding {
   bool get symbolsPresent;
   bool get videoBridgePresent;
   int start(int sessionAddress, {int fps = 60});
-  void stop(int loop);
+
+  /// Ends the loop. False when the core never came back from its frame: its
+  /// thread is still in there, so nothing of that session may be touched.
+  bool stop(int loop);
   void setButton(int loop, int port, int id, bool pressed);
   void clearButtons(int loop, int port);
   void setAnalog(int loop, int port, int stick, int axis, int value);
@@ -178,17 +181,19 @@ class NativeLoopSession {
     });
   }
 
-  void stop() {
+  bool stop() {
     final loop = _loop;
     _loop = null;
     _sampler?.cancel();
     _sampler = null;
-    if (loop != null) binding.stop(loop);
+    return loop == null || binding.stop(loop);
   }
 
-  void dispose() {
-    stop();
+  /// False when the core is stuck; see [NativeLoopBinding.stop].
+  bool dispose() {
+    final stopped = stop();
     _stats.close();
+    return stopped;
   }
 
   /// Writes the runtime's button atomic. No frame round trip is involved.
@@ -382,6 +387,8 @@ typedef _ControlDart = int Function(Pointer<Void>, bool);
 typedef _SpeedNative = Uint64 Function(Pointer<Void>, Uint32);
 typedef _SpeedDart = int Function(Pointer<Void>, int);
 typedef _WaitNative = Bool Function(Pointer<Void>, Uint64, Uint32, Pointer<Bool>);
+typedef _StopWithinNative = Bool Function(Pointer<Void>, Uint32);
+typedef _StopWithinDart = bool Function(Pointer<Void>, int);
 typedef _WaitDart = bool Function(Pointer<Void>, int, int, Pointer<Bool>);
 typedef _StatsNative = Bool Function(Pointer<Void>, Pointer<_LoopStats>);
 typedef _StatsDart = bool Function(Pointer<Void>, Pointer<_LoopStats>);
@@ -421,6 +428,7 @@ class FfiNativeLoopBinding implements NativeLoopBinding {
 
   _StartDart? _start;
   _VoidDart? _stop;
+  _StopWithinDart? _stopWithin;
   _ButtonDart? _button;
   _ClearDart? _clear;
   _AnalogDart? _analog;
@@ -445,6 +453,11 @@ class FfiNativeLoopBinding implements NativeLoopBinding {
       _stop = lib
           .lookup<NativeFunction<_VoidNative>>('ezcore_loop_stop')
           .asFunction<_VoidDart>();
+      if (lib.providesSymbol('ezcore_loop_stop_within')) {
+        _stopWithin = lib
+            .lookup<NativeFunction<_StopWithinNative>>('ezcore_loop_stop_within')
+            .asFunction<_StopWithinDart>();
+      }
       _button = lib
           .lookup<NativeFunction<_ButtonNative>>('ezcore_loop_set_button')
           .asFunction<_ButtonDart>();
@@ -556,7 +569,13 @@ class FfiNativeLoopBinding implements NativeLoopBinding {
   }
 
   @override
-  void stop(int loop) => _stop?.call(Pointer<Void>.fromAddress(loop));
+  bool stop(int loop) {
+    final pointer = Pointer<Void>.fromAddress(loop);
+    final within = _stopWithin;
+    if (within != null) return within(pointer, 1500);
+    _stop?.call(pointer);
+    return true;
+  }
 
   @override
   void setButton(int loop, int port, int id, bool pressed) => _button?.call(
