@@ -24,6 +24,7 @@ import '../services/core_staging.dart';
 import '../services/repo_layout.dart';
 import '../services/persistence_service.dart';
 import '../services/content_importer.dart';
+import '../services/game_archive.dart';
 import '../services/hash_verifier.dart';
 import '../services/native_dirs.dart';
 import '../version.dart';
@@ -846,6 +847,11 @@ class AppState extends ChangeNotifier {
     final importer = ContentImporter(const PlatformHashVerifier());
     final catalog = {for (final m in registry.catalog) m.id: m};
     final known = games.map((g) => g.sha1).toSet();
+    // Zips already in the library are not unpacked again on every start.
+    final archives = {
+      for (final g in games)
+        if (GameArchive.holdsGame(g.filePath, g.extension)) g.filePath,
+    };
     var added = 0;
     var scanned = 0;
     for (final folder in folders) {
@@ -853,6 +859,7 @@ class AppState extends ChangeNotifier {
         folder,
         knownShas: known,
         catalog: catalog,
+        knownArchives: archives,
       );
       for (final result in scan.results) {
         if (result.isSuccess && result.game != null) {

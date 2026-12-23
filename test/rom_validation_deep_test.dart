@@ -352,7 +352,7 @@ void main() {
       final result = await ContentImporter(const _StubHashVerifier())
           .importFile(f.path, knownShas: {}, catalog: loadCatalog());
       expect(result.isSkipped, isTrue);
-      expect(result.skippedReason, contains('No core for extension'));
+      expect(result.skippedReason, contains('does not play'));
     });
   });
 
@@ -387,7 +387,7 @@ void main() {
       final result = await ContentImporter(const _StubHashVerifier())
           .importFile(f.path, knownShas: {}, catalog: loadCatalog());
       expect(result.isSkipped, isTrue);
-      expect(result.skippedReason, contains('content validation'));
+      expect(result.skippedReason, contains('is not a game'));
     });
   });
 }

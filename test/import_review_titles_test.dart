@@ -140,6 +140,38 @@ void main() {
     }
   });
 
+  testWidgets('a file that cannot be added is listed with its reason',
+      (tester) async {
+    await open(
+      tester,
+      scanFixture: const ImportScanFixture(
+        root: '~/Games',
+        results: [
+          ImportResult(
+            filePath: 'Games/GBA/two_games.zip',
+            skippedReason: 'This zip holds several games.',
+            refused: true,
+          ),
+          ImportResult(
+            filePath: 'Games/GBA/notes.txt',
+            skippedReason: 'ezCORE does not play .txt files.',
+          ),
+        ],
+      ),
+    );
+    await scan(tester);
+
+    final shown = texts(tester);
+    expect(shown, contains('Two Games'));
+    expect(shown, contains('This zip holds several games.'));
+    expect(shown, contains('Not added'));
+    expect(
+      shown.whereType<String>().join(' '),
+      contains('1 file was not added. The list says why.'),
+    );
+    expect(shown.whereType<String>().join(' '), isNot(contains('.txt')));
+  });
+
   testWidgets('a title the library knows wins over the file name',
       (tester) async {
     await open(

@@ -28,6 +28,7 @@ import '../services/core_staging.dart';
 import '../services/core_system_data.dart';
 import '../services/cover_art.dart';
 import '../services/gamepad.dart';
+import '../services/game_archive.dart';
 import '../services/human_time.dart';
 import '../services/local_data_dir.dart';
 import '../services/pad_mapping.dart';
@@ -457,6 +458,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         }
         if (!mounted || leaving) return;
         final data = await PlatformLocalDataDirProvider().localDataDir();
+        final content = await openContent(game, data);
         final system = await Directory(
           '${data.path}/system',
         ).create(recursive: true);
@@ -504,7 +506,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         await player.open(
           runtimeRef: runtimeRef,
           corePath: corePath,
-          contentPath: File(game.filePath).absolute.path,
+          contentPath: content.absolute.path,
           systemDir: system.path,
           saveDir: saves.path,
           coreOptions: widget.state.coreOptionsFor(

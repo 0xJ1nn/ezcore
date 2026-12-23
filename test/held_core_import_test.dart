@@ -16,6 +16,8 @@ import 'package:ezcore/models/core_manifest.dart';
 import 'package:ezcore/services/content_importer.dart';
 import 'package:ezcore/services/hash_verifier.dart';
 
+import 'support/zip_builder.dart';
+
 class _Hash implements HashVerifier {
   @override
   Future<String> sha256File(String path) async => 'sha-${path.hashCode}';
@@ -120,7 +122,7 @@ void main() {
   });
 
   test('a zipped Game Boy game is accepted', () async {
-    final result = await importBytes('game.zip', zipOf('game.gb', gbRom()));
+    final result = await importBytes('game.zip', zipOf({'game.gb': gbRom()}));
     expect(result.isSuccess, isTrue,
         reason: result.skippedReason ?? result.error);
     expect(result.game!.system, 'gb');
@@ -129,61 +131,6 @@ void main() {
   test('a real Mega Drive file is still refused with a plain reason', () async {
     final result = await importBytes('game.md', genesisRom());
     expect(result.isSkipped, isTrue);
-    expect(result.skippedReason, contains('on hold'));
+    expect(result.skippedReason, contains('cannot be played yet'));
   });
-}
-
-/// A stored (uncompressed) ZIP holding one entry, enough for the importer's
-/// central-directory reader. Built here so no archive is committed.
-List<int> zipOf(String entryName, List<int> data) {
-  final name = entryName.codeUnits;
-  final out = <int>[];
-  List<int> le16(int v) => [v & 0xFF, (v >> 8) & 0xFF];
-  List<int> le32(int v) =>
-      [v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF, (v >> 24) & 0xFF];
-
-  out.addAll([0x50, 0x4B, 0x03, 0x04]);
-  out.addAll(le16(20));
-  out.addAll(le16(0));
-  out.addAll(le16(0)); // store
-  out.addAll(le16(0));
-  out.addAll(le16(0));
-  out.addAll(le32(0)); // crc
-  out.addAll(le32(data.length));
-  out.addAll(le32(data.length));
-  out.addAll(le16(name.length));
-  out.addAll(le16(0));
-  out.addAll(name);
-  out.addAll(data);
-
-  final cdOffset = out.length;
-  out.addAll([0x50, 0x4B, 0x01, 0x02]);
-  out.addAll(le16(20));
-  out.addAll(le16(20));
-  out.addAll(le16(0));
-  out.addAll(le16(0));
-  out.addAll(le16(0));
-  out.addAll(le16(0));
-  out.addAll(le32(0));
-  out.addAll(le32(data.length));
-  out.addAll(le32(data.length));
-  out.addAll(le16(name.length));
-  out.addAll(le16(0));
-  out.addAll(le16(0));
-  out.addAll(le16(0));
-  out.addAll(le16(0));
-  out.addAll(le32(0));
-  out.addAll(le32(0));
-  out.addAll(name);
-  final cdSize = out.length - cdOffset;
-
-  out.addAll([0x50, 0x4B, 0x05, 0x06]);
-  out.addAll(le16(0));
-  out.addAll(le16(0));
-  out.addAll(le16(1));
-  out.addAll(le16(1));
-  out.addAll(le32(cdSize));
-  out.addAll(le32(cdOffset));
-  out.addAll(le16(0));
-  return out;
 }

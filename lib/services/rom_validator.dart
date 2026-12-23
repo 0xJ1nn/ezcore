@@ -2,6 +2,9 @@
 
 import 'dart:io';
 
+import 'game_archive.dart';
+import 'system_labels.dart';
+
 /// Identity of a candidate game file: its system when the content can be
 /// recognized, or a rejection reason when the file is not playable ROM
 /// content for any bundled core.
@@ -55,6 +58,10 @@ class RomValidator {
 
   /// Minimum plausible ROM size in bytes (512 bytes).
   static const minRomSize = 512;
+
+  /// Said to the player when the contents do not fit the file name.
+  static const notAGame =
+      'This file is damaged, or it is not a game for the system its name says.';
 
   /// Maximum size in bytes for cartridge and descriptor formats (512 MB).
   ///
@@ -336,14 +343,13 @@ class RomValidator {
   Future<RomIdentity> identify(String filePath, String extension) async {
     final file = File(filePath);
     if (!file.existsSync()) {
-      return const RomIdentity(rejectReason: 'File does not exist');
+      return const RomIdentity(rejectReason: 'This file is no longer there.');
     }
 
     final stat = await file.stat();
     final size = stat.size;
     if (size == 0) {
-      return const RomIdentity(
-          rejectReason: 'Not a valid ROM file (content validation failed)');
+      return const RomIdentity(rejectReason: 'This file is empty.');
     }
 
     final ext = extension.toLowerCase();
@@ -351,7 +357,8 @@ class RomValidator {
     if (size > limit) {
       return RomIdentity(
           rejectReason:
-              'File is too large for .$ext (${_limitLabel(limit)} limit)');
+              'This file is too large. A .$ext game can have up to '
+              '${_limitLabel(limit)}.');
     }
 
     // Read enough of the head to cover every magic offset in the table
@@ -360,11 +367,11 @@ class RomValidator {
     final bytes = await _readRange(file, 0, size < _headWindow ? size : _headWindow);
     if (bytes.isEmpty) {
       return const RomIdentity(
-          rejectReason: 'Not a valid ROM file (content validation failed)');
+          rejectReason: notAGame);
     }
     final looksText = _isTextFile(bytes);
     const invalid =
-        RomIdentity(rejectReason: 'Not a valid ROM file (content validation failed)');
+        RomIdentity(rejectReason: notAGame);
 
     // Text-by-spec formats: a real cue/playlist/descriptor/launcher IS
     // text — accept it; reject binary impostors (inverse gate).
@@ -381,7 +388,8 @@ class RomValidator {
     }
 
     // Size and text gates apply to every binary format.
-    if (size < minRomSize || looksText) return invalid;
+    // A zip of a few notes is tiny and still deserves its own answer.
+    if ((size < minRomSize && ext != 'zip') || looksText) return invalid;
 
     // Content identification for ambiguous extensions. Branches that can
     // decide immediately return; the rest record a detected system and
@@ -400,7 +408,7 @@ class RomValidator {
         for (final doom in _doomWads) {
           if (_matchesAt(bytes, 0, doom)) {
             return const RomIdentity(
-                rejectReason: 'Doom WAD — no core in the catalog can run it');
+                rejectReason: 'This is a Doom file, which ezCORE does not play.');
           }
         }
         return invalid;
@@ -422,7 +430,7 @@ class RomValidator {
               bytes[off + 2] == 0x00 &&
               bytes[off + 3] == 0x00) {
             return const RomIdentity(
-                rejectReason: 'Windows executable — not playable DOS content');
+                rejectReason: 'This is a Windows program. ezCORE plays DOS programs only.');
           }
           return const RomIdentity(system: 'dos');
         }
@@ -434,7 +442,7 @@ class RomValidator {
         if (size % 2352 == 0 && _matchesAt(bytes, 0, _cdSync)) {
           return const RomIdentity(
               rejectReason:
-                  'Raw disc track — import its .cue or .gdi descriptor instead');
+                  'This is one track of a disc. Add its .cue or .gdi file instead.');
         }
         // Cartridges commonly distributed as .bin: identify by header
         // before falling back to the Atari 2600 size heuristic.
@@ -464,7 +472,7 @@ class RomValidator {
           return const RomIdentity(system: 'atari2600');
         }
         return const RomIdentity(
-            rejectReason: 'Unrecognized .bin contents — no core can play it');
+            rejectReason: 'ezCORE does not recognise this .bin file as a game.');
 
       case 'zip':
         // PK magic must be present before treating it as an archive.
@@ -612,7 +620,8 @@ class RomValidator {
         !_sameFamily(expected, foreign)) {
       return RomIdentity(
           rejectReason:
-              'Content looks like a $foreign ROM — not .$ext content');
+              'This is a ${systemLabel(foreign)} game with the wrong ending '
+              '(.$ext).');
     }
 
     // Check magic bytes for the extension.
@@ -726,11 +735,11 @@ class RomValidator {
     if (systems.length > 1) {
       return const RomIdentity(
           rejectReason:
-              'Archive mixes several systems — keep one system per archive');
+              GameArchive.several);
     }
     if (chipLike) return const RomIdentity(system: 'arcade');
     return const RomIdentity(
-        rejectReason: 'Archive holds no recognizable game ROMs');
+        rejectReason: 'This zip holds no game that ezCORE plays.');
   }
 
   /// Extracts entry names from ZIP central directory headers

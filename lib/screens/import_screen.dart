@@ -67,7 +67,7 @@ class ImportScreen extends StatefulWidget {
 enum _Step { source, scan, review }
 
 /// What the importer says about one file, in the design's four words.
-enum _FileKind { ready, duplicate, noCore, notGame }
+enum _FileKind { ready, duplicate, noCore, refused, notGame }
 
 /// A scripted scan for the design-parity capture harness.
 ///
@@ -397,12 +397,13 @@ class _ImportScreenState extends State<ImportScreen>
     try {
       for (final input in toScan) {
         if (await File(input).exists()) {
-          final one = await importer.importFile(
+          final checked = await importer.importFile(
             File(input).absolute.path,
             knownShas: known,
             catalog: catalog,
             knownTitles: knownTitles,
           );
+          final one = checked.picked;
           scanned.add(one);
           live(one);
         } else if (await Directory(input).exists()) {
@@ -701,6 +702,7 @@ class _ImportScreenState extends State<ImportScreen>
     }
     final reason = (r.skippedReason ?? r.error ?? '').toLowerCase();
     if (reason.contains('duplicate')) return _FileKind.duplicate;
+    if (r.refused) return _FileKind.refused;
     return _FileKind.notGame;
   }
 
@@ -711,6 +713,7 @@ class _ImportScreenState extends State<ImportScreen>
     final ready = <ImportResult>[];
     final duplicate = <ImportResult>[];
     final skipped = <ImportResult>[];
+    final refused = <ImportResult>[];
     for (final r in results) {
       switch (_kindOf(r)) {
         case _FileKind.ready:
@@ -719,12 +722,17 @@ class _ImportScreenState extends State<ImportScreen>
           duplicate.add(r);
         case _FileKind.noCore:
           skipped.add(r);
+        case _FileKind.refused:
+          refused.add(r);
         case _FileKind.notGame:
           break;
       }
     }
-    return [...ready, ...duplicate, ...skipped];
+    // A folder full of other programs must not bury the games.
+    return [...refused.take(_refusedShown), ...ready, ...duplicate, ...skipped];
   }
+
+  static const _refusedShown = 20;
 
   int get _readyCount =>
       results.where((r) => _kindOf(r) == _FileKind.ready).length;
@@ -734,7 +742,8 @@ class _ImportScreenState extends State<ImportScreen>
   /// still a Game Boy Advance file).
   String _systemOf(ImportResult r) {
     final game = r.game;
-    if (game != null) return game.system;
+    final system = game?.system ?? r.system;
+    if (system != null) return system;
     final ext = r.filePath.split('.').last.toLowerCase();
     for (final m in state.registry.catalog) {
       if (m.extensions.any((e) => e.toLowerCase() == ext)) {
@@ -1337,6 +1346,7 @@ class _ImportScreenState extends State<ImportScreen>
       ready: _readyCount,
       duplicate: results.where((r) => _kindOf(r) == _FileKind.duplicate).length,
       noCore: results.where((r) => _kindOf(r) == _FileKind.noCore).length,
+      refused: results.where((r) => _kindOf(r) == _FileKind.refused).length,
       showGlyph: !phone,
       compact: phone || compact,
       busy: busy,
@@ -2121,6 +2131,7 @@ class _FileLogRow extends StatelessWidget {
         phone ? 'No core' : 'No system installed',
         Tokens.warn,
       ),
+      _FileKind.refused => ('Cannot be added', Tokens.warn),
       _FileKind.notGame => ('Not a game', Tokens.separator),
     };
     return Row(
@@ -2257,6 +2268,7 @@ class _ReviewRow extends StatelessWidget {
         '${systemLabel(system)} · same file as one you have',
       _FileKind.noCore =>
         '${systemLabel(system)} · no core installed for this system',
+      _FileKind.refused ||
       _FileKind.notGame => result.skippedReason ?? result.error ?? 'Not a game',
     };
     return Container(
@@ -2299,12 +2311,13 @@ class _ReviewRow extends StatelessWidget {
                 const SizedBox(height: 6),
                 Text(
                   subtitle,
-                  maxLines: 1,
+                  // A reason is a whole sentence; the rest are short facts.
+                  maxLines: kind == _FileKind.refused ? 3 : 1,
                   overflow: TextOverflow.ellipsis,
                   style: Tokens.body(
                     size: phone ? 12 : 13,
                     color: Tokens.muted,
-                    height: 1,
+                    height: kind == _FileKind.refused ? 1.35 : 1,
                   ),
                 ),
               ],
@@ -2334,6 +2347,7 @@ class _StatusPill extends StatelessWidget {
         Symbols.contentCopy,
       ),
       _FileKind.noCore => ('Skipped', Tokens.warn, Symbols.block),
+      _FileKind.refused => ('Not added', Tokens.warn, Symbols.block),
       _FileKind.notGame => ('Skipped', Tokens.separator, Symbols.block),
     };
     return Container(
@@ -2368,6 +2382,7 @@ class _ReviewSummary extends StatelessWidget {
     required this.ready,
     required this.duplicate,
     required this.noCore,
+    required this.refused,
     required this.showGlyph,
     required this.compact,
     required this.busy,
@@ -2378,6 +2393,7 @@ class _ReviewSummary extends StatelessWidget {
   final int ready;
   final int duplicate;
   final int noCore;
+  final int refused;
   final bool showGlyph;
   final bool compact;
   final bool busy;
@@ -2400,13 +2416,18 @@ class _ReviewSummary extends StatelessWidget {
             : '$noCore need a system you haven’t installed',
       );
     }
-    if (parts.isEmpty) {
-      return 'Ready to add. Nothing has been copied or moved.';
-    }
-    final joined = parts.length == 1
-        ? parts.first
-        : '${parts.first} and ${parts.last}';
-    return 'Ready to add. $joined. Nothing has been copied or moved.';
+    final lead = ready > 0 || refused == 0 ? 'Ready to add. ' : '';
+    final joined = switch (parts.length) {
+      0 => '',
+      1 => '${parts.first}. ',
+      _ => '${parts.first} and ${parts.last}. ',
+    };
+    final left = switch (refused) {
+      0 => '',
+      1 => '1 file was not added. The list says why. ',
+      _ => '$refused files were not added. The list says why. ',
+    };
+    return '$lead$left${joined}Nothing has been copied or moved.';
   }
 
   @override
@@ -2769,6 +2790,7 @@ String _size(int bytes) {
 Color _blockColour(String system, _FileKind kind) {
   switch (kind) {
     case _FileKind.noCore:
+    case _FileKind.refused:
     case _FileKind.notGame:
       return const Color(0xFF38434C);
     case _FileKind.duplicate:

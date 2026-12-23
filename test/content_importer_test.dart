@@ -8,6 +8,8 @@ import 'package:ezcore/models/core_manifest.dart';
 import 'package:ezcore/services/content_importer.dart';
 import 'package:ezcore/services/hash_verifier.dart';
 
+import 'support/zip_builder.dart';
+
 class FakeHashVerifier implements HashVerifier {
   FakeHashVerifier(this._hashes);
   final Map<String, String> _hashes;
@@ -203,7 +205,7 @@ void main() {
         catalog: _catalog(),
       );
       expect(result.isError, isTrue);
-      expect(result.error, contains('does not exist'));
+      expect(result.error, contains('no longer there'));
     });
 
     test('rejects files with extensions mapped to blocked cores', () async {
@@ -215,7 +217,7 @@ void main() {
         catalog: _catalog(),
       );
       expect(result.isSkipped, isTrue);
-      expect(result.skippedReason, contains('is on hold'));
+      expect(result.skippedReason, contains('cannot be played yet'));
     });
 
     test('skips files with no matching core', () async {
@@ -227,7 +229,7 @@ void main() {
         catalog: _catalog(),
       );
       expect(result.isSkipped, isTrue);
-      expect(result.skippedReason, contains('No core for extension'));
+      expect(result.skippedReason, contains('does not play'));
     });
 
     test('skips duplicate files by hash', () async {
@@ -297,7 +299,7 @@ void main() {
         catalog: _catalog(),
       );
       expect(result.isSkipped, isTrue);
-      expect(result.skippedReason, contains('Not a valid ROM'));
+      expect(result.skippedReason, contains('is not a game'));
     });
 
     test('rejects files with wrong magic bytes', () async {
@@ -309,7 +311,7 @@ void main() {
         catalog: _catalog(),
       );
       expect(result.isSkipped, isTrue);
-      expect(result.skippedReason, contains('Not a valid ROM'));
+      expect(result.skippedReason, contains('is not a game'));
     });
 
     test('rejects files that are too small', () async {
@@ -321,7 +323,7 @@ void main() {
         catalog: _catalog(),
       );
       expect(result.isSkipped, isTrue);
-      expect(result.skippedReason, contains('Not a valid ROM'));
+      expect(result.skippedReason, contains('is not a game'));
     });
   });
 
@@ -539,8 +541,13 @@ void main() {
     });
 
     test('zip holding a single .nes ROM goes to the NES core', () async {
-      final zip = _zipWith('game.nes', 0x00);
-      final result = await importFile('nes-pack.zip', zip);
+      final zip = zipOf({
+        'game.nes': [0x4E, 0x45, 0x53, 0x1A, ...List.filled(40976 - 4, 0)],
+      });
+      final file = await writeBytes('nes-pack.zip', zip);
+      // The game inside is hashed, at a path only the importer knows.
+      final result = await ContentImporter(const DartHashVerifier())
+          .importFile(file.path, knownShas: {}, catalog: catalog);
       expect(result.isSuccess, isTrue,
           reason: result.skippedReason ?? result.error);
       expect(result.game!.coreId, 'nesbyte');
@@ -548,68 +555,6 @@ void main() {
     });
 
   });
-}
-
-/// A miniature but spec-shaped ZIP archive (store method) carrying one
-/// named entry, used to exercise archive content sniffing: local header,
-/// central directory header, end-of-central-directory. Big enough to
-/// clear the 512-byte minimum ROM size.
-List<int> _zipWith(String entryName, int padByte) {
-  final name = entryName.codeUnits;
-  final data = List<int>.filled(600, padByte);
-  final out = <int>[];
-
-  List<int> le16(int v) => [v & 0xFF, (v >> 8) & 0xFF];
-  List<int> le32(int v) =>
-      [v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF, (v >> 24) & 0xFF];
-
-  // Local file header (30 bytes + name + data).
-  out.addAll([0x50, 0x4B, 0x03, 0x04]);
-  out.addAll(le16(20)); // version needed
-  out.addAll(le16(0)); // flags
-  out.addAll(le16(0)); // method: store
-  out.addAll(le16(0)); // mod time
-  out.addAll(le16(0)); // mod date
-  out.addAll(le32(0)); // crc32
-  out.addAll(le32(data.length)); // compressed size
-  out.addAll(le32(data.length)); // uncompressed size
-  out.addAll(le16(name.length));
-  out.addAll(le16(0)); // extra length
-  out.addAll(name);
-  out.addAll(data);
-
-  final cdOffset = out.length;
-  // Central directory header (46 bytes + name).
-  out.addAll([0x50, 0x4B, 0x01, 0x02]);
-  out.addAll(le16(20)); // version made by
-  out.addAll(le16(20)); // version needed
-  out.addAll(le16(0)); // flags
-  out.addAll(le16(0)); // method
-  out.addAll(le16(0)); // time
-  out.addAll(le16(0)); // date
-  out.addAll(le32(0)); // crc
-  out.addAll(le32(data.length)); // compressed size
-  out.addAll(le32(data.length)); // uncompressed size
-  out.addAll(le16(name.length));
-  out.addAll(le16(0)); // extra
-  out.addAll(le16(0)); // comment
-  out.addAll(le16(0)); // disk start
-  out.addAll(le16(0)); // internal attrs
-  out.addAll(le32(0)); // external attrs
-  out.addAll(le32(0)); // local header offset
-  out.addAll(name);
-  final cdSize = out.length - cdOffset;
-
-  // End of central directory.
-  out.addAll([0x50, 0x4B, 0x05, 0x06]);
-  out.addAll(le16(0)); // disk
-  out.addAll(le16(0)); // cd start disk
-  out.addAll(le16(1)); // entries on this disk
-  out.addAll(le16(1)); // total entries
-  out.addAll(le32(cdSize));
-  out.addAll(le32(cdOffset));
-  out.addAll(le16(0)); // comment length
-  return out;
 }
 
 /// Catalog mirroring the real one's extension overlaps: several cores
