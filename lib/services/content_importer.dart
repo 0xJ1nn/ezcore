@@ -4,9 +4,11 @@ import 'dart:io';
 
 import '../models/core_manifest.dart';
 import '../models/game_entry.dart';
+import 'game_archive.dart';
 import 'game_titles.dart';
 import 'hash_verifier.dart';
 import 'rom_validator.dart';
+import 'system_labels.dart';
 
 /// Result of a single file import attempt.
 class ImportResult {
@@ -15,9 +17,30 @@ class ImportResult {
     this.game,
     this.skippedReason,
     this.error,
+    this.system,
+    this.refused = false,
   });
 
   final String filePath;
+
+  /// The system found in the contents, known for a duplicate too.
+  final String? system;
+
+  /// True for a file that looks like a game but cannot be added, so the
+  /// player is told why. Other files in a folder are passed over in silence.
+  final bool refused;
+
+  /// The same outcome for a file the player picked by hand, which always
+  /// gets an answer.
+  ImportResult get picked => game != null || refused
+      ? this
+      : ImportResult(
+          filePath: filePath,
+          skippedReason: skippedReason,
+          error: error,
+          system: system,
+          refused: true,
+        );
 
   /// Set when the file was successfully imported.
   final GameEntry? game;
@@ -79,29 +102,44 @@ class ContentImporter {
     required Set<String> knownShas,
     required Map<String, CoreManifest> catalog,
     Map<String, String> knownTitles = const {},
+    Set<String> knownArchives = const {},
   }) async {
     final file = File(filePath);
     if (!file.existsSync()) {
-      return ImportResult(filePath: filePath, error: 'File does not exist');
+      return ImportResult(
+        filePath: filePath,
+        error: 'This file is no longer there.',
+        refused: true,
+      );
     }
 
-    // Hold cores: reject any file whose system maps to a blocked core.
     final ext = filePath.split('.').last.toLowerCase();
     final matchingCores = catalog.values.where(
       (m) => m.extensions.map((e) => e.toLowerCase()).contains(ext),
     );
-    for (final core in matchingCores) {
-      if (core.blocked) {
-        return ImportResult(
-          filePath: filePath,
-          skippedReason: 'Rejected: ${core.name} is on hold',
-        );
-      }
-    }
     if (matchingCores.isEmpty) {
       return ImportResult(
         filePath: filePath,
-        skippedReason: 'No core for extension .$ext',
+        skippedReason: 'ezCORE does not play .$ext files.',
+      );
+    }
+    if (ext == 'zip') {
+      if (knownArchives.contains(filePath)) return _duplicate(filePath, null);
+      final zipped = await _importZipped(
+        filePath,
+        knownShas: knownShas,
+        catalog: catalog,
+        knownTitles: knownTitles,
+      );
+      if (zipped != null) return zipped;
+    }
+    // Nothing at all can play this extension: say why before reading bytes.
+    final playableByExt = matchingCores.where((m) => !m.blocked).toList();
+    if (playableByExt.isEmpty) {
+      return ImportResult(
+        filePath: filePath,
+        skippedReason: _notYet(matchingCores.first.systems.firstOrNull ?? ext),
+        refused: true,
       );
     }
 
@@ -114,22 +152,42 @@ class ContentImporter {
     if (identity.rejected) {
       return ImportResult(
         filePath: filePath,
-        skippedReason: identity.rejectReason ??
-            'Not a valid ROM file (content validation failed)',
+        skippedReason: identity.rejectReason ?? RomValidator.notAGame,
+        refused: true,
       );
+    }
+
+    // Hold cores: a file is refused only when the system its content
+    // belongs to has no core that can run it. Deciding on the extension
+    // alone refused an Atari 2600 .bin because a held Mega Drive core also
+    // lists .bin, while the Atari core plays it fine.
+    final system = identity.system;
+    var playable = playableByExt;
+    if (system != null) {
+      final forSystem = playableByExt.where((m) => m.systems.contains(system));
+      if (forSystem.isNotEmpty) {
+        playable = forSystem.toList();
+      } else {
+        final held =
+            matchingCores.any((m) => m.blocked && m.systems.contains(system));
+        if (held || system == 'arcade') {
+          return ImportResult(
+            filePath: filePath,
+            skippedReason: _notYet(system),
+            system: system,
+            refused: true,
+          );
+        }
+      }
     }
 
     final sha = (await _hashVerifier.sha256File(filePath)).toLowerCase();
     if (knownShas.contains(sha)) {
-      return ImportResult(
-        filePath: filePath,
-        skippedReason: 'Duplicate (already in library)',
-      );
+      return _duplicate(filePath, system);
     }
 
-    final core = _selectCore(matchingCores.toList(), identity.system);
-    final system =
-        identity.system ?? (core.systems.isNotEmpty ? core.systems.first : ext);
+    final core = _selectCore(playable, identity.system);
+    final label = system ?? (core.systems.isNotEmpty ? core.systems.first : ext);
     // The name a player reads, not the dump's file name: the library's own
     // title for this content first, then the cleaned file name, and the
     // cartridge header only when the file name is no title at all.
@@ -141,7 +199,7 @@ class ContentImporter {
     final game = GameEntry(
       id: 'imp-$sha',
       title: title,
-      system: system,
+      system: label,
       filePath: filePath,
       extension: ext,
       fileSize: await file.length(),
@@ -152,13 +210,97 @@ class ContentImporter {
     return ImportResult(filePath: filePath, game: game);
   }
 
+  static const duplicateReason = 'Duplicate (already in library)';
+
+  static ImportResult _duplicate(String filePath, String? system) =>
+      ImportResult(
+        filePath: filePath,
+        skippedReason: duplicateReason,
+        system: system,
+      );
+
+  static String _notYet(String system) =>
+      '${systemLabel(system)} games cannot be played yet.';
+
+  /// Imports the cartridge game inside a zip, or returns null when the zip is
+  /// something else (a DOS or ScummVM set), which its core opens itself.
+  ///
+  /// The entry keeps the path of the player's zip but the ending, size and
+  /// hash of the game inside: a zipped and an unzipped copy are one game.
+  Future<ImportResult?> _importZipped(
+    String zipPath, {
+    required Set<String> knownShas,
+    required Map<String, CoreManifest> catalog,
+    required Map<String, String> knownTitles,
+  }) async {
+    final temp = await Directory.systemTemp.createTemp('ezcore-zip-');
+    try {
+      final inner = await GameArchive.unpack(zipPath, temp);
+      if (inner == null) return null;
+      final result = await importFile(
+        inner.path,
+        knownShas: knownShas,
+        catalog: catalog,
+        knownTitles: knownTitles,
+      );
+      final game = result.game;
+      if (game == null) {
+        return ImportResult(
+          filePath: zipPath,
+          skippedReason: result.skippedReason ?? result.error,
+          system: result.system,
+          refused: result.skippedReason != duplicateReason,
+        );
+      }
+      return ImportResult(
+        filePath: zipPath,
+        system: game.system,
+        game: GameEntry(
+          id: game.id,
+          title: gameTitle(
+            filePath: zipPath,
+            libraryTitle: knownTitles[game.sha1] ?? '',
+            headerTitle: game.headerTitle,
+          ),
+          system: game.system,
+          filePath: zipPath,
+          extension: game.extension,
+          fileSize: game.fileSize,
+          sha1: game.sha1,
+          coreId: game.coreId,
+          headerTitle: game.headerTitle,
+        ),
+      );
+    } on ArchiveException catch (e) {
+      return ImportResult(
+        filePath: zipPath,
+        skippedReason: e.message,
+        refused: true,
+      );
+    } finally {
+      try {
+        await temp.delete(recursive: true);
+      } on FileSystemException {
+        // The system clears its own temporary folder.
+      }
+    }
+  }
+
   /// Identifies an existing file's content without hashing or importing.
   ///
   /// Used by the library rescan to reconcile entries imported under older
   /// rules: fix a wrong system/core label, or drop files that are not
   /// playable ROM content for any bundled core.
-  Future<RomIdentity> identifyFile(String filePath, String extension) =>
-      _romValidator.identify(filePath, extension);
+  Future<RomIdentity> identifyFile(String filePath, String extension) async {
+    if (!GameArchive.holdsGame(filePath, extension)) {
+      return _romValidator.identify(filePath, extension);
+    }
+    // The contents were checked when the zip was added; reading its list is
+    // enough here and keeps a rescan of many zips quick.
+    final inside = await GameArchive.inspect(filePath);
+    if (inside.extension == extension) return const RomIdentity();
+    return RomIdentity(rejectReason: inside.refusal ?? RomValidator.notAGame);
+  }
 
   /// Picks the best core for [system] among [cores] claiming the file.
   ///
@@ -215,6 +357,7 @@ class ContentImporter {
     required Map<String, CoreManifest> catalog,
     Map<String, String> knownTitles = const {},
     void Function(ImportResult)? onResult,
+    Set<String> knownArchives = const {},
   }) async {
     final dir = Directory(dirPath);
     if (!dir.existsSync()) {
@@ -226,7 +369,7 @@ class ContentImporter {
 
     final results = <ImportResult>[];
     await _scanRecursive(
-        dir, knownShas, catalog, results, onResult, knownTitles);
+        dir, knownShas, catalog, results, onResult, knownTitles, knownArchives);
     return ImportScan(results: results);
   }
 
@@ -238,19 +381,21 @@ class ContentImporter {
     List<ImportResult> results,
     void Function(ImportResult)? onResult,
     Map<String, String> knownTitles,
+    Set<String> knownArchives,
   ) async {
     for (final entity in dir.listSync(followLinks: false)) {
       if (entity is Directory) {
         final dirName = entity.path.split(RegExp(r'[\\/]')).last;
         if (shouldSkipDir(dirName)) continue;
-        await _scanRecursive(
-            entity, knownShas, catalog, results, onResult, knownTitles);
+        await _scanRecursive(entity, knownShas, catalog, results, onResult,
+            knownTitles, knownArchives);
       } else if (entity is File) {
         final result = await importFile(
           entity.path,
           knownShas: knownShas,
           catalog: catalog,
           knownTitles: knownTitles,
+          knownArchives: knownArchives,
         );
         results.add(result);
         onResult?.call(result);

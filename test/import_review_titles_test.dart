@@ -3,6 +3,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:ezcore/models/game_entry.dart';
@@ -138,6 +139,58 @@ void main() {
       expect(t, isNot(contains('[b]')), reason: t);
       expect(t, isNot(contains('.gba')), reason: t);
     }
+  });
+
+  testWidgets('a file that cannot be added is listed with its reason',
+      (tester) async {
+    await open(
+      tester,
+      scanFixture: const ImportScanFixture(
+        root: '~/Games',
+        results: [
+          ImportResult(
+            filePath: 'Games/GBA/two_games.zip',
+            skippedReason: 'This zip holds several games.',
+            refused: true,
+          ),
+          ImportResult(
+            filePath: 'Games/GBA/notes.txt',
+            skippedReason: 'ezCORE does not play .txt files.',
+          ),
+        ],
+      ),
+    );
+    await scan(tester);
+
+    final shown = texts(tester);
+    expect(shown, contains('Two Games'));
+    expect(shown, contains('This zip holds several games.'));
+    expect(shown, contains('Not added'));
+    expect(
+      shown.whereType<String>().join(' '),
+      contains('1 file was not added. The list says why.'),
+    );
+    expect(shown.whereType<String>().join(' '), isNot(contains('.txt')));
+  });
+
+  testWidgets('Enter adds the games, as the button says', (tester) async {
+    final state = await open(
+      tester,
+      scanFixture: ImportScanFixture(
+        root: '~/Games',
+        results: [
+          ImportResult(
+            filePath: 'Games/GBA/invented_title.gba',
+            game: game('Games/GBA/invented_title.gba'),
+          ),
+        ],
+      ),
+    );
+    await scan(tester);
+    expect(state.games, isEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(state.games, hasLength(1));
   });
 
   testWidgets('a title the library knows wins over the file name',
