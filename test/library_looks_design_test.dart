@@ -15,6 +15,7 @@ import 'package:ezcore/widgets/game_dock.dart';
 import 'package:ezcore/widgets/library_looks/grid_look.dart';
 import 'package:ezcore/widgets/library_looks/library_cover.dart';
 import 'package:ezcore/widgets/library_looks/list_look.dart';
+import 'package:ezcore/widgets/library_looks/look_picker_sheet.dart';
 import 'package:ezcore/widgets/library_looks/shelf_look.dart';
 import 'package:ezcore/widgets/library_looks/wall_look.dart';
 import 'package:flutter/material.dart';
@@ -279,8 +280,18 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Library look'), findsOneWidget);
     expect(find.text('Same games, five ways to browse.'), findsOneWidget);
+    // The header's look pill also names the current look ("List"), so scope
+    // the check to the sheet.
+    final sheet = find.ancestor(
+      of: find.text('Library look'),
+      matching: find.byType(LookPickerSheet),
+    );
     for (final label in ['3D shelf', 'Shelf', 'Wall', 'Grid', 'List']) {
-      expect(find.text(label), findsOneWidget, reason: label);
+      expect(
+        find.descendant(of: sheet, matching: find.text(label)),
+        findsOneWidget,
+        reason: label,
+      );
     }
     await t.tap(find.text('Grid'));
     await t.pumpAndSettle();
