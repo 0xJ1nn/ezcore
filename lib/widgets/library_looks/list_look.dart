@@ -23,45 +23,50 @@ class ListLook extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (compact) return _PhoneList(actions: actions);
-    // The measured list puts its column header at y=232, 18 px above where
-    // the shared content band would otherwise start it.
-    return Transform.translate(
-      offset: const Offset(0, -18),
-      child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(
-          height: 28,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 44),
-            child: _RowLayout(
-              child: const [
-                SizedBox.shrink(),
-                _HeaderCell('TITLE'),
-                _HeaderCell('SYSTEM'),
-                _HeaderCell('LAST PLAYED'),
-                _HeaderCell('PLAYED'),
-                _HeaderCell('SNAPSHOTS'),
-                _HeaderCell('SIZE'),
-              ],
-            ),
+    // The wide list needs about 900 px for its column grid; a narrower window
+    // (a sideways phone, a tiny desktop window) gets the phone list, whose
+    // two lines fit a thumb width.
+    return LayoutBuilder(
+      builder: (context, c) {
+        if (compact || c.maxWidth < 900) return _PhoneList(actions: actions);
+        // The measured list puts its column header at y=232, 18 px above where
+        // the shared content band would otherwise start it.
+        return Transform.translate(
+          offset: const Offset(0, -18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                height: 28,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 44),
+                  child: _RowLayout(
+                    child: const [
+                      SizedBox.shrink(),
+                      _HeaderCell('TITLE'),
+                      _HeaderCell('SYSTEM'),
+                      _HeaderCell('LAST PLAYED'),
+                      _HeaderCell('PLAYED'),
+                      _HeaderCell('SNAPSHOTS'),
+                      _HeaderCell('SIZE'),
+                    ],
+                  ),
+                ),
+              ),
+              Expanded(
+                child: ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(44, 6, 44, 24),
+                  itemCount: actions.games.length,
+                  separatorBuilder: (_, _) =>
+                      const SizedBox(height: LookTheme.listRowGap),
+                  itemBuilder: (context, i) =>
+                      _ListRow(game: actions.games[i], actions: actions),
+                ),
+              ),
+            ],
           ),
-        ),
-        Expanded(
-          child: ListView.separated(
-            padding: const EdgeInsets.fromLTRB(44, 6, 44, 24),
-            itemCount: actions.games.length,
-            separatorBuilder: (_, _) =>
-                const SizedBox(height: LookTheme.listRowGap),
-            itemBuilder: (context, i) => _ListRow(
-              game: actions.games[i],
-              actions: actions,
-            ),
-          ),
-        ),
-      ],
-      ),
+        );
+      },
     );
   }
 }
@@ -71,7 +76,8 @@ class _HeaderCell extends StatelessWidget {
   final String text;
 
   @override
-  Widget build(BuildContext context) => Text(text, style: LookTheme.columnHeader);
+  Widget build(BuildContext context) =>
+      Text(text, style: LookTheme.columnHeader);
 }
 
 /// The shared column geometry: a fixed thumb cell, a flexible title cell and
@@ -120,16 +126,11 @@ class _ListRow extends StatelessWidget {
         decoration: BoxDecoration(
           color: selected ? const Color(0x1ADDE6F4) : Colors.transparent,
           borderRadius: BorderRadius.circular(12),
-          border: selected
-              ? Border.all(color: const Color(0x99007BFF))
-              : null,
+          border: selected ? Border.all(color: const Color(0x99007BFF)) : null,
           boxShadow: selected
               ? null
               : const [
-                  BoxShadow(
-                    color: Color(0x10DDE6F4),
-                    offset: Offset(0, 1),
-                  ),
+                  BoxShadow(color: Color(0x10DDE6F4), offset: Offset(0, 1)),
                 ],
         ),
         child: _RowLayout(
@@ -275,14 +276,18 @@ class _PhoneList extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  playedLabel(actions.state, game.id),
-                  style: Tokens.body(
-                    size: 12,
-                    color: Tokens.muted,
-                    height: 1,
+                // The playtime is the least important fact in a thumb-width
+                // row: it goes away rather than cutting the title.
+                if (MediaQuery.sizeOf(context).width >= 340)
+                  Text(
+                    playedLabel(actions.state, game.id),
+                    maxLines: 1,
+                    style: Tokens.body(
+                      size: 12,
+                      color: Tokens.muted,
+                      height: 1,
+                    ),
                   ),
-                ),
               ],
             ),
           ),
