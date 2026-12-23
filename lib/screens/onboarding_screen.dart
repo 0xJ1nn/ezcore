@@ -160,8 +160,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   Widget _content(bool wide, bool motion) {
     if (_step == 2 && !wide) {
+      // The footer (Continue and the dots) is drawn over the bottom of this
+      // list, so the list keeps room for it: the last card scrolls clear of
+      // the button instead of running under it.
+      final footer = _footerHeight(context);
       return SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 82, 16, 24),
+        padding: EdgeInsets.fromLTRB(16, 82, 16, footer + 24),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -345,6 +349,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         ),
       ],
     );
+  }
+
+  /// How tall the phone footer is: the Continue button, its gap and the
+  /// dots, measured with the current text size rather than guessed.
+  static double _footerHeight(BuildContext context) {
+    final text = MediaQuery.textScalerOf(context).scale(14);
+    return (56 + text * 1.2) + 20 + 20 + 20;
   }
 
   Widget _phoneFooter() {
