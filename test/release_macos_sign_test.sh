@@ -17,9 +17,12 @@ set -uo pipefail
 SCRIPT="${1:-scripts/release.sh}"
 ROOT="$(cd "$(dirname "$SCRIPT")/.." && pwd)"
 SCRIPT="$(cd "$(dirname "$SCRIPT")" && pwd)/$(basename "$SCRIPT")"
-REAL_PYTHON="$(readlink -f "$(command -v python3)")"
+REAL_PYTHON="$(python3 -c 'import sys; print(sys.executable)')"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+
+# macOS has no sha256sum before version 15.
+sha256() { "$REAL_PYTHON" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
 
 pass=0
 fail=0
@@ -76,14 +79,17 @@ PY
     "$app/Contents/Frameworks/App.framework/Resources/flutter_assets/cores"
   printf 'app binary\n' > "$app/Contents/MacOS/ezCORE"
   printf 'framework binary\n' > "$app/Contents/Frameworks/App.framework/App"
+  local other
+  for other in FlutterMacOS desktop_drop; do
+    mkdir -p "$app/Contents/Frameworks/$other.framework"
+    printf 'framework binary\n' > "$app/Contents/Frameworks/$other.framework/$other"
+  done
   printf '{"advancebit":{"id":"advancebit","artifacts":{"macos-arm64":"%064d"}},"nesbyte":{"id":"nesbyte","artifacts":{"macos-arm64":"%064d"}}}\n' 0 0 \
     > "$app/Contents/Frameworks/App.framework/Resources/flutter_assets/cores/catalog.json"
 
   # Stub codesign: records the call and "signs" by appending a marker, so a
   # later --verify sees whether the bytes it covers are still the signed ones.
   # A path listed in log/broken-sign (or broken-verify) fails that call.
-  local real_py
-  real_py="$(command -v python3)"
   cat > "$d/bin/codesign" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$STUB_LOG/codesign"
@@ -127,17 +133,6 @@ SH
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$STUB_LOG/ditto"\nexit 0\n' > "$d/bin/ditto"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$STUB_LOG/xcrun"\nexit 0\n' > "$d/bin/xcrun"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$STUB_LOG/flutter"\nexit 0\n' > "$d/bin/flutter"
-  # The data gates check the repository, not signing. `python3 -` is the
-  # script's own inline helper (bundled ids, catalog re-pin), so it runs.
-  cat > "$d/bin/python3" <<SH
-#!/usr/bin/env bash
-if [ "\${1:-}" = "-" ]; then exec "$real_py" "\$@"; fi
-printf '%s\n' "\$*" >> "\$STUB_LOG/python"
-case "\$1" in
-  *build_catalog.py) cp "\$ROOT/cores/catalog.json" "\$PWD/cores/catalog.json" 2>/dev/null || true ;;
-esac
-exit 0
-SH
   printf '#!/usr/bin/env bash\nexit 0\n' > "$d/scripts/build_runtime.sh"
   chmod +x "$d/scripts/build_runtime.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$d/scripts/banned_content_scan.sh"
@@ -173,7 +168,7 @@ else
   bad "app signed once" "$(printf '%s' "$sign_lines" | tr '\n' ' ')"
 fi
 for nested in advancebit_libretro.dylib nesbyte_libretro.dylib ezcore_core_host \
-  libezcore_runtime.dylib App.framework; do
+  libezcore_runtime.dylib App.framework FlutterMacOS.framework desktop_drop.framework; do
   n="$(printf '%s\n' "$sign_lines" | grep -n "$nested" | head -1 | cut -d: -f1)"
   if [ -n "$n" ] && [ -n "$app_line" ] && [ "$n" -lt "$app_line" ]; then
     ok "$nested is signed before the app"
@@ -207,9 +202,9 @@ grep -q 'user-selected.read-write' "$d/macos/Runner/Release.entitlements" \
   && ok "a picked location is writable (cheat export writes there)" || bad "read-write grant" "read-only"
 host_ent="$(cat "$(APP_OF "$d")/Contents/Frameworks/ezcore_core_host.entitlements" 2>/dev/null || true)"
 if printf '%s' "$host_ent" | grep -q 'inherit' && printf '%s' "$host_ent" | grep -q 'app-sandbox' \
-    && ! printf '%s' "$host_ent" | grep -q 'cs.allow-jit' \
-    && ! printf '%s' "$host_ent" | grep -q 'security.network'; then
-  ok "the helper gets only app-sandbox and inherit"
+    && printf '%s' "$host_ent" | grep -q '<key>com.apple.security.cs.allow-jit</key>' \
+    && [ "$(printf '%s' "$host_ent" | grep -c '<key>')" = 3 ]; then
+  ok "the helper gets app-sandbox, inherit and the JIT grant, no more"
 else
   bad "helper entitlements content" "$host_ent"
 fi
@@ -223,11 +218,11 @@ print(json.load(open(sys.argv[1]))["advancebit"]["artifacts"]["macos-arm64"])
 PY
 )"
 lib="$(APP_OF "$d")/Contents/Resources/ezcore/cores/advancebit/advancebit_libretro.dylib"
-real="$(sha256sum "$lib" | cut -d' ' -f1)"
+real="$(sha256 "$lib")"
 [ "$pin" = "$real" ] && ok "the catalog pin is the signed library's hash" \
   || bad "catalog pin" "catalog=$pin signed=$real"
 printf 'tampered\n' >> "$lib"
-[ "$pin" != "$(sha256sum "$lib" | cut -d' ' -f1)" ] \
+[ "$pin" != "$(sha256 "$lib")" ] \
   && ok "a core changed after signing no longer matches its pin" || bad "tamper detection" "pin still matches"
 
 echo

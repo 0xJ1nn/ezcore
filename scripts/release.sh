@@ -248,6 +248,11 @@ case "$PLATFORM" in
     else
       fail "no bundled core catalog at $APP_CATALOG; cannot re-pin the signed cores"
     fi
+    # Flutter's own framework and the plugins need the same identity: the
+    # hardened runtime refuses a library from another team, at launch.
+    for framework in "$FRAMEWORKS"/*.framework; do
+      [ "$framework" = "$FRAMEWORKS/App.framework" ] || macos_sign "$framework"
+    done
     macos_sign "$APP" --entitlements "$MACOS_APP_ENTITLEMENTS"
 
     macos_verify "$APP"
@@ -256,7 +261,9 @@ case "$PLATFORM" in
     done
     macos_verify "$FRAMEWORKS/ezcore_core_host"
     macos_verify "$FRAMEWORKS/libezcore_runtime.dylib"
-    macos_verify "$FRAMEWORKS/App.framework"
+    for framework in "$FRAMEWORKS"/*.framework; do
+      macos_verify "$framework"
+    done
 
     # Notarisation is a separate step with its own credentials: it runs
     # only when its variables are set. A keychain profile keeps the secret
