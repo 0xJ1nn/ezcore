@@ -6,17 +6,31 @@
 #include "video_channel.h"
 
 #include <dlfcn.h>
+#include <limits.h>
+#include <unistd.h>
 
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "ezcore_runtime.h"
 #include "ezcore_video_texture.h"
+#include "runtime_path.h"
 
 namespace {
 
 constexpr char kChannel[] = "ezcore/video";
+
+// The executable's own path, from /proc/self/exe. Empty when it cannot be
+// read, and then only the bare library name is left to try.
+std::string ExecutablePath() {
+  char buffer[PATH_MAX];
+  const ssize_t n = readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);
+  if (n <= 0) return std::string();
+  return std::string(buffer, static_cast<size_t>(n));
+}
 
 struct VideoApi {
   void* handle = nullptr;
@@ -32,7 +46,14 @@ VideoApi g_api;
 
 bool LoadApi() {
   if (g_api.create) return true;
-  g_api.handle = dlopen("libezcore_runtime.so", RTLD_NOW | RTLD_LOCAL);
+  // Beside the executable first: that is where the bundle installs it. The
+  // bare name stays as the last resort for a development run whose loader
+  // path points at the build tree.
+  for (const std::string& candidate :
+       ezcore::runtimeLibraryCandidates(ExecutablePath())) {
+    g_api.handle = dlopen(candidate.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (g_api.handle) break;
+  }
   if (!g_api.handle) {
     g_warning("ezCORE video bridge: %s", dlerror());
     return false;
