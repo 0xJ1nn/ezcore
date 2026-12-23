@@ -4,6 +4,12 @@
 <dict>
 	<key>com.apple.security.app-sandbox</key>
 	<true/>
+	<!-- Covers, core downloads and the update check are HTTP requests
+	     (lib/services/art_fetcher.dart, core_downloader.dart,
+	     update/update_checker.dart); without this grant the sandbox refuses
+	     every one of them in a release build. -->
+	<key>com.apple.security.network.client</key>
+	<true/>
 	<!-- Import reads the user's own dumps via the open panel; the app only
 	     ever reads these files (copies land in the app's own vault), so
 	     read-only is the tightest grant that works. -->

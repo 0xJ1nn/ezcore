@@ -7,6 +7,7 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- Network requests work in release builds on Android and macOS. The release Android manifest had no internet permission and the macOS release entitlements had no network client grant, so every cover lookup, core download and update check failed in a shipped build while debug builds worked. [android, macos]
 - Controllers on iOS, macOS and Android now behave like the desktop ones: every connected pad is followed with its own player number (first pad player one, a pad that comes back gets its number again), the stick sends its analog position as well as its direction, up and down are no longer swapped on Apple systems, and Android reads the L2/R2 triggers however a pad reports them (as buttons or as analog axes). Unplugging one pad now releases only that pad's held buttons and leaves the others playing, instead of clearing every pad and reporting no controller while one is still connected. [ios, android, macos]
 
 ### Changed
