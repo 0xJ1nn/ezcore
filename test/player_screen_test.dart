@@ -36,6 +36,23 @@ class _FixedSaves extends SaveSyncProvider {
     _bytes.putIfAbsent(gameId, () => {})[slot] = bytes;
   }
 
+  /// Pinned slots, as the local vault keeps them.
+  final Map<String, Set<String>> pins = {};
+
+  @override
+  Future<Set<String>> locked(String gameId) async =>
+      Set<String>.of(pins[gameId] ?? const {});
+
+  @override
+  Future<void> setLocked(String gameId, String slot, bool locked) async {
+    final set = pins.putIfAbsent(gameId, () => {});
+    if (locked) {
+      set.add(slot);
+    } else {
+      set.remove(slot);
+    }
+  }
+
   @override
   String get id => 'test';
 
@@ -1174,6 +1191,51 @@ void main() {
       expect(backend.gameButtons, [10]);
       await _dispose(tester, state);
     });
+  });
+
+  testWidgets('a snapshot card opens Load, Rename, Lock, Delete', (
+    tester,
+  ) async {
+    final saves = _FixedSaves({
+      'lanterns': [SaveSlot(id: 'slot0', modified: DateTime(2026), size: 4)],
+    });
+    final state = _state(saves: saves);
+    await _pumpPlayer(tester, state: state);
+    await _openPause(tester);
+
+    await tester.longPress(find.byKey(const ValueKey('snapshot-slot0')));
+    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    for (final row in const ['Load', 'Rename', 'Lock', 'Delete']) {
+      expect(find.text(row), findsOneWidget, reason: row);
+    }
+    await tester.tap(find.text('Lock'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 400));
+    expect(await saves.locked('lanterns'), {'slot0'});
+    expect(find.byKey(const ValueKey('snapshot-lock-slot0')), findsOneWidget);
+    await _dispose(tester, state);
+  });
+
+  testWidgets('a locked slot is never overwritten by a save', (tester) async {
+    final saves = _FixedSaves({
+      'lanterns': [SaveSlot(id: 'slot0', modified: DateTime(2026), size: 4)],
+    });
+    saves.seed('lanterns', 'slot0', Uint8List.fromList([9, 9, 9, 9]));
+    await saves.setLocked('lanterns', 'slot0', true);
+    final state = _state(saves: saves);
+    await _pumpPlayer(tester, state: state, backend: _SaveBackend());
+    await _openPause(tester);
+
+    await _tapSave(tester);
+    await _waitUntil(
+      tester,
+      () => find.textContaining('Saved to ').evaluate().isNotEmpty,
+    );
+    expect(
+      await saves.download('lanterns', 'slot0'),
+      Uint8List.fromList([9, 9, 9, 9]),
+      reason: 'the pinned slot kept its moment',
+    );
+    await _dispose(tester, state);
   });
 
   group('speed', () {

@@ -36,8 +36,10 @@ abstract final class Symbols {
   static const IconData bolt = IconData(0xea0b, fontFamily: _family);
   static const IconData bookmarkAdd = IconData(0xe598, fontFamily: _family);
   static const IconData bookmarkAdded = IconData(0xe599, fontFamily: _family);
-  static const IconData calendarViewMonth =
-      IconData(0xefe7, fontFamily: _family);
+  static const IconData calendarViewMonth = IconData(
+    0xefe7,
+    fontFamily: _family,
+  );
   static const IconData cancel = IconData(0xe888, fontFamily: _family);
   static const IconData check = IconData(0xe668, fontFamily: _family);
   static const IconData checkCircle = IconData(0xf0be, fontFamily: _family);
@@ -47,11 +49,9 @@ abstract final class Symbols {
   static const IconData cloudSync = IconData(0xeb5a, fontFamily: _family);
   static const IconData coffee = IconData(0xefef, fontFamily: _family);
   static const IconData contentCopy = IconData(0xe14d, fontFamily: _family);
-  static const IconData developerBoard =
-      IconData(0xe30d, fontFamily: _family);
+  static const IconData developerBoard = IconData(0xe30d, fontFamily: _family);
   static const IconData diamond = IconData(0xead5, fontFamily: _family);
-  static const IconData createNewFolder =
-      IconData(0xe2cc, fontFamily: _family);
+  static const IconData createNewFolder = IconData(0xe2cc, fontFamily: _family);
   static const IconData dashboard = IconData(0xe871, fontFamily: _family);
   static const IconData delete = IconData(0xe92e, fontFamily: _family);
   static const IconData description = IconData(0xe873, fontFamily: _family);
@@ -84,6 +84,7 @@ abstract final class Symbols {
   static const IconData key = IconData(0xe73c, fontFamily: _family);
   static const IconData keyboard = IconData(0xe312, fontFamily: _family);
   static const IconData lock = IconData(0xe899, fontFamily: _family);
+  static const IconData lockOpen = IconData(0xe89a, fontFamily: _family);
   static const IconData logout = IconData(0xe9ba, fontFamily: _family);
   static const IconData memory = IconData(0xe322, fontFamily: _family);
   static const IconData moreHoriz = IconData(0xe5d3, fontFamily: _family);
@@ -93,8 +94,10 @@ abstract final class Symbols {
   static const IconData openWith = IconData(0xe89f, fontFamily: _family);
   static const IconData palette = IconData(0xe40a, fontFamily: _family);
   static const IconData panTool = IconData(0xe925, fontFamily: _family);
-  static const IconData panoramaHorizontal =
-      IconData(0xe40d, fontFamily: _family);
+  static const IconData panoramaHorizontal = IconData(
+    0xe40d,
+    fontFamily: _family,
+  );
   static const IconData pause = IconData(0xe034, fontFamily: _family);
   static const IconData photoCamera = IconData(0xe412, fontFamily: _family);
   static const IconData pinch = IconData(0xeb38, fontFamily: _family);
@@ -111,13 +114,19 @@ abstract final class Symbols {
   static const IconData searchOff = IconData(0xea76, fontFamily: _family);
   static const IconData settings = IconData(0xe8b8, fontFamily: _family);
   static const IconData shieldLock = IconData(0xf686, fontFamily: _family);
-  static const IconData signalCellularAlt =
-      IconData(0xe202, fontFamily: _family);
+  static const IconData signalCellularAlt = IconData(
+    0xe202,
+    fontFamily: _family,
+  );
   static const IconData sportsEsports = IconData(0xea28, fontFamily: _family);
-  static const IconData stayCurrentLandscape =
-      IconData(0xed3e, fontFamily: _family);
-  static const IconData stayCurrentPortrait =
-      IconData(0xe7ba, fontFamily: _family);
+  static const IconData stayCurrentLandscape = IconData(
+    0xed3e,
+    fontFamily: _family,
+  );
+  static const IconData stayCurrentPortrait = IconData(
+    0xe7ba,
+    fontFamily: _family,
+  );
   static const IconData swipe = IconData(0xe9ec, fontFamily: _family);
   static const IconData swipeDown = IconData(0xeb53, fontFamily: _family);
   static const IconData swipeLeft = IconData(0xeb59, fontFamily: _family);
@@ -201,6 +210,7 @@ abstract final class Symbols {
     key,
     keyboard,
     lock,
+    lockOpen,
     logout,
     memory,
     moreHoriz,

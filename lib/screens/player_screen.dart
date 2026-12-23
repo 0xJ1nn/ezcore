@@ -43,6 +43,7 @@ import '../theme/tokens.dart';
 import '../widgets/orbit_overlays.dart';
 import '../widgets/orbit_widgets.dart';
 import '../widgets/pad_navigator.dart';
+import '../widgets/snapshot_menu.dart';
 import 'cheats_screen.dart';
 import 'memory_search_screen.dart';
 
@@ -132,7 +133,7 @@ class PlayerScreen extends StatefulWidget {
   /// test can advance time without waiting for it. Production leaves it null
   /// and the clock measures real elapsed time.
   static PlayClock Function(Future<void> Function(int ms) sink)?
-      debugPlayClockFactory;
+  debugPlayClockFactory;
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -205,6 +206,11 @@ class _PlayerScreenState extends State<PlayerScreen>
   /// Bumped by each still load so a slower earlier read cannot paint over a
   /// newer one.
   int _stillLoad = 0;
+
+  /// Slots the player pinned, for this game. A pinned snapshot is never
+  /// overwritten by a save and its card shows a lock.
+  Set<String> _locked = const {};
+
   String? _launchToast;
   Timer? _toastTimer;
   Timer? _hudTimer;
@@ -261,7 +267,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     _cancelAxis = _gamepads.onAxis((e) {
       final r = e.retro;
       if (r == null || _menuOpen) return;
-      _action(() => player.analog(e.port, r.$1, r.$2, (e.value * 32767).round()));
+      _action(
+        () => player.analog(e.port, r.$1, r.$2, (e.value * 32767).round()),
+      );
     });
     // A connected controller makes the touch overlay redundant, so it hides
     // unless the player turned that off. Disconnecting brings it back, and so
@@ -337,6 +345,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       });
       if (!mounted) return;
       setState(() => _slots = slots);
+      _locked = await widget.state.saves.locked(widget.gameId);
+      if (!mounted) return;
       // Stills decode on their own; the strip must paint from the listing
       // without waiting for a picture to arrive.
       if (withStills) {
@@ -411,7 +421,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       }
       final bios = await BiosCheck().check(manifest);
       if (!bios.satisfied) {
-        final first = bios.missingRequired.firstOrNull ?? bios.missing.firstOrNull;
+        final first =
+            bios.missingRequired.firstOrNull ?? bios.missing.firstOrNull;
         throw StateError(
           first == null
               ? bios.guidance
@@ -693,23 +704,24 @@ class _PlayerScreenState extends State<PlayerScreen>
     final stamp =
         '${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}${now.second.toString().padLeft(2, '0')}';
     // The numbered slot is the one the row names; the quick slot follows it.
-    final overwritten = _slots.any((s) => s.id == 'slot0')
+    // A pinned slot is never overwritten, so a locked quick slot is left
+    // alone and only the numbered snapshot is written.
+    final quickLocked = _locked.contains('slot0');
+    final overwritten = _slots.any((s) => s.id == 'slot0') && !quickLocked
         ? await widget.state.saves.download(widget.gameId, 'slot0')
         : null;
     final before = _slots.map((s) => s.id).toSet();
     // One encode serves both slots the save writes. A still that cannot be
     // captured leaves the save itself untouched.
     final still = await _captureStill();
-    await player.save(widget.state.saves, widget.gameId, 'slot0');
+    if (!quickLocked) {
+      await player.save(widget.state.saves, widget.gameId, 'slot0');
+    }
     await player.save(widget.state.saves, widget.gameId, 'slot-$stamp');
     if (still != null) {
-      for (final slot in ['slot0', 'slot-$stamp']) {
+      for (final slot in [if (!quickLocked) 'slot0', 'slot-$stamp']) {
         try {
-          await widget.state.saves.putThumbnail(
-            widget.gameId,
-            slot,
-            still,
-          );
+          await widget.state.saves.putThumbnail(widget.gameId, slot, still);
         } catch (_) {
           // A save without its still is the behaviour before stills existed.
         }
@@ -721,15 +733,14 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (!mounted) return;
     // The answer, at once: the picture is in the row (the reload above decoded
     // it) and the toast names the slot and the moment.
-    final slot = _slots.where((s) => s.id == 'slot-$stamp').firstOrNull ??
+    final slot =
+        _slots.where((s) => s.id == 'slot-$stamp').firstOrNull ??
         _slots.where((s) => s.id == 'slot0').firstOrNull;
     final label = slot == null ? 'your snapshot' : _slotLabel(slot).$1;
     _announce(
       'Saved to $label, just now',
       // Only an overwritten slot can be put back: keep the bytes it had.
-      undo: overwritten != null
-          ? () => _undoSave(overwritten, before)
-          : null,
+      undo: overwritten != null ? () => _undoSave(overwritten, before) : null,
     );
   }
 
@@ -835,10 +846,11 @@ class _PlayerScreenState extends State<PlayerScreen>
   final _chord = PadChord();
   late final _padMap = PadMapping(
     widget.state,
-    coreId: widget.state.games
-        .where((g) => g.id == widget.gameId)
-        .firstOrNull
-        ?.coreId ??
+    coreId:
+        widget.state.games
+            .where((g) => g.id == widget.gameId)
+            .firstOrNull
+            ?.coreId ??
         '',
     gameId: widget.gameId,
   );
@@ -857,7 +869,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   void _sendTurbo(String code, bool pressed) {
     final id = _padMap.retroIdFor(code);
     if (id == null) return;
-    _action(() => player.button(id, pressed, port: _turboPulse.portOf(code) ?? 0));
+    _action(
+      () => player.button(id, pressed, port: _turboPulse.portOf(code) ?? 0),
+    );
   }
 
   /// Controller input during play, through the user's button mapping.
@@ -1028,8 +1042,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       _mouseButtons = now;
     }
     final turned = player.rotation % 2 == 1;
-    final displayAspect =
-        turned ? frame.height / frame.width : frame.width / frame.height;
+    final displayAspect = turned
+        ? frame.height / frame.width
+        : frame.width / frame.height;
     final at = frameCoordinate(screen, size, displayAspect, e.localPosition);
     if (at != null) {
       // The picture is drawn turned, so a point picked on the displayed
@@ -1127,9 +1142,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       final pinned = showControls || _menuOpen;
       final box = Rect.fromLTWH(
         0,
-        pinned
-            ? size.height * 0.0664
-            : (size.height - frameHeight * scale) / 2,
+        pinned ? size.height * 0.0664 : (size.height - frameHeight * scale) / 2,
         frameWidth * scale,
         frameHeight * scale,
       );
@@ -1146,10 +1159,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     // Phone landscape: the largest integer scale that fits, clear of the
     // bottom control row.
     if (family == OrbitLayout.phoneLandscape) {
-      final fit = math.min(
-        size.width / frameWidth,
-        size.height / frameHeight,
-      );
+      final fit = math.min(size.width / frameWidth, size.height / frameHeight);
       final scale = fit >= 1 ? fit.floorToDouble() : fit;
       final h = frameHeight * scale;
       final top = math.max(0.0, (size.height - h - 26) / 2);
@@ -1202,7 +1212,10 @@ class _PlayerScreenState extends State<PlayerScreen>
         Layout.isPhone(family) && _layouts.custom(layout.id) == null
         ? phoneControls(layout, portrait: family == OrbitLayout.phonePortrait)
         : layout;
-    final showControls = padVisible && _running && !_menuOpen &&
+    final showControls =
+        padVisible &&
+        _running &&
+        !_menuOpen &&
         !(_padInUse && _hideTouchWithPad);
     final frame = _frame;
     final failed = launchError ?? player.error;
@@ -1557,10 +1570,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       clipBehavior: Clip.antiAlias,
       child: Stack(
         fit: StackFit.expand,
-        children: [
-          _videoPicture(image, local),
-          _shutterFlash(),
-        ],
+        children: [_videoPicture(image, local), _shutterFlash()],
       ),
     );
     if (t > 0.001) {
@@ -1733,7 +1743,12 @@ class _PlayerScreenState extends State<PlayerScreen>
         ),
         child: Row(
           children: [
-            Icon(Symbols.fastForward, size: sheet ? 18 : 20, color: foreground, fill: 1),
+            Icon(
+              Symbols.fastForward,
+              size: sheet ? 18 : 20,
+              color: foreground,
+              fill: 1,
+            ),
             const SizedBox(width: 16),
             Flexible(
               child: Text(
@@ -1830,6 +1845,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         _PauseKind.sheet => 12.0,
       },
       onLoad: _loadSlot,
+      onMenu: _snapshotMenu,
+      locked: _locked,
       enabled: _canSave,
     );
 
@@ -2051,6 +2068,46 @@ class _PlayerScreenState extends State<PlayerScreen>
     await _closeMenu();
   }
 
+  /// The card's menu: Load, Rename, Lock, Delete -- the same rows the game
+  /// page and the Capsule offer for the same card.
+  Future<void> _snapshotMenu(SaveSlot slot) async {
+    final locked = _locked.contains(slot.id);
+    final action = await showSnapshotMenu(context, slot: slot, locked: locked);
+    if (!mounted || action == null) return;
+    switch (action) {
+      case SnapshotAction.load:
+        await _loadSlot(slot);
+      case SnapshotAction.rename:
+        final name = await askSnapshotName(context, slot);
+        if (name == null || !mounted) return;
+        final renamed = await widget.state.saves.rename(
+          widget.gameId,
+          slot.id,
+          name,
+        );
+        await _loadSlots();
+        if (mounted) {
+          orbitToast(
+            context,
+            renamed == null
+                ? 'That name is already used, or cannot be kept'
+                : 'Renamed to $renamed',
+          );
+        }
+      case SnapshotAction.lock:
+        await widget.state.saves.setLocked(widget.gameId, slot.id, !locked);
+        await _loadSlots();
+        if (mounted) {
+          orbitToast(context, locked ? 'Snapshot unlocked' : 'Snapshot locked');
+        }
+      case SnapshotAction.delete:
+        if (!await confirmSnapshotDelete(context, slot)) return;
+        await widget.state.saves.remove(widget.gameId, slot.id);
+        await _refreshStateCount();
+        await _loadSlots();
+    }
+  }
+
   /// Loads [slot] and offers "Undo load" for six seconds: the state from the
   /// moment before the load is kept, so the player can go back to it.
   Future<void> _loadWithUndo(String slot) async {
@@ -2065,9 +2122,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     final label = _slotLabelOf(slot);
     _announce(
       'Loaded $label',
-      undo: before == null
-          ? null
-          : () => _undoLoad(before, label),
+      undo: before == null ? null : () => _undoLoad(before, label),
       undoLabel: 'Undo load',
     );
   }
@@ -2093,9 +2148,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   /// One slot's design name, from its id alone.
-  String _slotLabelOf(String id) => _slotLabel(
-    SaveSlot(id: id, modified: DateTime.now(), size: 0),
-  ).$1;
+  String _slotLabelOf(String id) =>
+      _slotLabel(SaveSlot(id: id, modified: DateTime.now(), size: 0)).$1;
 
   /// Load, reset, controls and screenshot live behind the Controls row, so
   /// the pause menu itself stays exactly the design's seven rows.
@@ -2241,8 +2295,11 @@ class _PlayerScreenState extends State<PlayerScreen>
       items: [
         for (final button in padButtons)
           OrbitSheetItem(
-            label: '${padButtonLabel(button)} · ${_turbo.contains(button) ? 'turbo' : 'normal'}',
-            icon: _turbo.contains(button) ? Symbols.bolt : Symbols.sportsEsports,
+            label:
+                '${padButtonLabel(button)} · ${_turbo.contains(button) ? 'turbo' : 'normal'}',
+            icon: _turbo.contains(button)
+                ? Symbols.bolt
+                : Symbols.sportsEsports,
             value: button,
           ),
       ],
@@ -2349,32 +2406,32 @@ class _PauseMetrics {
 
   static _PauseMetrics of(_PauseKind kind, Size size, {bool tv = false}) =>
       switch (kind) {
-    _PauseKind.panel => _PauseMetrics(
-      kind: kind,
-      panelWidth: math.min(470, size.width * 0.5),
-      sheetTop: 0,
-      stripTop: size.height * (tv ? 0.80 : 0.7133),
-      cardWidth: 198,
-      cardHeight: tv ? 90 : 112,
-      tv: tv,
-    ),
-    _PauseKind.compact => _PauseMetrics(
-      kind: kind,
-      panelWidth: (size.width * 0.498).clamp(320.0, 520.0),
-      sheetTop: 0,
-      stripTop: size.height * 0.749,
-      cardWidth: 103,
-      cardHeight: 56,
-    ),
-    _PauseKind.sheet => _PauseMetrics(
-      kind: kind,
-      panelWidth: size.width,
-      sheetTop: size.height * 0.409,
-      stripTop: 0,
-      cardWidth: 108,
-      cardHeight: 59,
-    ),
-  };
+        _PauseKind.panel => _PauseMetrics(
+          kind: kind,
+          panelWidth: math.min(470, size.width * 0.5),
+          sheetTop: 0,
+          stripTop: size.height * (tv ? 0.80 : 0.7133),
+          cardWidth: 198,
+          cardHeight: tv ? 90 : 112,
+          tv: tv,
+        ),
+        _PauseKind.compact => _PauseMetrics(
+          kind: kind,
+          panelWidth: (size.width * 0.498).clamp(320.0, 520.0),
+          sheetTop: 0,
+          stripTop: size.height * 0.749,
+          cardWidth: 103,
+          cardHeight: 56,
+        ),
+        _PauseKind.sheet => _PauseMetrics(
+          kind: kind,
+          panelWidth: size.width,
+          sheetTop: size.height * 0.409,
+          stripTop: 0,
+          cardWidth: 108,
+          cardHeight: 59,
+        ),
+      };
 
   /// The phone sheet's picture: a 4:3 still above the sheet, not the game's
   /// own shape.
@@ -2694,9 +2751,7 @@ class _SpeedChipState extends State<_SpeedChip> {
                   : const Color(0xFF192433),
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
-                color: widget.chosen
-                    ? Tokens.accent
-                    : const Color(0xFF35404E),
+                color: widget.chosen ? Tokens.accent : const Color(0xFF35404E),
                 width: widget.chosen ? 2 : 1,
               ),
             ),
@@ -3171,6 +3226,8 @@ class _SnapshotStrip {
     required this.headingSize,
     required this.gap,
     required this.onLoad,
+    required this.onMenu,
+    required this.locked,
     required this.enabled,
   });
 
@@ -3185,6 +3242,12 @@ class _SnapshotStrip {
   final double headingSize;
   final double gap;
   final ValueChanged<SaveSlot> onLoad;
+
+  /// Opens the card's Load / Rename / Lock / Delete menu.
+  final ValueChanged<SaveSlot> onMenu;
+
+  /// Slots the player pinned; their cards show a lock.
+  final Set<String> locked;
 
   /// False for a core with no save states: there is nothing to show, and a
   /// "Snapshots" heading would promise something the core cannot do.
@@ -3226,7 +3289,9 @@ class _SnapshotStrip {
               width: cardWidth,
               height: cardHeight,
               style: style,
+              locked: locked.contains(slots[i].id),
               onTap: () => onLoad(slots[i]),
+              onMenu: () => onMenu(slots[i]),
             ),
           ),
         )
@@ -3241,7 +3306,9 @@ class _SnapshotCard extends StatefulWidget {
     required this.width,
     required this.height,
     required this.style,
+    required this.locked,
     required this.onTap,
+    required this.onMenu,
   });
 
   final SaveSlot slot;
@@ -3251,7 +3318,13 @@ class _SnapshotCard extends StatefulWidget {
   final double width;
   final double height;
   final _SnapStyle style;
+
+  /// Pinned: the card shows a lock and the menu offers Unlock.
+  final bool locked;
   final VoidCallback onTap;
+
+  /// Long press, right click or the options button: the card's menu.
+  final VoidCallback onMenu;
 
   @override
   State<_SnapshotCard> createState() => _SnapshotCardState();
@@ -3271,7 +3344,7 @@ class _SnapshotCardState extends State<_SnapshotCard> {
     final phone = widget.style != _SnapStyle.wide;
     return Semantics(
       button: true,
-      label: '$label, $when',
+      label: '${widget.locked ? 'Locked. ' : ''}$label, $when',
       child: FocusableActionDetector(
         mouseCursor: SystemMouseCursors.click,
         onFocusChange: (value) => setState(() => _focus = value),
@@ -3286,6 +3359,10 @@ class _SnapshotCardState extends State<_SnapshotCard> {
         },
         child: GestureDetector(
           onTap: widget.onTap,
+          // A long press or a right click opens the card's menu, and so does
+          // the options button the card grows while it is hovered or focused.
+          onLongPress: widget.onMenu,
+          onSecondaryTap: widget.onMenu,
           behavior: HitTestBehavior.opaque,
           child: SizedBox(
             width: widget.width,
@@ -3384,6 +3461,34 @@ class _SnapshotCardState extends State<_SnapshotCard> {
                               ),
                             ),
                           ),
+                        // A pinned snapshot says so on its picture, and the
+                        // options button appears only while the card is in use.
+                        if (widget.locked)
+                          Positioned(
+                            right: 8,
+                            top: 7,
+                            child: Semantics(
+                              label: 'Locked',
+                              child: Icon(
+                                Symbols.lock,
+                                key: ValueKey(
+                                  'snapshot-lock-${widget.slot.id}',
+                                ),
+                                size: 16,
+                                color: Tokens.text,
+                                fill: 1,
+                              ),
+                            ),
+                          ),
+                        if (active)
+                          Positioned(
+                            right: 4,
+                            bottom: 4,
+                            child: _CardOptionsButton(
+                              slot: widget.slot,
+                              onTap: widget.onMenu,
+                            ),
+                          ),
                       ],
                     ),
                   ),
@@ -3418,6 +3523,44 @@ class _SnapshotCardState extends State<_SnapshotCard> {
                   ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The small options button on a snapshot card: it appears while the card is
+/// hovered or focused and opens the same menu as a long press or right click.
+class _CardOptionsButton extends StatelessWidget {
+  const _CardOptionsButton({required this.slot, required this.onTap});
+
+  final SaveSlot slot;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'Snapshot options',
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          key: ValueKey('snapshot-options-${slot.id}'),
+          // A thumb-sized target even though the dot drawn is small.
+          width: 48,
+          height: 48,
+          alignment: Alignment.center,
+          child: Container(
+            width: 26,
+            height: 26,
+            decoration: BoxDecoration(
+              color: const Color(0xCC05151F),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: const Color(0x66DDE6F4)),
+            ),
+            child: const Icon(Symbols.moreHoriz, size: 16, color: Tokens.text),
           ),
         ),
       ),

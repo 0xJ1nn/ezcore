@@ -11,6 +11,7 @@ import 'package:ezcore/state/app_state.dart';
 import 'package:ezcore/state/save_sync.dart';
 import 'package:ezcore/theme/symbols.dart';
 import 'package:ezcore/theme/tokens.dart';
+import 'package:ezcore/widgets/orbit_toast.dart';
 
 /// A vault with fixed slot times and sizes, so the timeline's order and copy
 /// can be asserted without depending on when the test runs.
@@ -41,6 +42,23 @@ class _FixedSaves extends SaveSyncProvider {
   @override
   Future<void> remove(String gameId, String slot) async {
     slots[gameId]?.removeWhere((s) => s.id == slot);
+  }
+
+  /// Pinned slots, as the local vault keeps them in its own mark files.
+  final Map<String, Set<String>> pins = {};
+
+  @override
+  Future<Set<String>> locked(String gameId) async =>
+      Set<String>.of(pins[gameId] ?? const {});
+
+  @override
+  Future<void> setLocked(String gameId, String slot, bool locked) async {
+    final set = pins.putIfAbsent(gameId, () => {});
+    if (locked) {
+      set.add(slot);
+    } else {
+      set.remove(slot);
+    }
   }
 }
 
@@ -268,14 +286,20 @@ void main() {
 
     await tester.longPress(find.text('Auto'));
     await tester.pumpAndSettle(const Duration(milliseconds: 50));
-    expect(find.text('Delete snapshot'), findsOneWidget);
+    expect(find.text('Delete'), findsOneWidget);
 
-    await tester.tap(find.text('Delete snapshot'));
+    await tester.tap(find.text('Delete'));
     await tester.pump(const Duration(milliseconds: 500));
 
     expect(saves.slots['lanterns']!.any((s) => s.id == 'auto'), isFalse);
     expect(find.text('Snapshot deleted'), findsOneWidget);
-    final toastIcon = tester.widget<Icon>(find.byIcon(Symbols.delete));
+    // The toast's own icon, not the menu row's that is still fading out.
+    final toastIcon = tester.widget<Icon>(
+      find.descendant(
+        of: find.byType(OrbitToast),
+        matching: find.byIcon(Symbols.delete),
+      ),
+    );
     expect(toastIcon.color, Tokens.text);
 
     await tester.tap(find.text('Undo'));
@@ -292,9 +316,9 @@ void main() {
 
     await tester.longPress(find.text('Auto'));
     await tester.pumpAndSettle(const Duration(milliseconds: 50));
-    expect(find.text('Delete snapshot'), findsOneWidget);
+    expect(find.text('Delete'), findsOneWidget);
 
-    await tester.tap(find.text('Delete snapshot'));
+    await tester.tap(find.text('Delete'));
     await tester.pump(const Duration(milliseconds: 500));
 
     expect(saves.slots['lanterns']!.any((s) => s.id == 'auto'), isFalse);
@@ -306,6 +330,24 @@ void main() {
 
     expect(saves.slots['lanterns']!.any((s) => s.id == 'auto'), isTrue);
     expect(find.text('Auto'), findsOneWidget);
+  });
+
+  testWidgets('a card menu offers the same rows everywhere', (tester) async {
+    // The Capsule's card menu is the shared one: Load, Rename, Lock, Delete.
+    final saves = _designVault();
+    await _pump(tester, _state(saves), const Size(1440, 900));
+    await tester.longPress(find.text('Auto'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    for (final row in const ['Load', 'Rename', 'Lock', 'Delete']) {
+      expect(find.text(row), findsOneWidget, reason: row);
+    }
+    // Locking marks the slot in the provider, and the menu says Unlock after.
+    await tester.tap(find.text('Lock'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 400));
+    expect(await saves.locked('lanterns'), {'auto'});
+    await tester.longPress(find.text('Auto'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    expect(find.text('Unlock'), findsOneWidget);
   });
 
   testWidgets('empty vault keeps the honest empty state', (tester) async {

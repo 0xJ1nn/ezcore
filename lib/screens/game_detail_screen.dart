@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/core_manifest.dart';
 import '../models/game_entry.dart';
@@ -20,6 +21,7 @@ import '../widgets/orbit_chrome.dart';
 import '../widgets/orbit_cover.dart';
 import '../widgets/orbit_dialog.dart';
 import '../widgets/orbit_sheet.dart';
+import '../widgets/snapshot_menu.dart';
 import '../widgets/orbit_widgets.dart';
 import 'cheats_screen.dart';
 import 'launch.dart';
@@ -147,7 +149,11 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
             label: 'Images',
             extensions: ['png', 'jpg', 'jpeg', 'webp'],
             mimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
-            uniformTypeIdentifiers: ['public.png', 'public.jpeg', 'public.webp'],
+            uniformTypeIdentifiers: [
+              'public.png',
+              'public.jpeg',
+              'public.webp',
+            ],
           ),
         ],
       );
@@ -197,32 +203,33 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
     if (mounted) _reload();
   }
 
+  /// The card's menu, the same Load / Rename / Lock / Delete the pause menu
+  /// and the Capsule offer for the same card.
   Future<void> _snapshotMenu(SaveSlot slot) async {
-    final choice = await showOrbitOptionsSheet<String>(
-      context,
-      title: saveName(slot.id),
-      subtitle: snapshotWhen(slot),
-      items: [
-        const OrbitSheetItem(
-          label: 'Load snapshot',
-          icon: Symbols.playArrow,
-          value: 'load',
-        ),
-        const OrbitSheetItem(
-          label: 'Delete snapshot',
-          icon: Symbols.delete,
-          value: 'delete',
-          danger: true,
-        ),
-      ],
-    );
+    final locked = (await state.saves.locked(widget.gameId)).contains(slot.id);
+    if (!mounted) return;
+    final choice = await showSnapshotMenu(context, slot: slot, locked: locked);
     if (!mounted || choice == null) return;
     final game = state.games.where((g) => g.id == widget.gameId).firstOrNull;
     if (game == null) return;
     switch (choice) {
-      case 'load':
+      case SnapshotAction.load:
         await _play(game, slot: slot.id);
-      case 'delete':
+      case SnapshotAction.rename:
+        final name = await askSnapshotName(context, slot);
+        if (name == null || !mounted) return;
+        final renamed = await state.saves.rename(widget.gameId, slot.id, name);
+        if (!mounted) return;
+        if (renamed == null) {
+          orbitToast(context, 'That name is already used, or cannot be kept');
+        }
+        _reload();
+      case SnapshotAction.lock:
+        await state.saves.setLocked(widget.gameId, slot.id, !locked);
+        if (!mounted) return;
+        orbitToast(context, locked ? 'Snapshot unlocked' : 'Snapshot locked');
+        _reload();
+      case SnapshotAction.delete:
         await _deleteSave(slot);
     }
   }
@@ -1835,120 +1842,129 @@ class _SnapshotCardState extends State<_SnapshotCard> {
     final metaSize = widget.width >= 160 ? 13.0 : 12.0;
     return SizedBox(
       width: widget.width,
-      child: GestureDetector(
-        onLongPress: widget.onMenu,
-        onSecondaryTap: widget.onMenu,
-        child: Semantics(
-          button: true,
-          label: 'Load ${saveName(widget.slot.id)}',
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: widget.onLoad,
-              borderRadius: BorderRadius.circular(10),
-              child: MouseRegion(
-                onEnter: (_) => setState(() => _hover = true),
-                onExit: (_) => setState(() => _hover = false),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    AnimatedContainer(
-                      duration: Tokens.fastDur,
-                      curve: Tokens.ease,
-                      height: widget.thumbHeight,
-                      width: widget.width,
-                      transform: _hover
-                          ? (Matrix4.identity()
-                              ..translateByDouble(0, -2, 0, 1)
-                              ..scaleByDouble(1.02, 1.02, 1, 1))
-                          : Matrix4.identity(),
-                      transformAlignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: _hover
-                              ? Tokens.accent
-                              : const Color(0x24DDE6F4),
+      // The options button on a keyboard is the menu key (or Shift+F10), the
+      // same pair every other menu in the app answers to.
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.contextMenu): widget.onMenu,
+          const SingleActivator(LogicalKeyboardKey.f10, shift: true):
+              widget.onMenu,
+        },
+        child: GestureDetector(
+          onLongPress: widget.onMenu,
+          onSecondaryTap: widget.onMenu,
+          child: Semantics(
+            button: true,
+            label: 'Load ${saveName(widget.slot.id)}',
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: widget.onLoad,
+                borderRadius: BorderRadius.circular(10),
+                child: MouseRegion(
+                  onEnter: (_) => setState(() => _hover = true),
+                  onExit: (_) => setState(() => _hover = false),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      AnimatedContainer(
+                        duration: Tokens.fastDur,
+                        curve: Tokens.ease,
+                        height: widget.thumbHeight,
+                        width: widget.width,
+                        transform: _hover
+                            ? (Matrix4.identity()
+                                ..translateByDouble(0, -2, 0, 1)
+                                ..scaleByDouble(1.02, 1.02, 1, 1))
+                            : Matrix4.identity(),
+                        transformAlignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: _hover
+                                ? Tokens.accent
+                                : const Color(0x24DDE6F4),
+                          ),
+                          boxShadow: _hover
+                              ? [
+                                  const BoxShadow(
+                                    color: Tokens.focusHalo,
+                                    blurRadius: 18,
+                                  ),
+                                ]
+                              : null,
                         ),
-                        boxShadow: _hover
-                            ? [
-                                const BoxShadow(
-                                  color: Tokens.focusHalo,
-                                  blurRadius: 18,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(9),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              CustomPaint(
+                                painter: _SnapshotStripes(
+                                  color: SystemHues.blockFor(widget.system),
+                                  period: widget.width >= 160 ? 8.2 : 9.6,
                                 ),
-                              ]
-                            : null,
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(9),
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            CustomPaint(
-                              painter: _SnapshotStripes(
-                                color: SystemHues.blockFor(widget.system),
-                                period: widget.width >= 160 ? 8.2 : 9.6,
                               ),
-                            ),
-                            if (tag != null)
-                              Positioned(
-                                left: widget.width >= 160 ? 12 : 10,
-                                top: widget.width >= 160 ? 11 : 10,
-                                child: Container(
-                                  height: 22,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                  ),
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xBF060B14),
-                                    borderRadius: BorderRadius.circular(11),
-                                  ),
-                                  child: Text(
-                                    tag,
-                                    style: Tokens.body(
-                                      size: 11,
-                                      weight: FontWeight.w700,
-                                      color: tagColor,
-                                      height: 1,
+                              if (tag != null)
+                                Positioned(
+                                  left: widget.width >= 160 ? 12 : 10,
+                                  top: widget.width >= 160 ? 11 : 10,
+                                  child: Container(
+                                    height: 22,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                    ),
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xBF060B14),
+                                      borderRadius: BorderRadius.circular(11),
+                                    ),
+                                    child: Text(
+                                      tag,
+                                      style: Tokens.body(
+                                        size: 11,
+                                        weight: FontWeight.w700,
+                                        color: tagColor,
+                                        height: 1,
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 10),
-                    if (widget.showName) ...[
+                      const SizedBox(height: 10),
+                      if (widget.showName) ...[
+                        Text(
+                          saveName(widget.slot.id),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Tokens.body(
+                            size: nameSize,
+                            weight: FontWeight.w700,
+                            color: Tokens.text,
+                            height: 1,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                      ],
                       Text(
-                        saveName(widget.slot.id),
+                        widget.compactCaption
+                            ? snapshotWhen(widget.slot, compact: true)
+                            : snapshotWhen(widget.slot),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Tokens.body(
-                          size: nameSize,
-                          weight: FontWeight.w700,
-                          color: Tokens.text,
+                          size: metaSize,
+                          weight: FontWeight.w500,
+                          color: const Color(0xFF8A9AA8),
                           height: 1,
                         ),
                       ),
-                      const SizedBox(height: 5),
                     ],
-                    Text(
-                      widget.compactCaption
-                          ? snapshotWhen(widget.slot, compact: true)
-                          : snapshotWhen(widget.slot),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Tokens.body(
-                        size: metaSize,
-                        weight: FontWeight.w500,
-                        color: const Color(0xFF8A9AA8),
-                        height: 1,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),

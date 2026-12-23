@@ -10,16 +10,8 @@ Future<void> _exercise(SaveSyncProvider provider) async {
   expect(await provider.list('game-1'), isEmpty);
   expect(await provider.download('game-1', 'auto'), isNull);
 
-  await provider.upload(
-    'game-1',
-    'auto',
-    Uint8List.fromList([1, 2, 3, 4]),
-  );
-  await provider.upload(
-    'game-1',
-    'slot-0',
-    Uint8List.fromList([9, 9]),
-  );
+  await provider.upload('game-1', 'auto', Uint8List.fromList([1, 2, 3, 4]));
+  await provider.upload('game-1', 'slot-0', Uint8List.fromList([9, 9]));
 
   final slots = await provider.list('game-1');
   expect(slots.map((s) => s.id).toSet(), {'auto', 'slot-0'});
@@ -70,12 +62,74 @@ void main() {
     }
   });
 
-  test('a provider without still storage answers null and keeps the save',
-      () async {
-    final provider = MemorySaveSyncProvider();
-    await provider.putThumbnail('game-1', 'auto', Uint8List(4));
-    expect(await provider.thumbnail('game-1', 'auto'), isNull);
-    await provider.upload('game-1', 'auto', Uint8List.fromList([5]));
-    expect((await provider.list('game-1')).map((s) => s.id), ['auto']);
+  test(
+    'a provider without still storage answers null and keeps the save',
+    () async {
+      final provider = MemorySaveSyncProvider();
+      await provider.putThumbnail('game-1', 'auto', Uint8List(4));
+      expect(await provider.thumbnail('game-1', 'auto'), isNull);
+      await provider.upload('game-1', 'auto', Uint8List.fromList([5]));
+      expect((await provider.list('game-1')).map((s) => s.id), ['auto']);
+    },
+  );
+
+  test('a local lock marks a slot without becoming one', () async {
+    final root = await Directory.systemTemp.createTemp('ezcore_saves');
+    try {
+      final provider = LocalSaveSyncProvider(root);
+      await provider.upload('game-1', 'auto', Uint8List.fromList([1, 2]));
+      expect(await provider.locked('game-1'), isEmpty);
+
+      await provider.setLocked('game-1', 'auto', true);
+      expect(await provider.locked('game-1'), {'auto'});
+      // A mark is not a save: the listing still shows only the slot itself.
+      expect((await provider.list('game-1')).map((s) => s.id), ['auto']);
+
+      await provider.setLocked('game-1', 'auto', false);
+      expect(await provider.locked('game-1'), isEmpty);
+    } finally {
+      await root.delete(recursive: true);
+    }
   });
+
+  test(
+    'a local rename keeps the bytes and the still under the new name',
+    () async {
+      final root = await Directory.systemTemp.createTemp('ezcore_saves');
+      try {
+        final provider = LocalSaveSyncProvider(root);
+        final still = Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10]);
+        await provider.upload('game-1', 'auto', Uint8List.fromList([1, 2]));
+        await provider.putThumbnail('game-1', 'auto', still);
+        await provider.setLocked('game-1', 'auto', true);
+
+        expect(
+          await provider.rename('game-1', 'auto', 'before the boss'),
+          'before the boss',
+        );
+        expect((await provider.list('game-1')).map((s) => s.id), [
+          'before the boss',
+        ]);
+        expect(
+          await provider.download('game-1', 'before the boss'),
+          Uint8List.fromList([1, 2]),
+        );
+        expect(await provider.thumbnail('game-1', 'before the boss'), still);
+        expect(await provider.locked('game-1'), {'before the boss'});
+
+        // A name already in use is refused instead of merged.
+        await provider.upload('game-1', 'other', Uint8List.fromList([9]));
+        expect(
+          await provider.rename('game-1', 'other', 'before the boss'),
+          isNull,
+        );
+        expect(
+          await provider.download('game-1', 'other'),
+          Uint8List.fromList([9]),
+        );
+      } finally {
+        await root.delete(recursive: true);
+      }
+    },
+  );
 }

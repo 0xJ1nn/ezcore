@@ -21,6 +21,18 @@ abstract class SaveSyncProvider {
   /// Stores [png] beside [slot]. Providers that keep no stills accept and
   /// ignore it, so a save never depends on the picture.
   Future<void> putThumbnail(String gameId, String slot, Uint8List png) async {}
+
+  /// Slots the player pinned, per game: they are never overwritten by a save
+  /// and never dropped by cleanup. Providers that keep no marks return none.
+  Future<Set<String>> locked(String gameId) async => const {};
+
+  /// Pins or unpins [slot].
+  Future<void> setLocked(String gameId, String slot, bool locked) async {}
+
+  /// Gives [slot] the name [to], keeping its bytes and its still. Returns the
+  /// new slot id, or null when the provider keeps no names or the name is
+  /// taken. A name is a slot id, so it must not collide with another one.
+  Future<String?> rename(String gameId, String slot, String to) async => null;
 }
 
 class SaveSlot {
@@ -46,11 +58,13 @@ class MemorySaveSyncProvider extends SaveSyncProvider {
   Future<List<SaveSlot>> list(String gameId) async {
     final games = _vault[gameId] ?? {};
     return games.entries
-        .map((e) => SaveSlot(
-              id: e.key,
-              modified: e.value.modified,
-              size: e.value.bytes.length,
-            ))
+        .map(
+          (e) => SaveSlot(
+            id: e.key,
+            modified: e.value.modified,
+            size: e.value.bytes.length,
+          ),
+        )
         .toList();
   }
 
@@ -60,8 +74,7 @@ class MemorySaveSyncProvider extends SaveSyncProvider {
 
   @override
   Future<void> upload(String gameId, String slot, Uint8List bytes) async {
-    _vault.putIfAbsent(gameId, () => {})[slot] =
-        _Entry(bytes, DateTime.now());
+    _vault.putIfAbsent(gameId, () => {})[slot] = _Entry(bytes, DateTime.now());
   }
 
   @override
@@ -96,11 +109,13 @@ class LocalSaveSyncProvider extends SaveSyncProvider {
     for (final entity in dir.listSync()) {
       if (entity is File && entity.path.endsWith('.bin')) {
         final stat = entity.statSync();
-        out.add(SaveSlot(
-          id: entity.uri.pathSegments.last.replaceAll('.bin', ''),
-          modified: stat.modified,
-          size: stat.size,
-        ));
+        out.add(
+          SaveSlot(
+            id: entity.uri.pathSegments.last.replaceAll('.bin', ''),
+            modified: stat.modified,
+            size: stat.size,
+          ),
+        );
       }
     }
     return out;
@@ -141,13 +156,58 @@ class LocalSaveSyncProvider extends SaveSyncProvider {
   }
 
   @override
-  Future<void> putThumbnail(
-    String gameId,
-    String slot,
-    Uint8List png,
-  ) async {
+  Future<void> putThumbnail(String gameId, String slot, Uint8List png) async {
     final file = _still(gameId, slot);
     file.parent.createSync(recursive: true);
     await file.writeAsBytes(png, flush: true);
+  }
+
+  /// `<root>/<gameId>/<slot>.locked`: an empty file marks a pinned slot, so a
+  /// lock survives a restart and never shows up in [list], which reads only
+  /// `.bin` files.
+  File _lockFile(String gameId, String slot) =>
+      File('${root.path}/$gameId/$slot.locked');
+
+  @override
+  Future<Set<String>> locked(String gameId) async {
+    final dir = Directory('${root.path}/$gameId');
+    if (!dir.existsSync()) return const {};
+    return {
+      for (final entity in dir.listSync())
+        if (entity is File && entity.path.endsWith('.locked'))
+          entity.uri.pathSegments.last.replaceAll('.locked', ''),
+    };
+  }
+
+  @override
+  Future<void> setLocked(String gameId, String slot, bool locked) async {
+    final file = _lockFile(gameId, slot);
+    if (locked) {
+      file.parent.createSync(recursive: true);
+      await file.writeAsString('', flush: true);
+    } else if (file.existsSync()) {
+      await file.delete();
+    }
+  }
+
+  /// Renames a slot by moving its file: the bytes stay, the id (the name) is
+  /// the file's own name. A name already in use is refused, never merged.
+  @override
+  Future<String?> rename(String gameId, String slot, String to) async {
+    final name = to.trim();
+    if (name.isEmpty || name == slot) return name.isEmpty ? null : slot;
+    final from = _file(gameId, slot);
+    final dest = _file(gameId, name);
+    if (!from.existsSync() || dest.existsSync()) return null;
+    await from.rename(dest.path);
+    final still = _still(gameId, slot);
+    if (still.existsSync()) {
+      await still.rename(_still(gameId, name).path);
+    }
+    final lock = _lockFile(gameId, slot);
+    if (lock.existsSync()) {
+      await lock.rename(_lockFile(gameId, name).path);
+    }
+    return name;
   }
 }
