@@ -227,8 +227,9 @@ class _ImportScreenState extends State<ImportScreen>
   Future<void> _pickRemovable() async {
     final roots = widget.driveRoots();
     if (roots.isEmpty) {
-      setState(() => error =
-          'No removable drive connected. Choose a folder instead.');
+      setState(
+        () => error = 'No removable drive connected. Choose a folder instead.',
+      );
       return;
     }
     await _startScan(roots);
@@ -325,7 +326,8 @@ class _ImportScreenState extends State<ImportScreen>
       results = [];
       _step = _Step.scan;
       _scanInputs = normalized;
-      _scanRoot = fixture?.root ??
+      _scanRoot =
+          fixture?.root ??
           (normalized.length == 1 ? _prettyPath(normalized.first) : null);
       _fixturePct = fixture?.pct;
       _fixtureHold = fixture?.hold ?? false;
@@ -421,9 +423,7 @@ class _ImportScreenState extends State<ImportScreen>
       }
       // Stable order regardless of how the filesystem listed the directory.
       scanned.sort(
-        (a, b) => a.filePath
-            .toLowerCase()
-            .compareTo(b.filePath.toLowerCase()),
+        (a, b) => a.filePath.toLowerCase().compareTo(b.filePath.toLowerCase()),
       );
       return scanned;
     } finally {
@@ -539,8 +539,8 @@ class _ImportScreenState extends State<ImportScreen>
         setState(() {
           rescanSummary = report.changed
               ? '${report.added} added · ${report.pruned} pruned · '
-                  '${report.relabeled} fixed · '
-                  '${report.foldersScanned} folders scanned'
+                    '${report.relabeled} fixed · '
+                    '${report.foldersScanned} folders scanned'
               : 'Library up to date · ${report.foldersScanned} folders scanned';
         });
       }
@@ -576,10 +576,7 @@ class _ImportScreenState extends State<ImportScreen>
       }
       await state.persist();
       if (mounted) {
-        orbitToast(
-          context,
-          added == 1 ? 'Added 1 game' : 'Added $added games',
-        );
+        orbitToast(context, added == 1 ? 'Added 1 game' : 'Added $added games');
         Navigator.of(context).pop();
       }
     } catch (e) {
@@ -798,20 +795,26 @@ class _ImportScreenState extends State<ImportScreen>
     final phonePortrait = layout == OrbitLayout.phonePortrait;
     final phoneLandscape = layout == OrbitLayout.phoneLandscape;
     final phone = Layout.isPhone(layout);
-    final hasRail = Layout.hasRail(layout);
 
-    // The design's content origin: the body sits 44 from the rail (48 on the
-    // phone), the header 48. Only the desktop/tablet families carry the
-    // 4 px header shift; phone families align both edges.
-    final double rail =
-        hasRail ? (phoneLandscape ? Tokens.railShort : Tokens.rail) : 0.0;
-    final double bodySide = phonePortrait ? 24.0 : (phoneLandscape ? 26.0 : 44.0);
+    // The design's content origin: the body sits 44 from the page's edge
+    // (48 on the phone), the header 48. Only the desktop/tablet families
+    // carry the 4 px header shift; phone families align both edges. The
+    // shell's bar no longer takes a column of the page, so there is no rail
+    // to step over here.
+    const double rail = 0.0;
+    final double bodySide = phonePortrait
+        ? 24.0
+        : (phoneLandscape ? 26.0 : 44.0);
     final double headerInset = phone ? 0.0 : 4.0;
-    final double rightSide = phonePortrait ? 24.0 : (phoneLandscape ? 26.0 : 48.0);
-    final double headerTop =
-        phonePortrait ? 53.0 : (phoneLandscape ? 26.0 : 88.0);
-    final double headerGap =
-        phonePortrait ? 48.0 : (phoneLandscape ? 22.0 : 31.0);
+    final double rightSide = phonePortrait
+        ? 24.0
+        : (phoneLandscape ? 26.0 : 48.0);
+    final double headerTop = phonePortrait
+        ? 53.0
+        : (phoneLandscape ? 26.0 : 88.0);
+    final double headerGap = phonePortrait
+        ? 48.0
+        : (phoneLandscape ? 22.0 : 31.0);
     final double titleSize = phone ? 30.0 : 44.0;
     final double eyebrowSize = phone ? 12.0 : 13.0;
     final double bottomPad = phonePortrait ? 49.0 : 24.0;
@@ -837,42 +840,45 @@ class _ImportScreenState extends State<ImportScreen>
           onLeave: () => setState(() => _dragOver = false),
           onDrop: _onDrop,
           child: LayoutBuilder(
-          builder: (context, c) {
-            final width = c.maxWidth - rail - bodySide - rightSide;
-            final headerExtent = eyebrowSize + 8 + titleSize;
-            final bodyTop = headerTop + headerExtent + headerGap;
-            final viewportBody = math.max(0.0, c.maxHeight - bodyTop - bottomPad);
-            final content = Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: EdgeInsets.only(left: headerInset),
-                  child: _header(
-                    phone: phone,
-                    phoneLandscape: phoneLandscape,
-                    titleSize: titleSize,
-                    eyebrowSize: eyebrowSize,
-                    showPills: !phonePortrait,
+            builder: (context, c) {
+              final width = c.maxWidth - rail - bodySide - rightSide;
+              final headerExtent = eyebrowSize + 8 + titleSize;
+              final bodyTop = headerTop + headerExtent + headerGap;
+              final viewportBody = math.max(
+                0.0,
+                c.maxHeight - bodyTop - bottomPad,
+              );
+              final content = Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.only(left: headerInset),
+                    child: _header(
+                      phone: phone,
+                      phoneLandscape: phoneLandscape,
+                      titleSize: titleSize,
+                      eyebrowSize: eyebrowSize,
+                      showPills: !phonePortrait,
+                    ),
                   ),
+                  SizedBox(height: headerGap),
+                  switch (_step) {
+                    _Step.source => _sourceBody(width, phone),
+                    _Step.scan => _scanBody(width, viewportBody),
+                    _Step.review => _reviewBody(width),
+                  },
+                ],
+              );
+              return SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                  rail + bodySide,
+                  headerTop,
+                  rightSide,
+                  bottomPad,
                 ),
-                SizedBox(height: headerGap),
-                switch (_step) {
-                  _Step.source => _sourceBody(width, phone),
-                  _Step.scan => _scanBody(width, viewportBody),
-                  _Step.review => _reviewBody(width),
-                },
-              ],
-            );
-            return SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(
-                rail + bodySide,
-                headerTop,
-                rightSide,
-                bottomPad,
-              ),
-              child: content,
-            );
-          },
+                child: content,
+              );
+            },
           ),
         ),
       ),
@@ -889,10 +895,7 @@ class _ImportScreenState extends State<ImportScreen>
     final (eyebrow, title) = switch (_step) {
       _Step.source => ('FOLDERS, FILES OR A DRIVE', 'Add games'),
       _Step.scan => ('MATCHING BY CONTENTS', 'Looking for games…'),
-      _Step.review => (
-        'NOTHING CHANGES UNTIL YOU SAY',
-        'Here’s what I found',
-      ),
+      _Step.review => ('NOTHING CHANGES UNTIL YOU SAY', 'Here’s what I found'),
     };
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1080,10 +1083,7 @@ class _ImportScreenState extends State<ImportScreen>
         ],
         if (error != null) ...[
           const SizedBox(height: 18),
-          Text(
-            error!,
-            style: Tokens.body(size: 14, color: Tokens.dangerText),
-          ),
+          Text(error!, style: Tokens.body(size: 14, color: Tokens.dangerText)),
         ],
         if (_emptyScan && error == null) ...[
           const SizedBox(height: 18),
@@ -1159,8 +1159,10 @@ class _ImportScreenState extends State<ImportScreen>
   // -- Scan --------------------------------------------------------------
 
   Widget _scanBody(double width, double viewportBody) {
-    final layout = Layout.ofSize(MediaQuery.sizeOf(context),
-        MediaQuery.orientationOf(context));
+    final layout = Layout.ofSize(
+      MediaQuery.sizeOf(context),
+      MediaQuery.orientationOf(context),
+    );
     final tv = Layout.isTv(Layout.modifierOf(context));
     final phonePortrait = layout == OrbitLayout.phonePortrait;
     final phoneLandscape = layout == OrbitLayout.phoneLandscape;
@@ -1168,11 +1170,10 @@ class _ImportScreenState extends State<ImportScreen>
       animation: Listenable.merge([_sweep, _progress]),
       builder: (context, _) {
         final pct =
-            _fixturePct ?? (_progress.isCompleted ? 1.0 : _progress.value * 0.96);
+            _fixturePct ??
+            (_progress.isCompleted ? 1.0 : _progress.value * 0.96);
         final done = _live;
-        final found = done
-            .where((r) => _kindOf(r) != _FileKind.notGame)
-            .length;
+        final found = done.where((r) => _kindOf(r) != _FileKind.notGame).length;
         final radarSize = phonePortrait
             ? math.min(300.0, width)
             : (phoneLandscape ? 260.0 : math.min(440.0, width));
@@ -1229,10 +1230,12 @@ class _ImportScreenState extends State<ImportScreen>
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Center(child: Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: radar,
-              )),
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: radar,
+                ),
+              ),
               const SizedBox(height: 34),
               progress,
             ],
@@ -1241,10 +1244,7 @@ class _ImportScreenState extends State<ImportScreen>
         final scanRow = Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: radar,
-            ),
+            Padding(padding: const EdgeInsets.only(top: 6), child: radar),
             const SizedBox(width: 76),
             Expanded(
               child: Padding(
@@ -1293,12 +1293,14 @@ class _ImportScreenState extends State<ImportScreen>
       if (r.filePath == root || r.filePath == trimmed) {
         return trimmed.split(RegExp(r'[\\/]')).last;
       }
-      final match =
-          RegExp('^${RegExp.escape(trimmed)}[\\\\/]').firstMatch(r.filePath);
+      final match = RegExp(
+        '^${RegExp.escape(trimmed)}[\\\\/]',
+      ).firstMatch(r.filePath);
       if (match != null) {
         final base = trimmed.split(RegExp(r'[\\/]')).last;
-        final rest =
-            r.filePath.substring(match.end).replaceAll(RegExp(r'[\\/]'), '/');
+        final rest = r.filePath
+            .substring(match.end)
+            .replaceAll(RegExp(r'[\\/]'), '/');
         return '$base/$rest';
       }
     }
@@ -1317,8 +1319,10 @@ class _ImportScreenState extends State<ImportScreen>
   // -- Review ------------------------------------------------------------
 
   Widget _reviewBody(double width) {
-    final layout = Layout.ofSize(MediaQuery.sizeOf(context),
-        MediaQuery.orientationOf(context));
+    final layout = Layout.ofSize(
+      MediaQuery.sizeOf(context),
+      MediaQuery.orientationOf(context),
+    );
     final phone = Layout.isPhone(layout);
     final compact = !phone && width < 900;
     final list = _ReviewList(
@@ -1331,9 +1335,7 @@ class _ImportScreenState extends State<ImportScreen>
     );
     final summary = _ReviewSummary(
       ready: _readyCount,
-      duplicate: results
-          .where((r) => _kindOf(r) == _FileKind.duplicate)
-          .length,
+      duplicate: results.where((r) => _kindOf(r) == _FileKind.duplicate).length,
       noCore: results.where((r) => _kindOf(r) == _FileKind.noCore).length,
       showGlyph: !phone,
       compact: phone || compact,
@@ -1347,11 +1349,7 @@ class _ImportScreenState extends State<ImportScreen>
     if (phone || compact) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          summary,
-          const SizedBox(height: 20),
-          list,
-        ],
+        children: [summary, const SizedBox(height: 20), list],
       );
     }
     // The design's two columns: an 820 px list, a 440 px summary pinned to
@@ -1368,7 +1366,10 @@ class _ImportScreenState extends State<ImportScreen>
       children: [
         SizedBox(
           width: listWidth,
-          child: KeyedSubtree(key: const Key('import-review-list'), child: list),
+          child: KeyedSubtree(
+            key: const Key('import-review-list'),
+            child: list,
+          ),
         ),
         const SizedBox(width: 24),
         Expanded(
@@ -1377,7 +1378,9 @@ class _ImportScreenState extends State<ImportScreen>
             child: SizedBox(
               width: 440,
               child: KeyedSubtree(
-                  key: const Key('import-review-summary'), child: summary),
+                key: const Key('import-review-summary'),
+                child: summary,
+              ),
             ),
           ),
         ),
@@ -1500,8 +1503,9 @@ class _BackButtonState extends State<_BackButton> {
                   width: size,
                   height: size,
                   decoration: Tokens.secondaryButton(
-                    state:
-                        _hover ? OrbitButtonState.hover : OrbitButtonState.rest,
+                    state: _hover
+                        ? OrbitButtonState.hover
+                        : OrbitButtonState.rest,
                     radius: Tokens.radiusPill,
                   ),
                   child: Icon(
@@ -1713,9 +1717,7 @@ class _SourceCardState extends State<_SourceCard> {
               // shadow to the border box, so a translucent fill would let the
               // blue glow show through. These are the design's fills composited
               // over the backdrop.
-              color: active
-                  ? const Color(0xFF1D2434)
-                  : const Color(0xFF0E141D),
+              color: active ? const Color(0xFF1D2434) : const Color(0xFF0E141D),
               borderRadius: BorderRadius.circular(18),
               border: Border.all(
                 color: active
@@ -1974,8 +1976,12 @@ class _SweepPainter extends CustomPainter {
     canvas.rotate(-math.pi / 2);
     final path = Path()
       ..moveTo(0, 0)
-      ..arcTo(Rect.fromCircle(center: Offset.zero, radius: radius),
-          0, math.pi / 3, false)
+      ..arcTo(
+        Rect.fromCircle(center: Offset.zero, radius: radius),
+        0,
+        math.pi / 3,
+        false,
+      )
       ..close();
     canvas.drawPath(
       path,
@@ -2068,10 +2074,7 @@ class _ScanProgress extends StatelessWidget {
                         colors: [Tokens.accentDeep, Tokens.iconBlue],
                       ),
                       boxShadow: [
-                        BoxShadow(
-                          color: Tokens.accent,
-                          blurRadius: 14,
-                        ),
+                        BoxShadow(color: Tokens.accent, blurRadius: 14),
                       ],
                     ),
                   ),
@@ -2114,7 +2117,10 @@ class _FileLogRow extends StatelessWidget {
     final (label, colour) = switch (kind) {
       _FileKind.ready => ('New', Tokens.ok),
       _FileKind.duplicate => ('Already in collection', Tokens.muted),
-      _FileKind.noCore => (phone ? 'No core' : 'No system installed', Tokens.warn),
+      _FileKind.noCore => (
+        phone ? 'No core' : 'No system installed',
+        Tokens.warn,
+      ),
       _FileKind.notGame => ('Not a game', Tokens.separator),
     };
     return Row(
@@ -2134,11 +2140,7 @@ class _FileLogRow extends StatelessWidget {
         const SizedBox(width: 16),
         Text(
           label,
-          style: Tokens.mono(
-            size: phone ? 12 : 13,
-            color: colour,
-            height: 1.3,
-          ),
+          style: Tokens.mono(size: phone ? 12 : 13, color: colour, height: 1.3),
         ),
       ],
     );
@@ -2253,7 +2255,8 @@ class _ReviewRow extends StatelessWidget {
       _FileKind.ready => '${systemLabel(system)} · ${_size(bytes)}',
       _FileKind.duplicate =>
         '${systemLabel(system)} · same file as one you have',
-      _FileKind.noCore => '${systemLabel(system)} · no core installed for this system',
+      _FileKind.noCore =>
+        '${systemLabel(system)} · no core installed for this system',
       _FileKind.notGame => result.skippedReason ?? result.error ?? 'Not a game',
     };
     return Container(
@@ -2264,9 +2267,7 @@ class _ReviewRow extends StatelessWidget {
       decoration: BoxDecoration(
         border: last
             ? null
-            : const Border(
-                bottom: BorderSide(color: Color(0x12DDE6F4)),
-              ),
+            : const Border(bottom: BorderSide(color: Color(0x12DDE6F4))),
       ),
       child: Row(
         children: [
@@ -2484,14 +2485,10 @@ class _OrbitAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final decoration = primary
         ? Tokens.primaryButton(
-            state: enabled
-                ? OrbitButtonState.rest
-                : OrbitButtonState.disabled,
+            state: enabled ? OrbitButtonState.rest : OrbitButtonState.disabled,
           )
         : Tokens.secondaryButton(
-            state: enabled
-                ? OrbitButtonState.rest
-                : OrbitButtonState.disabled,
+            state: enabled ? OrbitButtonState.rest : OrbitButtonState.disabled,
           );
     return Opacity(
       opacity: enabled ? 1 : 0.55,
@@ -2611,11 +2608,7 @@ class _AdvancedScan extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 6),
-                Icon(
-                  Symbols.expandMore,
-                  size: 18,
-                  color: Tokens.muted,
-                ),
+                Icon(Symbols.expandMore, size: 18, color: Tokens.muted),
               ],
             ),
           ),
@@ -2685,11 +2678,8 @@ class _AdvancedScan extends StatelessWidget {
                         InputChip(
                           key: Key('remove-folder-$folder'),
                           label: Text(folder, style: Tokens.body(size: 12)),
-                          onDeleted: busy
-                              ? null
-                              : () => onRemoveFolder(folder),
-                          deleteIcon:
-                              const Icon(Symbols.close, size: 16),
+                          onDeleted: busy ? null : () => onRemoveFolder(folder),
+                          deleteIcon: const Icon(Symbols.close, size: 16),
                         ),
                     ],
                   ),
@@ -2815,9 +2805,7 @@ Color _oklch(double lightness, double chroma, double hueDegrees) {
   final s3 = s * s * s;
   double gamma(double v) {
     final c = v.clamp(0.0, 1.0);
-    return c <= 0.0031308
-        ? 12.92 * c
-        : 1.055 * math.pow(c, 1 / 2.4) - 0.055;
+    return c <= 0.0031308 ? 12.92 * c : 1.055 * math.pow(c, 1 / 2.4) - 0.055;
   }
 
   final r = gamma(4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3);

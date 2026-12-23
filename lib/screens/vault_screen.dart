@@ -614,7 +614,9 @@ class _RailsTimeline extends StatelessWidget {
     final m = _RailsMetrics(scale, MediaQuery.textScalerOf(context).scale(1));
     final focusedRow = _focusedRow();
     return Padding(
-      padding: EdgeInsets.only(bottom: bottomPad),
+      padding: EdgeInsets.only(
+        bottom: bottomPad + MediaQuery.paddingOf(context).bottom,
+      ),
       child: ShaderMask(
         blendMode: BlendMode.dstIn,
         shaderCallback: (rect) => const LinearGradient(
@@ -1072,7 +1074,12 @@ class _VerticalTimeline extends StatelessWidget {
     final items = _flat;
     final rowHeight = rowHeightFor(MediaQuery.textScalerOf(context).scale(1));
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        0,
+        16,
+        24 + MediaQuery.paddingOf(context).bottom,
+      ),
       itemCount: items.length,
       itemBuilder: (context, i) {
         final item = items[i];

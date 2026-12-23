@@ -15,7 +15,7 @@ import '../orbit_toast.dart' show toastClearance;
 void showLibraryLookToast(BuildContext context, String label) {
   final overlay = Overlay.of(context, rootOverlay: true);
   // Above the bottom bar or dock, never on top of it.
-  final bottom = toastClearance(context);
+  final bottom = toastClearance(context, aboveDock: true);
   late final OverlayEntry entry;
   entry = OverlayEntry(
     builder: (_) => _LookToast(

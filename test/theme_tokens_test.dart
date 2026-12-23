@@ -4,6 +4,7 @@
 // elevation and button states. Screens may change; these values may not
 // drift without updating the design spec and this test.
 import 'package:ezcore/theme/tokens.dart';
+import 'package:ezcore/widgets/nav_slot.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -57,13 +58,14 @@ void main() {
       expect(Tokens.radiusToast, 999);
     });
 
-    test('rail is 104 wide', () {
-      expect(Tokens.rail, 104, reason: 'was 112');
-      expect(Tokens.railShort, 72);
-      expect(Tokens.railItemWidth, 80);
-      expect(Tokens.railItemHeight, 76);
-      expect(Tokens.railItemGap, 10);
-      expect(Tokens.railAddGap, 18);
+    // The rail and its item sizes are gone with the side rail; the bar's own
+    // measurements live in OrbitNavMetrics and are pinned by measured_parity.
+    test('the bar replaces the rail with its own metrics', () {
+      expect(OrbitNavMetrics.barHeight, 64);
+      expect(OrbitNavMetrics.phoneBarHeight, 68);
+      expect(OrbitNavMetrics.minTarget, 48);
+      expect(OrbitNavMetrics.addGap, 10);
+      expect(OrbitNavMetrics.edge, 18);
     });
 
     test('measured control geometry comes from tokens', () {

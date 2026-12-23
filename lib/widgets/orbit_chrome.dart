@@ -43,10 +43,19 @@ class OrbitTopBar extends StatelessWidget {
 
 /// Live clock and controller badge.
 class OrbitStatus extends StatefulWidget {
-  const OrbitStatus({super.key, this.subscribeConnection, this.now});
+  const OrbitStatus({
+    super.key,
+    this.subscribeConnection,
+    this.now,
+    this.clockOnly = false,
+  });
 
   final void Function() Function(void Function(bool, String))?
   subscribeConnection;
+
+  /// The top row already names the page and the device: only the clock is
+  /// left for the corner (the TV row, where the bar takes the middle).
+  final bool clockOnly;
 
   /// The clock source (tests pin it).
   final DateTime Function()? now;
@@ -127,13 +136,16 @@ class _OrbitStatusState extends State<OrbitStatus> {
         '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
     // Narrow windows give the title and its tools the room they need; only
     // the clock stays in the status corner there, as the device frames show.
-    final showLabels = MediaQuery.sizeOf(context).width >= Tokens.bpDesktop;
+    final showLabels =
+        !widget.clockOnly &&
+        MediaQuery.sizeOf(context).width >= Tokens.bpDesktop;
     if (!showLabels) {
       return Text(
         time,
         style: Tokens.display(
           size: 16,
           weight: FontWeight.w600,
+          ls: 0,
           color: Tokens.text,
           height: 1,
         ),
@@ -155,6 +167,7 @@ class _OrbitStatusState extends State<OrbitStatus> {
           style: Tokens.display(
             size: 16,
             weight: FontWeight.w600,
+            ls: 0,
             color: Tokens.text,
             height: 1,
           ),

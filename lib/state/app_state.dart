@@ -119,10 +119,11 @@ class AppState extends ChangeNotifier {
     BackupFolderService? backupFolder,
     CoreDownloader? downloader,
     LocalDataDirProvider? coreDirProvider,
-  }) : _downloader = downloader ??
-            CoreDownloader(
-              dirs: coreDirProvider ?? PlatformLocalDataDirProvider(),
-            ),
+  }) : _downloader =
+           downloader ??
+           CoreDownloader(
+             dirs: coreDirProvider ?? PlatformLocalDataDirProvider(),
+           ),
        // Null in ephemeral tests: cleanup never touches the developer's
        // real application-support directory unless a provider was supplied.
        _coreDirProvider = coreDirProvider,
@@ -132,6 +133,11 @@ class AppState extends ChangeNotifier {
 
   final CoreDownloader _downloader;
   final LocalDataDirProvider? _coreDirProvider;
+
+  /// The folder this app keeps its own files in, when one was supplied: the
+  /// shell asks it for the BIOS check. Null in ephemeral tests, which must
+  /// never touch a developer's real directory.
+  LocalDataDirProvider? get coreDirProvider => _coreDirProvider;
 
   /// Base directory for the managed "ezCORE ROMs" folder. Null in
   /// production: the platform Documents directory is resolved lazily at
@@ -739,7 +745,9 @@ class AppState extends ChangeNotifier {
       ('googledrive', 'Google Drive'),
     ];
     for (final (needle, name) in services) {
-      if (parts.any((p) => p == needle || p.startsWith('$needle '))) return name;
+      if (parts.any((p) => p == needle || p.startsWith('$needle '))) {
+        return name;
+      }
     }
     return null;
   }
@@ -1105,8 +1113,7 @@ class AppState extends ChangeNotifier {
       for (final b in turboFor(gameId))
         if (b != button) b,
       if (on) button,
-    }.toList()
-      ..sort();
+    }.toList()..sort();
     if (list.isEmpty) {
       all.remove(gameId);
     } else {
