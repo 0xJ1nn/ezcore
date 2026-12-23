@@ -57,30 +57,36 @@ void main() {
     ('tablet', const Size(1024, 768)),
   ];
   for (final (name, size) in cases) {
-    testWidgets('library is usable: $name', (tester) async {
-      useScreen(tester, size);
-      InputMode.shared.reset();
-      addTearDown(InputMode.shared.reset);
-      final state = AppState.ephemeral()..games = _games;
-      await tester.pumpWidget(
-        MediaQuery(
-          data: MediaQueryData(size: size),
-          child: AccessibilityScope(
-            reducedMotion: ReducedMotion.system,
-            textScale: 1,
-            child: MaterialApp(
-              theme: Tokens.theme(),
-              home: Scaffold(body: HomeScreen(state: state)),
+    for (final scale in screenTextScales) {
+      testWidgets('library is usable: $name at text $scale', (tester) async {
+        useScreen(tester, size);
+        InputMode.shared.reset();
+        addTearDown(InputMode.shared.reset);
+        final state = AppState.ephemeral()..games = _games;
+        await tester.pumpWidget(
+          MediaQuery(
+            // The OS text size; the in-app choice is applied by the scope.
+            data: MediaQueryData(
+              size: size,
+              textScaler: TextScaler.linear(scale),
+            ),
+            child: AccessibilityScope(
+              reducedMotion: ReducedMotion.system,
+              textScale: 1,
+              child: MaterialApp(
+                theme: Tokens.theme(),
+                home: Scaffold(body: HomeScreen(state: state)),
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 600));
-      final faults = await screenFaults(
-        tester,
-        mayCut: {for (final g in _games) g.title},
-      );
-      expect(faults, isEmpty, reason: faults.join('\n'));
-    });
+        );
+        await tester.pump(const Duration(milliseconds: 600));
+        final faults = await screenFaults(
+          tester,
+          mayCut: {for (final g in _games) g.title},
+        );
+        expect(faults, isEmpty, reason: faults.join('\n'));
+      });
+    }
   }
 }

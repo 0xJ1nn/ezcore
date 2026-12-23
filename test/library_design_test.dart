@@ -354,13 +354,16 @@ void main() {
       );
     });
 
-    testWidgets('tablet landscape drops the chips and tools and shows six '
+    testWidgets('tablet landscape keeps one compact tools row and shows six '
         'handhelds', (t) async {
       // The shell's OS bar takes 76 px, leaving a 744 px short desktop window
       // — the same content height as device frame 1d.
       await pumpLibrary(t, const Size(1180, 744), games: shelfGames());
       expect(find.byType(LibraryChips), findsNothing);
-      expect(find.byTooltip('View options'), findsNothing);
+      // One compact row of tools: search and the look, no chip row.
+      expect(find.byTooltip('View options'), findsOneWidget);
+      expect(find.byTooltip('Search'), findsOneWidget);
+      expect(find.byType(LookPill), findsOneWidget);
       expect(find.text('YOUR GAMES. YOUR WAY.'), findsNothing);
       expect(find.text('Library'), findsOneWidget);
       // Both rows use the device frame's curated order. Covers balance long
