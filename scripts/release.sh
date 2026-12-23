@@ -6,7 +6,10 @@
 # Usage: scripts/release.sh <macos|windows|linux|android|ios> [--out dist/]
 #        scripts/release.sh --notes
 # Env:   EZCORE_VERSION (default: pubspec version),
-#        EZCORE_CODESIGN_IDENTITY (macOS; default ad-hoc),
+#        EZCORE_CODESIGN_IDENTITY (macOS; default ad-hoc "-"),
+#        EZCORE_NOTARY_PROFILE or EZCORE_NOTARY_APPLE_ID +
+#          EZCORE_NOTARY_TEAM_ID + EZCORE_NOTARY_PASSWORD (macOS; opt in to
+#          notarisation after signing; never printed),
 #        EZCORE_KEYSTORE_* (Android; see android signing config),
 #        EZCORE_IOS_SIGNING_IDENTITY (iOS; NOT wired to a signed archive
 #          path in this script — see the iOS note below),
@@ -90,6 +93,56 @@ stage_bundled() { # $1 = cores_out dir, $2 = os key, $3 = dest dir
   echo "  bundled for $os: $(bundled_ids "$os" | tr '\n' ' ')"
 }
 
+# ---- macOS signing -------------------------------------------------------
+# Signing rewrites a binary's bytes, and the app refuses any core whose
+# bytes differ from its pin (core_discovery.dart verifiedPath). So the
+# bundle's catalog.json is re-pinned to the signed libraries before the
+# app seal, and a core changed afterwards still fails the check.
+MACOS_APP_ENTITLEMENTS="$ROOT/macos/Runner/Release.entitlements"
+MACOS_CORE_HOST_ENTITLEMENTS="$ROOT/macos/Runner/CoreHost.entitlements"
+
+# Nested code gets a plain signature; only the app and the helper carry
+# entitlements. The hardened runtime (and --timestamp, which needs Apple's
+# network service) is for a real identity: with an ad-hoc signature there is
+# no team for library validation to match, so it would refuse the app's own
+# cores, and an ad-hoc build cannot be notarised anyway.
+macos_sign() { # $1 = path, rest = extra codesign args
+  local path="$1"; shift
+  local id="${EZCORE_CODESIGN_IDENTITY:--}"
+  local args=(--force)
+  [ "$id" = "-" ] || args+=(--options runtime --timestamp)
+  gate codesign "${args[@]}" -s "$id" "$@" "$path"
+}
+
+macos_verify() { # $1 = path
+  gate codesign --verify --strict "$1"
+}
+
+# Rewrites the bundle's own catalog so each bundled core's pin is the
+# sha256 of the library as signed, not as built. Everything else in the
+# catalog is kept byte for byte.
+macos_repin_catalog() { # $1 = catalog.json, $2 = cores dir, $3 = platform key, $4 = extension
+  gate python3 - "$1" "$2" "$3" "$4" <<'PY'
+import hashlib, json, pathlib, sys
+
+catalog_path, cores_dir, key, ext = sys.argv[1:5]
+catalog = json.load(open(catalog_path, encoding="utf-8"))
+repinned = 0
+for core_id, entry in catalog.items():
+    lib = pathlib.Path(cores_dir, core_id, f"{core_id}_libretro.{ext}")
+    if not lib.is_file():
+        continue
+    digest = hashlib.sha256(lib.read_bytes()).hexdigest()
+    artifacts = entry.setdefault("artifacts", {})
+    if artifacts.get(key) != digest:
+        artifacts[key] = digest
+        repinned += 1
+open(catalog_path, "w", encoding="utf-8").write(
+    json.dumps(catalog, indent=2, sort_keys=True) + "\n")
+print(f"  catalog re-pinned for {repinned} signed core(s) [{key}]")
+PY
+}
+
 echo "== ezCORE $VERSION for $PLATFORM =="
 
 # 1. data gates
@@ -162,28 +215,74 @@ case "$PLATFORM" in
   macos)
     APP="$ROOT/build/macos/Build/Products/Release/ezCORE.app"
     [ -d "$APP" ] || fail "missing $APP"
-    gate cp "$RUNTIME_OUT/libezcore_runtime.dylib" "$APP/Contents/Frameworks/"
-    gate mkdir -p "$APP/Contents/Resources/ezcore/cores"
-    stage_bundled "$CORES_OUT" macos "$APP/Contents/Resources/ezcore/cores"
-    if [ -n "${EZCORE_CODESIGN_IDENTITY:-}" ]; then
-      gate codesign --deep --force --options runtime -s "$EZCORE_CODESIGN_IDENTITY" "$APP"
+    FRAMEWORKS="$APP/Contents/Frameworks"
+    CORES_DEST="$APP/Contents/Resources/ezcore/cores"
+    # pubspec bundles cores/ as an asset, so catalog.json ships inside
+    # App.framework rather than next to the core libraries.
+    APP_CATALOG="$FRAMEWORKS/App.framework/Resources/flutter_assets/cores/catalog.json"
+    gate cp "$RUNTIME_OUT/libezcore_runtime.dylib" "$FRAMEWORKS/"
+    # The crash-containment helper is looked for beside the runtime
+    # (runtime_loader.dart resolveCoreHostPath); without it here, turning
+    # crash protection on in a shipped app fails to find it.
+    gate cp "$RUNTIME_OUT/ezcore_core_host" "$FRAMEWORKS/"
+    gate mkdir -p "$CORES_DEST"
+    stage_bundled "$CORES_OUT" macos "$CORES_DEST"
+
+    # Inside-out: cores, helper, runtime, the framework that holds the
+    # catalog, then the app that contains them all. No --deep: it signs
+    # nested code with the app's own settings instead of each one's own.
+    for d in "$CORES_DEST"/*/; do
+      lib="$(ls "$d"*_libretro.dylib)"
+      macos_sign "$lib"
+    done
+    macos_sign "$FRAMEWORKS/ezcore_core_host" \
+      --entitlements "$MACOS_CORE_HOST_ENTITLEMENTS"
+    macos_sign "$FRAMEWORKS/libezcore_runtime.dylib"
+    # Signing changed the cores' bytes, so the pins the app checks before
+    # loading them must become the signed ones. The catalog is a bundled
+    # asset inside App.framework, so that framework is re-sealed after the
+    # rewrite; a core changed after this still fails the check.
+    if [ -f "$APP_CATALOG" ]; then
+      macos_repin_catalog "$APP_CATALOG" "$CORES_DEST" macos-arm64 dylib
+      macos_sign "$FRAMEWORKS/App.framework"
     else
-      # Ad-hoc sign, inside-out. Only the runtime dylib (a Frameworks/
-      # subcomponent, which must be signed) and the app itself (WITH
-      # Release.entitlements — signing without them silently drops the
-      # sandbox the app is designed for).
-      #
-      # The core dylibs in Contents/Resources/ are deliberately NOT signed:
-      # signing rewrites their bytes, which would break the sha256 pins the
-      # app verifies against before staging (ad-hoc signatures are not
-      # reproducible). Resources/ nested code isn't required to be signed,
-      # and there is no hardened runtime in the ad-hoc path, so dlopen of
-      # the unsigned cores works. (For a future notarized build: hardened
-      # runtime + library validation needs either the disable-library-
-      # validation entitlement or cores signed with the same team ID and
-      # re-pinned to the signed bytes.)
-      gate codesign --force -s - "$APP/Contents/Frameworks/libezcore_runtime.dylib"
-      gate codesign --force --entitlements "$ROOT/macos/Runner/Release.entitlements" -s - "$APP"
+      fail "no bundled core catalog at $APP_CATALOG; cannot re-pin the signed cores"
+    fi
+    # Flutter's own framework and the plugins need the same identity: the
+    # hardened runtime refuses a library from another team, at launch.
+    for framework in "$FRAMEWORKS"/*.framework; do
+      [ "$framework" = "$FRAMEWORKS/App.framework" ] || macos_sign "$framework"
+    done
+    macos_sign "$APP" --entitlements "$MACOS_APP_ENTITLEMENTS"
+
+    macos_verify "$APP"
+    for d in "$CORES_DEST"/*/; do
+      macos_verify "$(ls "$d"*_libretro.dylib)"
+    done
+    macos_verify "$FRAMEWORKS/ezcore_core_host"
+    macos_verify "$FRAMEWORKS/libezcore_runtime.dylib"
+    for framework in "$FRAMEWORKS"/*.framework; do
+      macos_verify "$framework"
+    done
+
+    # Notarisation is a separate step with its own credentials: it runs
+    # only when its variables are set. A keychain profile keeps the secret
+    # out of this script entirely; with an Apple ID the password is passed
+    # through without being echoed.
+    if [ -n "${EZCORE_NOTARY_PROFILE:-}" ] || \
+       { [ -n "${EZCORE_NOTARY_APPLE_ID:-}" ] && [ -n "${EZCORE_NOTARY_TEAM_ID:-}" ] && [ -n "${EZCORE_NOTARY_PASSWORD:-}" ]; }; then
+      ZIP="$OUT/ezcore-$VERSION-macos-arm64.zip"
+      (cd "$(dirname "$APP")" && ditto -c -k --sequesterRsrc --keepParent "$(basename "$APP")" "$ZIP")
+      if [ -n "${EZCORE_NOTARY_PROFILE:-}" ]; then
+        gate xcrun notarytool submit "$ZIP" --wait --keychain-profile "$EZCORE_NOTARY_PROFILE"
+      else
+        echo "-- xcrun notarytool submit $ZIP --wait (Apple ID; password not shown)"
+        xcrun notarytool submit "$ZIP" --wait \
+          --apple-id "$EZCORE_NOTARY_APPLE_ID" --team-id "$EZCORE_NOTARY_TEAM_ID" \
+          --password "$EZCORE_NOTARY_PASSWORD" ||
+          fail "notarisation failed"
+      fi
+      gate xcrun stapler staple "$APP"
     fi
     (cd "$(dirname "$APP")" && ditto -c -k --sequesterRsrc --keepParent "$(basename "$APP")" "$OUT/ezcore-$VERSION-macos-arm64.zip")
     ;;

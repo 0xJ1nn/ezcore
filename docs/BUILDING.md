@@ -236,10 +236,12 @@ every commit by the hash of its contents.
 
 ```bash
 # Requires: all cores built + pinned for target platform
-# macOS (ad-hoc sign):
+# macOS (ad-hoc sign, no hardened runtime):
 scripts/release.sh macos --out dist/
-# macOS (notarized, needs Apple Dev identity):
-EZCORE_CODESIGN_IDENTITY="Developer ID Application: Name (TEAMID)" scripts/release.sh macos --out dist/
+# macOS (Developer ID: inside-out signing with the hardened runtime, plus
+# notarisation when its credentials are set):
+EZCORE_CODESIGN_IDENTITY="Developer ID Application: Name (TEAMID)" \
+EZCORE_NOTARY_PROFILE="ezcore-notary" scripts/release.sh macos --out dist/
 
 # Windows:
 scripts/release.sh windows --out dist/
