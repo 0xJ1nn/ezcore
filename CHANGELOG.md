@@ -6,6 +6,9 @@ All notable changes to ezCORE are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Controllers on iOS, macOS and Android now behave like the desktop ones: every connected pad is followed with its own player number (first pad player one, a pad that comes back gets its number again), the stick sends its analog position as well as its direction, up and down are no longer swapped on Apple systems, and Android reads the L2/R2 triggers however a pad reports them (as buttons or as analog axes). Unplugging one pad now releases only that pad's held buttons and leaves the others playing, instead of clearing every pad and reporting no controller while one is still connected. [ios, android, macos]
+
 ### Changed
 - The Add games source step's small heading now reads "Folders, files or a drive" instead of "Point at a folder", since files can be picked and dropped too. [ios, android, macos, linux, windows]
 - The Add games source cards wrap their title and description and grow to fit instead of cutting them with an ellipsis, so a small phone at a large text size reads every card whole. [ios, android, macos, linux, windows]
