@@ -988,7 +988,10 @@ class _CoreCardState extends State<_CoreCard> {
                       Flexible(
                         child: Text(
                           widget.title,
-                          maxLines: 2,
+                          // A core that covers many systems lists them; at a
+                          // narrow width or a large text size the list wraps
+                          // further instead of being cut.
+                          maxLines: 4,
                           overflow: TextOverflow.ellipsis,
                           style: Tokens.body(
                             size: 16,
@@ -1001,7 +1004,7 @@ class _CoreCardState extends State<_CoreCard> {
                       const SizedBox(height: 7),
                       Text(
                         '${widget.manifest.name} ${widget.manifest.version}',
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: Tokens.body(
                           size: 13,

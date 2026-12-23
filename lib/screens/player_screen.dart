@@ -2601,7 +2601,7 @@ class _PauseCompactPanel extends StatelessWidget {
 }
 
 /// Phone portrait: the pause menu becomes a sheet; the picture stays above.
-class _PauseSheet extends StatelessWidget {
+class _PauseSheet extends StatefulWidget {
   const _PauseSheet({
     required this.title,
     required this.subtitle,
@@ -2621,7 +2621,44 @@ class _PauseSheet extends StatelessWidget {
   final Widget strip;
 
   @override
+  State<_PauseSheet> createState() => _PauseSheetState();
+}
+
+class _PauseSheetState extends State<_PauseSheet> {
+  final _scroll = ScrollController();
+  bool _more = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_onScroll);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onScroll());
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Whether there is more sheet below the fold. While there is, a fade at
+  /// the bottom edge is the sign that the sheet scrolls: on a short phone the
+  /// snapshot strip would otherwise sit out of sight with nothing to hint
+  /// that it exists.
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final more = _scroll.offset < _scroll.position.maxScrollExtent - 1;
+    if (more != _more) setState(() => _more = more);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final title = widget.title;
+    final subtitle = widget.subtitle;
+    final entries = widget.entries;
+    final onAction = widget.onAction;
+    final resumeFocus = widget.resumeFocus;
+    final strip = widget.strip;
     final grid = entries.where((e) => e.id != 'restart').toList();
     return Container(
       decoration: const BoxDecoration(
@@ -2645,66 +2682,94 @@ class _PauseSheet extends StatelessWidget {
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         child: SafeArea(
           top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(22, 10, 20, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 44,
-                    height: 5,
-                    decoration: BoxDecoration(
-                      color: Tokens.text.withValues(alpha: 0.2),
-                      borderRadius: BorderRadius.circular(3),
+          child: Stack(
+            children: [
+              SingleChildScrollView(
+                controller: _scroll,
+                padding: const EdgeInsets.fromLTRB(22, 10, 20, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 44,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: Tokens.text.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 9),
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Tokens.display(
+                        size: 29,
+                        weight: FontWeight.w600,
+                        ls: -0.02 * 29,
+                        color: Colors.white,
+                        height: 1.05,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Tokens.body(size: 12, color: Tokens.muted),
+                    ),
+                    const SizedBox(height: 7),
+                    for (var i = 0; i < grid.length; i += 3) ...[
+                      if (i > 0) const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          for (var k = 0; k < 3; k++) ...[
+                            if (k > 0) const SizedBox(width: 12),
+                            Expanded(
+                              child: i + k < grid.length
+                                  ? _SheetAction(
+                                      entry: grid[i + k],
+                                      autofocus: i + k == 0,
+                                      focusNode: i + k == 0
+                                          ? resumeFocus
+                                          : null,
+                                      onTap: () => onAction(grid[i + k].id),
+                                    )
+                                  : const SizedBox.shrink(),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 7),
+                    strip,
+                  ],
+                ),
+              ),
+              if (_more)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 36,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            const Color(0x000A121E),
+                            const Color(0xFA0A121E),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
-                const SizedBox(height: 9),
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Tokens.display(
-                    size: 29,
-                    weight: FontWeight.w600,
-                    ls: -0.02 * 29,
-                    color: Colors.white,
-                    height: 1.05,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Tokens.body(size: 12, color: Tokens.muted),
-                ),
-                const SizedBox(height: 7),
-                for (var i = 0; i < grid.length; i += 3) ...[
-                  if (i > 0) const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      for (var k = 0; k < 3; k++) ...[
-                        if (k > 0) const SizedBox(width: 12),
-                        Expanded(
-                          child: i + k < grid.length
-                              ? _SheetAction(
-                                  entry: grid[i + k],
-                                  autofocus: i + k == 0,
-                                  focusNode: i + k == 0 ? resumeFocus : null,
-                                  onTap: () => onAction(grid[i + k].id),
-                                )
-                              : const SizedBox.shrink(),
-                        ),
-                      ],
-                    ],
-                  ),
-                ],
-                const SizedBox(height: 7),
-                strip,
-              ],
-            ),
+            ],
           ),
         ),
       ),
@@ -3038,7 +3103,7 @@ class _SnapshotCardState extends State<_SnapshotCard> {
                                 weight: FontWeight.w600,
                                 color: Colors.white,
                                 height: null,
-                              ).copyWith(fontSize: 11),
+                              ),
                             ),
                           )
                         else if (tag != null)
@@ -3058,7 +3123,7 @@ class _SnapshotCardState extends State<_SnapshotCard> {
                               child: Text(
                                 tag,
                                 style: Tokens.body(
-                                  size: 11,
+                                  size: 12,
                                   weight: FontWeight.w600,
                                   color: tagColor,
                                   height: null,

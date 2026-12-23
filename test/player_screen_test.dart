@@ -599,10 +599,10 @@ void main() {
       );
       expect(tilt.transform.entry(3, 2), greaterThan(0));
       expect(tilt.transform.entry(1, 2), greaterThan(0));
-      // Snapshot labels are plain 600 11 px text, not chips.
+      // Snapshot labels are plain 600 12 px text (the minimum), not chips.
       expect(find.text('TAKE A BREATHER'), findsNothing);
       final auto = tester.widget<Text>(find.text('Auto'));
-      expect(auto.style?.fontSize, 11);
+      expect(auto.style?.fontSize, 12);
       expect(auto.style?.fontWeight, FontWeight.w600);
       // Restart moves into Controls on the phone board.
       expect(find.text('Restart game'), findsNothing);
@@ -654,7 +654,7 @@ void main() {
     expect(find.text('3 saved'), findsNothing);
     expect(find.text('Snapshots'), findsNothing);
     final auto = tester.widget<Text>(find.text('Auto'));
-    expect(auto.style?.fontSize, 11);
+    expect(auto.style?.fontSize, 12);
     expect(auto.style?.fontWeight, FontWeight.w600);
     // The landscape preview tilts like the desktop one: rotateY 8°.
     final recede = tester.widget<Transform>(
