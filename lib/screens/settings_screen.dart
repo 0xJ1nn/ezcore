@@ -427,7 +427,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
         return AccessibilityScope(
           reducedMotion: _motionPreference,
           textScale: _textScale,
-          child: TvTextFloor(child: _content(context)),
+          child: TvTextFloor(
+            // The 10-foot layout keeps its 64 px title-safe area.
+            child: Padding(
+              padding: EdgeInsets.all(
+                Layout.safeArea(Layout.modifierOf(context)),
+              ),
+              child: _content(context),
+            ),
+          ),
         );
       },
     );

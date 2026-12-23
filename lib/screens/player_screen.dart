@@ -968,6 +968,11 @@ class _PlayerScreenState extends State<PlayerScreen>
             autofocus: true,
             onKeyEvent: _onKey,
             child: SafeArea(
+              // The 10-foot layout keeps its 64 px title-safe area, so no
+              // control or label sits in an edge a TV may crop.
+              minimum: EdgeInsets.all(
+                Layout.safeArea(Layout.modifierOf(context)),
+              ),
               child: LayoutBuilder(
                 builder: (context, c) => _stage(game, c.biggest),
               ),
