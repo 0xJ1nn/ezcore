@@ -206,16 +206,6 @@ abstract final class Tokens {
     return v;
   }
 
-  static const double rail = 104; // CHANGED 112 → 104
-  static const double railShort = 72;
-
-  /// Rail items are 80×76 on a 104 px rail (12 px either side), 10 px apart;
-  /// Add games sits a further 18 px below the last destination (§7.3).
-  static const double railItemWidth = 80;
-  static const double railItemHeight = 76;
-  static const double railItemGap = 10;
-  static const double railAddGap = 18;
-
   // ---- Responsive breakpoints (shared by every screen) ----
   // Five layout families mirror the studio plate:
   //   phone portrait  — bottom command bar, featured game, continue row
@@ -227,8 +217,6 @@ abstract final class Tokens {
   static const double bpDesktop = 1180; // at/above this: desktop
   static const double bpShortHeight = 650; // short landscape phones
 
-  // ---- Geometry for the new chrome ----
-  static const double bottomBarHeight = 64;
   static const double dockPanelRadius = radiusDock;
   static const double statPanelRadius = 14;
   static const double pillRadius = radiusPill;
@@ -647,19 +635,6 @@ abstract final class Tokens {
       boxShadow: focused ? halo : null,
     );
   }
-
-  /// Bottom command bar (phone portrait).
-  static BoxDecoration get bottomBarDecor => BoxDecoration(
-    color: const Color(0xF2080D15),
-    border: const Border(top: BorderSide(color: lineStrong)),
-    boxShadow: const [
-      BoxShadow(
-        color: Color(0x59000000),
-        offset: Offset(0, -10),
-        blurRadius: 26,
-      ),
-    ],
-  );
 
   /// Pill chip in its resting state.
   static BoxDecoration chipPill({

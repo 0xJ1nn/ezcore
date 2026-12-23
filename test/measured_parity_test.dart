@@ -7,7 +7,6 @@ import 'package:ezcore/brand/brand_mark.dart';
 import 'package:ezcore/models/game_entry.dart';
 import 'package:ezcore/screens/home_screen.dart';
 import 'package:ezcore/state/app_state.dart';
-import 'package:ezcore/state/input_mode.dart';
 import 'package:ezcore/theme/tokens.dart';
 import 'package:ezcore/widgets/game_dock.dart';
 import 'package:ezcore/widgets/library_header.dart';
@@ -18,6 +17,8 @@ import 'package:ezcore/widgets/library_looks/look_theme.dart';
 import 'package:ezcore/widgets/orbit_chrome.dart';
 import 'package:ezcore/widgets/orbit_sheet.dart';
 import 'package:ezcore/widgets/orbit_toast.dart';
+import 'package:ezcore/widgets/nav_slot.dart';
+import 'package:ezcore/widgets/orbit_nav.dart';
 import 'package:ezcore/widgets/orbit_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -99,47 +100,56 @@ void main() {
     expect(secondaryLabel.style?.fontWeight, FontWeight.w700);
   });
 
-  testWidgets('phone bar insets tabs and keeps the measured label gap', (
-    t,
-  ) async {
+  testWidgets('the phone bar floats with its measured margins', (t) async {
     await pumpMeasured(
       t,
       SizedBox.expand(
-        child: OrbitBottomNav(page: 'library', onGo: (_) {}, onAddGames: () {}),
+        child: OrbitNav(
+          page: 'library',
+          onGo: (_) {},
+          onAddGames: () {},
+          placement: OrbitNavPlacement.bottom,
+        ),
       ),
       size: const Size(390, 844),
     );
-    final bar = find.byType(OrbitBottomNav);
-    final barBox = t.widget<Container>(
-      find
-          .descendant(
-            of: bar,
-            matching: find.byWidgetPredicate(
-              (w) => w is Container && w.decoration == Tokens.bottomBarDecor,
-            ),
-          )
-          .first,
-    );
-    expect(barBox.padding, const EdgeInsets.symmetric(horizontal: 8));
-    final firstTab = find
-        .descendant(of: bar, matching: find.byType(InkWell))
+    final bar = find.byType(OrbitNav);
+    // The design's phone bar: 12 px from the window's side at 390 wide,
+    // 68 px tall, with the Add games circle beside the capsule.
+    final capsule = find
+        .descendant(of: bar, matching: find.byType(OrbitGlass))
         .first;
+    expect(t.getRect(capsule).left, 12);
+    expect(t.getRect(capsule).height, OrbitNavMetrics.phoneBarHeight);
+    // The Add games button is the bar's second glass surface.
+    final add = find
+        .descendant(of: bar, matching: find.byType(OrbitGlass))
+        .at(1);
+    expect(t.getRect(add).width, 68, reason: 'the round Add games circle');
+    expect(
+      t.getRect(add).left - t.getRect(capsule).right,
+      8,
+      reason: '8 px between the bar and Add games',
+    );
+    final firstTab = find.byWidgetPredicate(
+      (w) => w is OrbitNavTab && w.stop.id == 'library',
+    );
     expect(
       t.getRect(firstTab).left - t.getRect(bar).left,
-      8,
-      reason: 'first tab inset',
+      greaterThanOrEqualTo(6),
+      reason: 'the first stop sits inside the capsule',
     );
-    final gap = t.widget<SizedBox>(
-      find
-          .descendant(
-            of: bar,
-            matching: find.byWidgetPredicate(
-              (w) => w is SizedBox && w.height != null && w.width == null,
-            ),
-          )
-          .first,
+    final icon = t.getRect(
+      find.descendant(of: firstTab, matching: find.byType(OrbitNavGlyph)),
     );
-    expect(gap.height, 5, reason: 'icon to label gap');
+    final name = t.getRect(
+      find.descendant(of: firstTab, matching: find.text('Library')),
+    );
+    expect(
+      name.top - icon.bottom,
+      closeTo(3, 0.1),
+      reason: 'icon to label gap',
+    );
   });
 
   testWidgets('mini dock renders the measured panel', (t) async {
@@ -222,129 +232,82 @@ void main() {
     expect(t.widget<BrandLockup>(find.byType(BrandLockup)).height, 34);
   });
 
-  testWidgets('wide rail uses the measured button and padding', (t) async {
+  testWidgets('the wide bar keeps the measured capsule and stops', (t) async {
     await pumpMeasured(
       t,
       SizedBox(
         height: 900,
-        child: OrbitRail(page: 'cores', onGo: (_) {}, onAddGames: () {}),
-      ),
-    );
-    final rail = t.widget<Container>(
-      find
-          .descendant(
-            of: find.byType(OrbitRail),
-            matching: find.byType(Container),
-          )
-          .first,
-    );
-    // The prototype's rail pads `96px 0 28px` (no horizontal inset): its
-    // 80 px items are centred in the 104 px rail by the column. Add games sits
-    // 18 px below the four destinations (`margin-top:18px` on the fifth stop).
-    expect(rail.padding, const EdgeInsets.fromLTRB(0, 96, 0, 28));
-    expect(
-      find.descendant(
-        of: find.byType(OrbitRail),
-        matching: find.byWidgetPredicate(
-          (w) => w is SizedBox && w.height == Tokens.railAddGap,
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: OrbitNav(
+            page: 'cores',
+            onGo: (_) {},
+            onAddGames: () {},
+            placement: OrbitNavPlacement.top,
+          ),
         ),
       ),
+      size: const Size(1440, 900),
+    );
+    final bar = find.byType(OrbitNav);
+    // The capsule is one 64 px row: a 50 px stop inside a 6 px inset, with
+    // the hairline ring of the glass around it.
+    final capsule = t.getRect(
+      find.descendant(of: bar, matching: find.byType(OrbitGlass)).first,
+    );
+    expect(capsule.height, OrbitNavMetrics.barHeight);
+    final tab = find.byWidgetPredicate(
+      (w) => w is OrbitNavTab && w.stop.id == 'library',
+    );
+    expect(t.getRect(tab).height, 50, reason: 'stop height inside the inset');
+    // The names are drawn beside the icons on every wide family.
+    expect(
+      find.descendant(of: tab, matching: find.text('Library')),
       findsOneWidget,
-      reason: 'gap before Add games',
-    );
-    final button = find.byType(AnimatedContainer).first;
-    final box = t.widget<AnimatedContainer>(button);
-    expect(
-      t.getRect(button).width,
-      Tokens.railItemWidth,
-      reason: 'rail item width',
-    );
-    // Pick the stop's own box by its measured min-height: the focus border
-    // also builds a Container with tight width constraints inside the rail
-    // button's AnimatedContainer.
-    final inner = t.widget<Container>(
-      find
-          .descendant(
-            of: button,
-            matching: find.byWidgetPredicate(
-              (w) =>
-                  w is Container &&
-                  w.constraints?.minHeight == Tokens.railItemHeight,
-            ),
-          )
-          .first,
     );
     expect(
-      inner.constraints!.minHeight,
-      Tokens.railItemHeight,
-      reason: 'rail button height',
-    );
-    expect(
-      (box.decoration! as BoxDecoration).borderRadius,
-      BorderRadius.circular(16),
-    );
-    final gap = t.widget<SizedBox>(
-      find
-          .descendant(
-            of: button,
-            matching: find.byWidgetPredicate(
-              (w) => w is SizedBox && w.height != null && w.width == null,
-            ),
-          )
-          .first,
-    );
-    expect(gap.height, 7, reason: 'rail icon to label gap');
-    final label = t.widget<Text>(
-      find.descendant(of: button, matching: find.text('Library')),
-    );
-    expect(
-      label.style?.fontWeight,
-      FontWeight.w600,
-      reason: 'inactive rail label weight',
+      t.widget<OrbitNavTab>(tab).stack,
+      isFalse,
+      reason: 'icon and name side by side',
     );
   });
 
-  testWidgets('short rail uses the measured compact button', (t) async {
+  testWidgets('the side bar keeps the measured 48 px stops', (t) async {
     await pumpMeasured(
       t,
       SizedBox(
-        width: 72,
+        // The column the shell gives the side bar.
+        width: OrbitNavMetrics.sideWidth,
         height: 390,
-        child: OrbitRail(
+        child: OrbitNav(
           page: 'cores',
           onGo: (_) {},
-          short: true,
-          modifier: LayoutModifier.handheld,
           onAddGames: () {},
+          placement: OrbitNavPlacement.side,
         ),
       ),
       size: const Size(844, 390),
     );
-    final button = find.byType(AnimatedContainer).first;
-    final box = t.widget<AnimatedContainer>(button);
-    final inner = t.widget<Container>(
-      find
-          .descendant(
-            of: button,
-            matching: find.byWidgetPredicate(
-              (w) => w is Container && w.constraints != null,
-            ),
-          )
-          .first,
+    final bar = find.byType(OrbitNav);
+    final tab = find.byWidgetPredicate(
+      (w) => w is OrbitNavTab && w.stop.id == 'library',
     );
+    final box = t.getRect(tab);
+    expect(box.width, greaterThanOrEqualTo(48));
+    expect(box.height, greaterThanOrEqualTo(48));
+    // Icons only: no name is drawn on the side bar.
     expect(
-      inner.constraints!.minHeight,
-      52,
-      reason: 'short rail button height',
+      find.descendant(of: tab, matching: find.text('Library')),
+      findsNothing,
     );
+    // Add games sits below the capsule as its own circle.
     expect(
-      (box.decoration! as BoxDecoration).borderRadius,
-      BorderRadius.circular(14),
+      find.descendant(
+        of: bar,
+        matching: find.bySemanticsLabel(RegExp('^Add games')),
+      ),
+      findsOneWidget,
     );
-    final icon = t.widget<Icon>(
-      find.descendant(of: button, matching: find.byType(Icon)).first,
-    );
-    expect(icon.size, 24, reason: 'short rail icon');
   });
 
   testWidgets('grid keeps the measured row and phone gaps', (t) async {

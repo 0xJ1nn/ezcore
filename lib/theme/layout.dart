@@ -122,14 +122,6 @@ abstract final class Layout {
 
   static bool isUltrawide(LayoutModifier m) => m == LayoutModifier.ultrawide;
 
-  /// Rail width in logical pixels. TV keeps the full rail but widens it for
-  /// sofa-sized targets; handheld and sideways phones use the compact rail.
-  static double railWidth(OrbitLayout l, LayoutModifier m) => switch (m) {
-    LayoutModifier.tv => 136.0,
-    LayoutModifier.handheld => Tokens.railShort,
-    _ => l == OrbitLayout.phoneLandscape ? Tokens.railShort : Tokens.rail,
-  };
-
   /// Uniform type multiplier. TV is the only family that grows type.
   static double typeScale(LayoutModifier m) =>
       m == LayoutModifier.tv ? 1.33 : 1.0;

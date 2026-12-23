@@ -16,6 +16,10 @@ class BrandMark extends StatelessWidget {
 
   final double height;
 
+  /// The artwork is 76 x 32. Its width is fixed up front, so nothing beside
+  /// it moves when the picture has loaded.
+  static double widthFor(double height) => height * 76 / 32;
+
   /// Kept for source compatibility; the exported artwork fixes the colour.
   final Color color;
 
@@ -26,6 +30,7 @@ class BrandMark extends StatelessWidget {
   Widget build(BuildContext context) {
     return Image.asset(
       'assets/branding/inapp/mark.png',
+      width: widthFor(height),
       height: height,
       filterQuality: FilterQuality.medium,
       semanticLabel: 'ezCORE',
@@ -61,6 +66,9 @@ class BrandLockup extends StatelessWidget {
   /// Height of the mark.
   final double height;
 
+  /// The artwork is 211 x 34; see [BrandMark.widthFor].
+  static double widthFor(double height) => height * 211 / 34;
+
   /// Kept for source compatibility; the exported artwork fixes the colour.
   final Color color;
 
@@ -68,6 +76,7 @@ class BrandLockup extends StatelessWidget {
   Widget build(BuildContext context) {
     return Image.asset(
       'assets/branding/inapp/lockup.png',
+      width: widthFor(height),
       height: height,
       filterQuality: FilterQuality.medium,
       semanticLabel: 'ezCORE',
