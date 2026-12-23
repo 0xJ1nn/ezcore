@@ -29,17 +29,22 @@ Directory _packageRoot() {
 void main() {
   final root = _packageRoot().path;
   final swift = File('$root/apple/EzcoreGamepad.swift');
-  final kotlin =
-      File('$root/android/app/src/main/kotlin/com/ezcore/app/GamepadMapping.kt');
+  final kotlin = File(
+    '$root/android/app/src/main/kotlin/com/ezcore/app/GamepadMapping.kt',
+  );
   final android = File(
-      '$root/android/app/src/main/kotlin/com/ezcore/app/MainActivity.kt');
+    '$root/android/app/src/main/kotlin/com/ezcore/app/MainActivity.kt',
+  );
   final iosEntry = File('$root/ios/Runner/AppDelegate.swift');
   final macosEntry = File('$root/macos/Runner/MainFlutterWindow.swift');
 
   group('Apple gamepad bridge', () {
     test('one shared Swift source holds the mapping', () {
-      expect(swift.existsSync(), isTrue,
-          reason: 'the gamepad bridge must be a single shared source');
+      expect(
+        swift.existsSync(),
+        isTrue,
+        reason: 'the gamepad bridge must be a single shared source',
+      );
       final source = swift.readAsStringSync();
       expect(source, contains('class GamepadBridge'));
       // Small pure functions, as the mapping rules are read in one place.
@@ -48,12 +53,21 @@ void main() {
 
     test('stick Y is inverted: GameController reports up as positive', () {
       final source = swift.readAsStringSync();
-      expect(source, contains('if y > stickThreshold { out.insert("up") }'),
-          reason: 'positive Y from GameController is up');
-      expect(source, contains('out.insert("down")'),
-          reason: 'negative Y is down');
-      expect(source, contains('[xName: Double(x), yName: Double(-y)]'),
-          reason: 'the analog axis value must be down-positive too');
+      expect(
+        source,
+        contains('if y > stickThreshold { out.insert("up") }'),
+        reason: 'positive Y from GameController is up',
+      );
+      expect(
+        source,
+        contains('out.insert("down")'),
+        reason: 'negative Y is down',
+      );
+      expect(
+        source,
+        contains('[xName: Double(x), yName: Double(-y)]'),
+        reason: 'the analog axis value must be down-positive too',
+      );
     });
 
     test('axis and port are sent, like the Dart side reads them', () {
@@ -78,17 +92,28 @@ void main() {
 
     test('every pad is followed and a disconnect touches only that pad', () {
       final source = swift.readAsStringSync();
-      expect(source, contains('for controller in GCController.controllers()'),
-          reason: 'existing pads must all be attached at startup');
-      expect(source, contains('private var pads: [ObjectIdentifier: EzcorePadState]'));
-      expect(source, contains('func detach('),
-          reason: 'a disconnect must release the lost pad, not everything');
+      expect(
+        source,
+        contains('for controller in GCController.controllers()'),
+        reason: 'existing pads must all be attached at startup',
+      );
+      expect(
+        source,
+        contains('private var pads: [ObjectIdentifier: EzcorePadState]'),
+      );
+      expect(
+        source,
+        contains('func detach('),
+        reason: 'a disconnect must release the lost pad, not everything',
+      );
       // The held codes of the lost pad are released before its port is freed.
       final detach = source.substring(source.indexOf('private func detach('));
       final body = detach.substring(0, detach.indexOf('\n    }\n'));
-      expect(body.indexOf('for code in state.held.sorted()'),
-          lessThan(body.indexOf('ports.release(id)')),
-          reason: 'release the pad\'s held codes before freeing its port');
+      expect(
+        body.indexOf('for code in state.held.sorted()'),
+        lessThan(body.indexOf('ports.release(id)')),
+        reason: 'release the pad\'s held codes before freeing its port',
+      );
     });
 
     test('both Xcode targets compile the shared source', () {
@@ -98,20 +123,32 @@ void main() {
       ]) {
         expect(project.existsSync(), isTrue);
         final pbx = project.readAsStringSync();
-        expect(pbx, contains('EzcoreGamepad.swift in Sources'),
-            reason: '${project.path} must compile the shared source');
-        expect(pbx, contains('../apple/EzcoreGamepad.swift'),
-            reason: '${project.path} must point at the one shared file');
+        expect(
+          pbx,
+          contains('EzcoreGamepad.swift in Sources'),
+          reason: '${project.path} must compile the shared source',
+        );
+        expect(
+          pbx,
+          contains('../apple/EzcoreGamepad.swift'),
+          reason: '${project.path} must point at the one shared file',
+        );
       }
     });
 
     test('the two runner copies are gone', () {
       for (final entry in <File>[iosEntry, macosEntry]) {
         final source = entry.readAsStringSync();
-        expect(source, isNot(contains('class GamepadBridge')),
-            reason: '${entry.path} must use the shared bridge, not its own');
-        expect(source, contains('GamepadBridge('),
-            reason: '${entry.path} must still install the bridge');
+        expect(
+          source,
+          isNot(contains('class GamepadBridge')),
+          reason: '${entry.path} must use the shared bridge, not its own',
+        );
+        expect(
+          source,
+          contains('GamepadBridge('),
+          reason: '${entry.path} must still install the bridge',
+        );
       }
     });
 
@@ -119,10 +156,16 @@ void main() {
       final source = swift.readAsStringSync();
       final dart = File('$root/lib/services/gamepad.dart').readAsStringSync();
       for (final method in <String>['button', 'axis', 'connection']) {
-        expect(dart, contains("case '$method':"),
-            reason: 'gamepad.dart must handle $method');
-        expect(source, contains('invokeMethod("$method"'),
-            reason: 'the Swift bridge must send $method');
+        expect(
+          dart,
+          contains("case '$method':"),
+          reason: 'gamepad.dart must handle $method',
+        );
+        expect(
+          source,
+          contains('invokeMethod("$method"'),
+          reason: 'the Swift bridge must send $method',
+        );
       }
     });
   });
@@ -131,16 +174,27 @@ void main() {
     test('the pure mapping has no Android import', () {
       expect(kotlin.existsSync(), isTrue);
       final source = kotlin.readAsStringSync();
-      expect(source, isNot(contains('import android.')),
-          reason: 'the mapping must stay testable without a device');
+      expect(
+        source,
+        isNot(contains('import android.')),
+        reason: 'the mapping must stay testable without a device',
+      );
       expect(source, contains('object GamepadMapping'));
       expect(source, contains('class PadPorts'));
     });
 
     test('stick Y is down-positive, as Android reports it', () {
       final source = kotlin.readAsStringSync();
-      expect(source, contains('"ly", "ry" -> setOfNotNull(direction(value, "down", "up"))'));
-      expect(source, contains('"lx", "rx" -> setOfNotNull(direction(value, "right", "left"))'));
+      expect(
+        source,
+        contains('"ly", "ry" -> setOfNotNull(direction(value, "down", "up"))'),
+      );
+      expect(
+        source,
+        contains(
+          '"lx", "rx" -> setOfNotNull(direction(value, "right", "left"))',
+        ),
+      );
     });
 
     test('trigger codes read every analog trigger axis', () {
@@ -166,15 +220,24 @@ void main() {
     test('one pad leaving releases only its codes', () {
       final source = android.readAsStringSync();
       expect(source, contains('private fun dropPad(deviceId: Int)'));
-      expect(source, isNot(contains('padConnected')),
-          reason: 'a single global flag cleared every pad');
-      expect(source, isNot(contains('stickHeld')),
-          reason: 'one held set was shared by every pad');
+      expect(
+        source,
+        isNot(contains('padConnected')),
+        reason: 'a single global flag cleared every pad',
+      );
+      expect(
+        source,
+        isNot(contains('stickHeld')),
+        reason: 'one held set was shared by every pad',
+      );
       final drop = source.substring(source.indexOf('private fun dropPad('));
       final body = drop.substring(0, drop.indexOf('\n    }\n'));
-      expect(body.indexOf('"pressed" to false'),
-          lessThan(body.indexOf('ports.release(pad.name)')),
-          reason: 'release the lost pad\'s codes before freeing its port');
+      expect(body, contains('ports.release(deviceId)'));
+      expect(
+        body.indexOf('"pressed" to false'),
+        lessThan(body.indexOf('ports.release(deviceId)')),
+        reason: 'release the lost pad\'s codes before freeing its port',
+      );
     });
   });
 }
