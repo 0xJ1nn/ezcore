@@ -4,7 +4,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../theme/layout.dart';
+import 'nav_slot.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
 
@@ -186,16 +186,22 @@ class OrbitToastHandle {
 
 /// How much room the app's own chrome takes at the bottom of the window.
 ///
-/// A toast sits above whatever is there instead of on top of it: the phone
-/// command bar, the gesture inset, or a sideways phone's home indicator.
+/// A toast sits above whatever is there instead of on top of it: the floating
+/// bar on a tall window, the gesture inset, or a sideways phone's home
+/// indicator, and then the library's dock.
 double toastClearance(BuildContext context) {
   final media = MediaQuery.of(context);
-  final size = media.size;
-  final layout = Layout.ofSize(size, media.orientation);
+  final placement = navPlacementFor(
+    media.size,
+    media.orientation,
+    bpCompact: Tokens.bpCompact,
+    bpShortHeight: Tokens.bpShortHeight,
+  );
   final bottomInset = media.viewPadding.bottom;
-  // The phone bar plus its gesture inset, then the dock that sits above it.
-  final bar = Layout.hasBottomBar(layout)
-      ? Tokens.bottomBarHeight + 26 + bottomInset
+  // The floating bar: its height, its gap to the edge, and the gesture area
+  // below it. The top and side bars take no room at the bottom.
+  final bar = placement == OrbitNavPlacement.bottom
+      ? OrbitNavMetrics.phoneBarHeight + OrbitNavMetrics.bottomGap + bottomInset
       : bottomInset;
   return bar + dockBandHeight + 12;
 }

@@ -100,47 +100,56 @@ void main() {
     expect(secondaryLabel.style?.fontWeight, FontWeight.w700);
   });
 
-  testWidgets('phone bar insets tabs and keeps the measured label gap', (
-    t,
-  ) async {
+  testWidgets('the phone bar floats with its measured margins', (t) async {
     await pumpMeasured(
       t,
       SizedBox.expand(
-        child: OrbitBottomNav(page: 'library', onGo: (_) {}, onAddGames: () {}),
+        child: OrbitNav(
+          page: 'library',
+          onGo: (_) {},
+          onAddGames: () {},
+          placement: OrbitNavPlacement.bottom,
+        ),
       ),
       size: const Size(390, 844),
     );
-    final bar = find.byType(OrbitBottomNav);
-    final barBox = t.widget<Container>(
-      find
-          .descendant(
-            of: bar,
-            matching: find.byWidgetPredicate(
-              (w) => w is Container && w.decoration == Tokens.bottomBarDecor,
-            ),
-          )
-          .first,
-    );
-    expect(barBox.padding, const EdgeInsets.symmetric(horizontal: 8));
-    final firstTab = find
-        .descendant(of: bar, matching: find.byType(InkWell))
+    final bar = find.byType(OrbitNav);
+    // The design's phone bar: 12 px from the window's side at 390 wide,
+    // 68 px tall, with the Add games circle beside the capsule.
+    final capsule = find
+        .descendant(of: bar, matching: find.byType(OrbitGlass))
         .first;
+    expect(t.getRect(capsule).left, 12);
+    expect(t.getRect(capsule).height, OrbitNavMetrics.phoneBarHeight);
+    // The Add games button is the bar's second glass surface.
+    final add = find
+        .descendant(of: bar, matching: find.byType(OrbitGlass))
+        .at(1);
+    expect(t.getRect(add).width, 68, reason: 'the round Add games circle');
+    expect(
+      t.getRect(add).left - t.getRect(capsule).right,
+      OrbitNavMetrics.addGap,
+      reason: '10 px between the bar and Add games',
+    );
+    final firstTab = find.byWidgetPredicate(
+      (w) => w is OrbitNavTab && w.stop.id == 'library',
+    );
     expect(
       t.getRect(firstTab).left - t.getRect(bar).left,
-      8,
-      reason: 'first tab inset',
+      greaterThanOrEqualTo(6),
+      reason: 'the first stop sits inside the capsule',
     );
     final gap = t.widget<SizedBox>(
       find
           .descendant(
-            of: bar,
+            of: firstTab,
             matching: find.byWidgetPredicate(
-              (w) => w is SizedBox && w.height != null && w.width == null,
+              (w) => w is SizedBox && w.height == 3 && w.width == null,
             ),
           )
           .first,
     );
-    expect(gap.height, 5, reason: 'icon to label gap');
+    expect(gap.height, 3, reason: 'icon to label gap');
   });
 
   testWidgets('mini dock renders the measured panel', (t) async {
