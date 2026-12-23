@@ -112,6 +112,11 @@ class _ImportScreenState extends State<ImportScreen>
   /// The last scan found nothing to review; the source step says so.
   bool _emptyScan = false;
 
+  /// Where the managed games folder would go, and the cloud service syncing
+  /// it (null for a local folder). Resolved on first show and after a change.
+  String? _romsFolderPath;
+  String? _romsFolderCloud;
+
   String? rescanSummary;
   String? folderNote;
 
@@ -157,6 +162,7 @@ class _ImportScreenState extends State<ImportScreen>
     // A controller can connect while this route is open; the copy that names
     // one has to follow it.
     InputMode.shared.addListener(_onInputMode);
+    _refreshRomsFolderPath();
   }
 
   void _onInputMode() {
@@ -510,6 +516,8 @@ class _ImportScreenState extends State<ImportScreen>
   ///
   /// The design has no dialog on open, so the first source card carries the
   /// offer inline; this confirmation only appears after the user picks it.
+  /// It names the full path it will create and lets the player put it
+  /// somewhere else first.
   Future<void> _offerRomsFolder() async {
     if (busy) return;
     final choice = await showDialog<String>(
@@ -519,12 +527,39 @@ class _ImportScreenState extends State<ImportScreen>
           'One place for your games?',
           style: Tokens.body(size: 15, weight: FontWeight.w600),
         ),
-        content: Text(
-          'Shall ezCORE create an "ezCORE ROMs" folder on your device '
-          'and copy all the ROMs there?',
-          style: Tokens.body(size: 13, height: 1.6),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Shall ezCORE create this folder on your device and copy all '
+              'the ROMs there?',
+              style: Tokens.body(size: 13, height: 1.6),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              _romsFolderPath ?? '…',
+              key: const Key('roms-folder-path'),
+              style: Tokens.mono(size: 12, color: Tokens.text, height: 1.4),
+            ),
+            if (_romsFolderCloud != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                'This is inside $_romsFolderCloud, which syncs to the cloud. '
+                'Every import would be uploaded and a game may be read while '
+                'it is half synced. Choose another place if you can.',
+                key: const Key('roms-folder-cloud-warning'),
+                style: Tokens.body(size: 12, height: 1.5, color: Tokens.warn),
+              ),
+            ],
+          ],
         ),
         actions: [
+          TextButton(
+            key: const Key('roms-folder-change'),
+            onPressed: () => Navigator.of(ctx).pop('change'),
+            child: const Text('Change location…'),
+          ),
           TextButton(
             key: const Key('roms-folder-later'),
             onPressed: () => Navigator.of(ctx).pop('later'),
@@ -539,16 +574,36 @@ class _ImportScreenState extends State<ImportScreen>
       ),
     );
     if (!mounted || choice == null) return;
-    if (choice == 'create') {
-      final dir = await state.createEzcoreRomsFolder();
-      if (!mounted) return;
-      setState(() {
-        folderNote = 'ezCORE ROMs folder created — copies land in $dir';
-      });
-    } else {
-      await state.declineEzcoreRomsFolder();
-      if (mounted) setState(() {});
+    switch (choice) {
+      case 'create':
+        final dir = await state.createEzcoreRomsFolder();
+        if (!mounted) return;
+        setState(() {
+          folderNote = 'ezCORE ROMs folder created — copies land in $dir';
+          _romsFolderPath = dir;
+          _romsFolderCloud = AppState.cloudServiceFor(dir);
+        });
+      case 'change':
+        final dir = await getDirectoryPath();
+        if (dir == null || dir.isEmpty) return;
+        await state.chooseRomsFolderBase(dir);
+        await _refreshRomsFolderPath();
+        if (!mounted) return;
+        await _offerRomsFolder();
+      default:
+        await state.declineEzcoreRomsFolder();
+        if (mounted) setState(() {});
     }
+  }
+
+  /// Resolves the folder the offer would create, for the card and the dialog.
+  Future<void> _refreshRomsFolderPath() async {
+    final planned = await state.plannedRomsFolderPath();
+    if (!mounted) return;
+    setState(() {
+      _romsFolderPath = planned;
+      _romsFolderCloud = AppState.cloudServiceFor(planned);
+    });
   }
 
   // ---------------------------------------------------------------------
@@ -822,12 +877,21 @@ class _ImportScreenState extends State<ImportScreen>
           title: hasWatched ? _watchedTitle : 'Create an ezCORE ROMs folder',
           description: hasWatched
               ? _watchedDescription
-              : 'One place for your games on this device',
+              : (_romsFolderPath ?? 'One place for your games on this device'),
           focused: _focusedSource == 0,
           onFocus: () => setState(() => _focusedSource = 0),
           phone: phone,
           onTap: busy ? null : (hasWatched ? _scanWatched : _offerRomsFolder),
         ),
+        if (!hasWatched && _romsFolderCloud != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            '$_romsFolderCloud syncs this folder to the cloud. Choose another '
+            'location in the offer if you can.',
+            key: const Key('import-roms-folder-cloud-note'),
+            style: Tokens.body(size: 12, height: 1.5, color: Tokens.warn),
+          ),
+        ],
         const SizedBox(height: 12),
         _SourceCard(
           key: const Key('import-source-files'),
