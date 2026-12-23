@@ -312,124 +312,125 @@ class _SearchOverlayState extends State<SearchOverlay>
   Widget _field({required bool wide}) {
     final radius = BorderRadius.circular(wide ? 16 : 23);
     final query = _controller.text;
-    return AnimatedContainer(
-      duration: Tokens.fastDur,
-      curve: Tokens.ease,
-      decoration: BoxDecoration(
-        color: _SearchColors.field,
-        borderRadius: radius,
-        border: Border.all(color: _SearchColors.fieldBorder, width: 2),
-      ),
-      child: Stack(
-        alignment: Alignment.centerLeft,
-        children: [
-          TextField(
-            key: const Key('search-overlay-field'),
-            controller: _controller,
-            focusNode: _focus,
-            autofocus: true,
-            onChanged: _setQuery,
-            style: Tokens.display(
-              size: wide ? 32 : 17,
-              weight: FontWeight.w600,
-              color: Colors.white,
-              ls: 0,
-              height: null,
+    // A field is one target: the whole box is the text field, and the clear
+    // glyph is a button beside it, not a floating icon inside it.
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: AnimatedContainer(
+            duration: Tokens.fastDur,
+            curve: Tokens.ease,
+            decoration: BoxDecoration(
+              color: _SearchColors.field,
+              borderRadius: radius,
+              border: Border.all(color: _SearchColors.fieldBorder, width: 2),
             ),
-            cursorWidth: 0,
-            showCursor: false,
-            decoration: InputDecoration(
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              filled: false,
-              isDense: true,
-              contentPadding: EdgeInsets.only(
-                left: wide ? 72 : 56,
-                right: wide ? 24 : 56,
+            child: TextField(
+              key: const Key('search-overlay-field'),
+              controller: _controller,
+              focusNode: _focus,
+              autofocus: true,
+              onChanged: _setQuery,
+              style: Tokens.display(
+                size: wide ? 32 : 17,
+                weight: FontWeight.w600,
+                color: Colors.white,
+                ls: 0,
+                height: null,
+              ),
+              cursorWidth: 0,
+              showCursor: false,
+              decoration: InputDecoration(
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                filled: false,
+                isDense: true,
+                contentPadding: EdgeInsets.only(
+                  left: wide ? 72 : 56,
+                  right: wide ? 24 : 56,
+                ),
               ),
             ),
           ),
-          Positioned(
-            left: wide ? 32 : 16,
-            child: Icon(
-              Symbols.search,
-              size: wide ? 20 : 18,
-              color: _SearchColors.eyebrow,
-            ),
+        ),
+        Positioned(
+          left: wide ? 32 : 16,
+          child: Icon(
+            Symbols.search,
+            size: wide ? 20 : 18,
+            color: _SearchColors.eyebrow,
           ),
-          // The visible glyphs are drawn above the transparent-caret field so
-          // the caret can sit directly after the text, as in the reference.
-          Positioned(
-            left: wide ? 72 : 56,
-            right: wide ? 24 : 56,
-            child: IgnorePointer(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: Text(
-                      query.isEmpty ? 'Type a title or a system' : query,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Tokens.display(
-                        size: wide ? 32 : 17,
-                        weight: query.isEmpty
-                            ? FontWeight.w400
-                            : FontWeight.w600,
-                        ls: 0,
-                        color: query.isEmpty
-                            ? _SearchColors.eyebrow
-                            : Colors.white,
-                        height: null,
-                      ),
+        ),
+        // The visible glyphs are drawn above the transparent-caret field so
+        // the caret can sit directly after the text, as in the reference.
+        Positioned(
+          left: wide ? 72 : 56,
+          right: wide ? 24 : 56,
+          child: IgnorePointer(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    query.isEmpty ? 'Search' : query,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Tokens.display(
+                      size: wide ? 32 : 17,
+                      weight: query.isEmpty ? FontWeight.w400 : FontWeight.w600,
+                      ls: 0,
+                      color: query.isEmpty
+                          ? _SearchColors.eyebrow
+                          : Colors.white,
+                      height: null,
                     ),
                   ),
-                  const SizedBox(width: 2),
-                  AnimatedBuilder(
-                    animation: _caret,
-                    builder: (context, _) => Container(
-                      width: wide ? 2 : 1.5,
-                      height: wide ? 36 : 22,
-                      color: _caret.value < 0.85
-                          ? _SearchColors.caret
-                          : Colors.transparent,
-                    ),
+                ),
+                const SizedBox(width: 2),
+                AnimatedBuilder(
+                  animation: _caret,
+                  builder: (context, _) => Container(
+                    width: wide ? 2 : 1.5,
+                    height: wide ? 36 : 22,
+                    color: _caret.value < 0.85
+                        ? _SearchColors.caret
+                        : Colors.transparent,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
-          if (!wide)
-            Positioned(
-              right: 0,
-              top: 0,
-              bottom: 0,
-              // A 48 px touch area around a 14 px glyph, and a name for screen
-              // readers: the clear button is the only way to empty the field
-              // on a touch phone without the keyboard.
-              child: Semantics(
-                button: true,
-                label: 'Clear search',
-                child: InkWell(
-                  onTap: () => _setQuery(''),
-                  customBorder: const CircleBorder(),
-                  child: SizedBox(
-                    width: 48,
-                    height: 48,
-                    child: Center(
-                      child: Icon(
-                        Symbols.close,
-                        size: 18,
-                        color: _SearchColors.clear,
-                      ),
+        ),
+        if (!wide)
+          Positioned(
+            right: 0,
+            top: 0,
+            bottom: 0,
+            // A 48 px touch area around a 14 px glyph, and a name for screen
+            // readers: the clear button is the only way to empty the field
+            // on a touch phone without the keyboard.
+            child: Semantics(
+              button: true,
+              label: 'Clear search',
+              child: InkWell(
+                onTap: () => _setQuery(''),
+                customBorder: const CircleBorder(),
+                child: const SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: Center(
+                    child: Icon(
+                      Symbols.close,
+                      size: 18,
+                      color: _SearchColors.clear,
                     ),
                   ),
                 ),
               ),
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 
@@ -792,7 +793,9 @@ class _SearchOverlayState extends State<SearchOverlay>
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Expanded(
-                  child: SizedBox(height: 48, child: _field(wide: false)),
+                  // The field is 48 high, the phone product's minimum target,
+                  // so the text inside it is tappable over its whole height.
+                  child: SizedBox(height: 52, child: _field(wide: false)),
                 ),
                 const SizedBox(width: 8),
                 // 48 px high and wide enough to hit, as every target must be.
