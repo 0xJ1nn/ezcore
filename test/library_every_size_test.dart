@@ -50,11 +50,15 @@ void main() {
   // The desktop reference (1440x900) is held by library_design_test instead:
   // its tools row is a pointer-only affordance whose targets the shared
   // guidelines measure smaller than 48 (issue tracked separately).
+  // 800x500 is the smallest desktop window the runners allow near; 480x360 is
+  // the explicit floor the window managers now clamp to.
   final cases = <(String, Size)>[
     ('small phone', const Size(320, 568)),
     ('phone', const Size(390, 844)),
     ('sideways phone', const Size(844, 390)),
     ('tablet', const Size(1024, 768)),
+    ('smallest desktop window', const Size(800, 500)),
+    ('desktop window floor', const Size(480, 360)),
   ];
   for (final (name, size) in cases) {
     for (final scale in screenTextScales) {

@@ -68,8 +68,10 @@ class GameDock extends StatelessWidget {
 
   /// Glyph chips follow the last input (§4.3); the library passes the current
   /// set, the defaults are the keyboard's.
-  final String glyphConfirm;
-  final String glyphDetails;
+  /// Null on a touch-only screen: a key chip appears only after a keyboard
+  /// was used (§4.3).
+  final String? glyphConfirm;
+  final String? glyphDetails;
 
   final bool showMeta;
   final bool showBadge;
@@ -140,7 +142,10 @@ class GameDock extends StatelessWidget {
           GameDockMode.mini => const EdgeInsets.fromLTRB(16, 0, 8, 0),
         };
     return Container(
-      height: height,
+      // A minimum, not a fixed height: at a large text size the dock grows
+      // with its content (the library above it shrinks) instead of
+      // overflowing. At the normal size nothing changes.
+      constraints: BoxConstraints(minHeight: height),
       padding: pad,
       // The glass surface from §3.5. A uniform ring keeps the radius legal;
       // the brighter top hairline is painted by the inner gradient.
@@ -190,8 +195,9 @@ class GameDock extends StatelessWidget {
                 const SizedBox(height: 5),
                 Text(
                   _miniMeta,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  // The mini dock is one short line; its fact wraps when the
+                  // text is large instead of being cut.
+                  maxLines: 4,
                   style: Tokens.body(
                     size: 12.5,
                     weight: FontWeight.w500,
@@ -215,7 +221,9 @@ class GameDock extends StatelessWidget {
           if (showMore) ...[
             const SizedBox(width: 8),
             _DockAction(
+              // A 38 px dot is drawn; the touch area is the 48 px minimum.
               size: 38,
+              minTouch: 48,
               tooltip: 'More options',
               semanticLabel: 'More options',
               onPressed: onMore,
@@ -282,7 +290,8 @@ class GameDock extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    _GlyphChip(glyphDetails, onPrimary: false),
+                    if (glyphDetails != null)
+                      _GlyphChip(glyphDetails!, onPrimary: false),
                     const SizedBox(width: 10),
                     const Icon(Symbols.info, size: 20, color: Tokens.text),
                     const SizedBox(width: 8),
@@ -415,7 +424,7 @@ class _Info extends StatelessWidget {
     final stacked = mode == GameDockMode.stacked;
     final oneLine = mode == GameDockMode.oneLine;
     final badge = Container(
-      height: stacked ? 24 : 26,
+      constraints: BoxConstraints(minHeight: stacked ? 24 : 26),
       padding: const EdgeInsets.symmetric(horizontal: Tokens.dockGap),
       decoration: BoxDecoration(
         color: Tokens.systemLabelBg,
@@ -424,13 +433,17 @@ class _Info extends StatelessWidget {
       ),
       child: Center(
         widthFactor: 1,
-        child: Text(
-          systemLabel(game.system).toUpperCase(),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Tokens.systemLabel.copyWith(
-            color: Tokens.systemLabelFg,
-            height: null,
+        // The badge is a fact, not a title: at a large text size it shrinks
+        // to fit instead of being cut.
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            systemLabel(game.system).toUpperCase(),
+            maxLines: 1,
+            style: Tokens.systemLabel.copyWith(
+              color: Tokens.systemLabelFg,
+              height: null,
+            ),
           ),
         ),
       ),
@@ -464,8 +477,11 @@ class _Info extends StatelessWidget {
                       : '${systemLabel(game.system)} · '
                             '${game.lastPlayedMs > 0 ? lastPlayedLabel(game.lastPlayedMs).toLowerCase() : 'not played yet'}')
                 : (showMeta ? meta : ''),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+            // A fact line wraps rather than being cut; the dock grows. The
+            // narrow one-line dock has the least room, so it gets the most
+            // lines.
+            softWrap: true,
+            maxLines: stacked ? 3 : 4,
             style: Tokens.body(size: 14, color: Tokens.muted, height: null),
           ),
         ],
@@ -487,8 +503,8 @@ class _Info extends StatelessWidget {
                     game.lastPlayedMs > 0
                         ? lastPlayedLabel(game.lastPlayedMs).toLowerCase()
                         : 'Not played yet',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    // A fact, not a title: it wraps instead of being cut.
+                    maxLines: 2,
                     style: Tokens.body(
                       size: 13,
                       color: Tokens.muted,
@@ -573,7 +589,9 @@ class _DockPrimary extends StatelessWidget {
             child: Text(
               label,
               maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              // The label inside the button shrinks to fit rather than being
+              // cut at a large text size; the button's own width stays.
+              softWrap: false,
               style: Tokens.body(
                 size: 17,
                 weight: FontWeight.w700,
@@ -600,9 +618,13 @@ class _DockAction extends StatefulWidget {
     this.padding,
     this.tooltip,
     this.semanticLabel,
+    this.minTouch,
   });
 
   final double size;
+
+  /// The touch area around the drawn shape; the drawn size when null.
+  final double? minTouch;
   final VoidCallback onPressed;
   final Widget child;
   final bool primary;
@@ -653,10 +675,10 @@ class _DockActionState extends State<_DockAction> {
     final box = AnimatedContainer(
       duration: Tokens.fastDur,
       curve: Tokens.ease,
-      height: widget.size,
+      height: widget.minTouch ?? widget.size,
       constraints: widget.expanded
           ? const BoxConstraints(minWidth: 0)
-          : BoxConstraints(minWidth: widget.size),
+          : BoxConstraints(minWidth: widget.minTouch ?? widget.size),
       padding:
           widget.padding ??
           EdgeInsets.symmetric(horizontal: (widget.size - 22) / 2),

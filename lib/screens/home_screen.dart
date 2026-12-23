@@ -427,6 +427,9 @@ class _HomeScreenState extends State<HomeScreen> {
           : Orientation.portrait,
     );
     if (height < 300) return _LibraryShape.mini;
+    // A window shorter than a phone's content band has no room for a header
+    // and a full dock: it gets the miniature library, like 320x192.
+    if (height < 380 && screen.width < 560) return _LibraryShape.mini;
     // An unfolded foldable is a wide portrait window: the hinge splits list
     // from detail (Devices 1e). A taller tablet portrait keeps one pane.
     if (family == OrbitLayout.tabletPortrait &&
