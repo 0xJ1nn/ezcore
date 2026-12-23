@@ -575,11 +575,24 @@ class _OrbitNavState extends State<OrbitNav> {
         ? OrbitNavMetrics.phoneBarHeight
         : OrbitNavMetrics.barHeight;
     final side = widget.placement == OrbitNavPlacement.side;
+    final bar = _barInPlace(context, height, side);
+    // One navigation container, named "Main", holding the stops in order and
+    // Add games: a screen reader hears one landmark, not five loose buttons.
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      label: 'Main',
+      child: bar,
+    );
+  }
+
+  Widget _barInPlace(BuildContext context, double height, bool side) {
     // A bar that scrolls away slims to 58 px; the stops stay, the names fold.
     if (widget.slim && !side && widget.placement != OrbitNavPlacement.top) {
       return Padding(
         padding: EdgeInsets.only(
-          bottom: OrbitNavMetrics.phoneBarHeight - OrbitNavMetrics.slimBarHeight,
+          bottom:
+              OrbitNavMetrics.phoneBarHeight - OrbitNavMetrics.slimBarHeight,
         ),
         child: _horizontalBar(context, OrbitNavMetrics.slimBarHeight),
       );
@@ -696,7 +709,7 @@ class _OrbitNavState extends State<OrbitNav> {
         !horizontal ||
         (widget.placement == OrbitNavPlacement.bottom &&
             MediaQuery.sizeOf(context).width < Tokens.bpCompact);
-    return OrbitNavTab(
+    final tab = OrbitNavTab(
       stop: stop,
       selected: widget.page == stop.id,
       focusNode: widget.focusNodes?[i],
@@ -705,6 +718,14 @@ class _OrbitNavState extends State<OrbitNav> {
       badge: stop.id == 'cores' && widget.badge,
       badgeLabel: _spokenBadge,
       onPressed: () => widget.onGo(stop.id),
+    );
+    // On a phone a name that is drawn small can still be read whole: a long
+    // press shows it as a tooltip.
+    if (!phone) return tab;
+    return Tooltip(
+      message: stop.label,
+      triggerMode: TooltipTriggerMode.longPress,
+      child: tab,
     );
   }
 
