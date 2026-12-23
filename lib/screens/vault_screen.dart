@@ -548,8 +548,9 @@ class _VaultMeter extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class _RailsMetrics {
-  _RailsMetrics(double scale)
-    : rowHeight = 150 * (scale < 1 ? 0.87 : 1),
+  _RailsMetrics(double scale, double textScale)
+    : rowHeight =
+          150 * (scale < 1 ? 0.87 : 1) * (textScale > 1 ? textScale : 1),
       rowGap = 18 * (scale < 1 ? 0.78 : 1),
       metaWidth = 230 * scale,
       metaGap = 20 * scale,
@@ -612,7 +613,7 @@ class _RailsTimeline extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final m = _RailsMetrics(scale);
+    final m = _RailsMetrics(scale, MediaQuery.textScalerOf(context).scale(1));
     final focusedRow = _focusedRow();
     return Padding(
       padding: EdgeInsets.only(bottom: bottomPad),
@@ -933,6 +934,8 @@ class _SnapshotCard extends StatelessWidget {
                   padding: EdgeInsets.only(top: metrics.labelGap),
                   child: SizedBox(
                     width: metrics.cardWidth,
+                    // The caption under a still wraps instead of adding a
+                    // line inside a row whose height is the design's.
                     child: Text(
                       _when(slot),
                       maxLines: 2,
@@ -941,7 +944,7 @@ class _SnapshotCard extends StatelessWidget {
                         size: 12.5 * scale,
                         weight: FontWeight.w600,
                         color: Tokens.muted,
-                        height: 1,
+                        height: 1.15,
                       ),
                     ),
                   ),
@@ -1157,101 +1160,117 @@ class _VerticalRow extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: FocusableActionDetector(
-              mouseCursor: SystemMouseCursors.click,
-              onFocusChange: (hasFocus) {
-                if (hasFocus) onSelect();
-              },
-              actions: {
-                ActivateIntent: CallbackAction<ActivateIntent>(
-                  onInvoke: (_) {
-                    onOpen();
-                    return null;
-                  },
-                ),
-              },
-              child: MouseRegion(
-                onEnter: (_) => onSelect(),
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: onOpen,
-                  onLongPress: onMenu,
-                  onSecondaryTap: onMenu,
-                  child: AnimatedContainer(
-                    duration: Tokens.fastDur,
-                    curve: Tokens.ease,
-                    // The design's 96 px card; it grows with the text so a
-                    // wrapped title or time is never cut.
-                    constraints: BoxConstraints(minHeight: rowHeight - 14),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 11,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: focused ? focusedFill : restFill,
-                      borderRadius: radius,
-                      border: Border.all(
-                        color: focused ? Colors.transparent : Tokens.lineStrong,
+            child: LayoutBuilder(
+              builder: (context, card) => FocusableActionDetector(
+                mouseCursor: SystemMouseCursors.click,
+                onFocusChange: (hasFocus) {
+                  if (hasFocus) onSelect();
+                },
+                actions: {
+                  ActivateIntent: CallbackAction<ActivateIntent>(
+                    onInvoke: (_) {
+                      onOpen();
+                      return null;
+                    },
+                  ),
+                },
+                child: MouseRegion(
+                  onEnter: (_) => onSelect(),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onOpen,
+                    onLongPress: onMenu,
+                    onSecondaryTap: onMenu,
+                    child: AnimatedContainer(
+                      duration: Tokens.fastDur,
+                      curve: Tokens.ease,
+                      // The design's 96 px card; it grows with the text so a
+                      // wrapped title or time is never cut.
+                      constraints: BoxConstraints(minHeight: rowHeight - 14),
+                      padding: EdgeInsets.symmetric(
+                        // A narrowed still keeps the text at least half the card.
+                        horizontal: 11,
+                        vertical: 10,
                       ),
-                      boxShadow: focused ? Tokens.halo : null,
-                    ),
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 120,
-                          height: 76,
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                _SnapshotArt(systemId: item.group.game.system),
-                                if (tag.isNotEmpty)
-                                  Positioned(
-                                    left: 8,
-                                    top: 8,
-                                    child: _TagPill(
-                                      slot: slot,
-                                      height: 20,
-                                      scale: 1,
-                                    ),
+                      decoration: BoxDecoration(
+                        color: focused ? focusedFill : restFill,
+                        borderRadius: radius,
+                        border: Border.all(
+                          color: focused
+                              ? Colors.transparent
+                              : Tokens.lineStrong,
+                        ),
+                        boxShadow: focused ? Tokens.halo : null,
+                      ),
+                      child: Row(
+                        children: [
+                          // The still is a miniature: it keeps the card's height
+                          // and gives width back to the text on a narrow phone,
+                          // so a title and its time wrap instead of being cut.
+                          SizedBox(
+                            width: card.maxWidth < 260
+                                ? card.maxWidth * 0.3
+                                : 120,
+                            height: math.min(76, rowHeight - 34),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  _SnapshotArt(
+                                    systemId: item.group.game.system,
                                   ),
+                                  if (tag.isNotEmpty)
+                                    Positioned(
+                                      left: 8,
+                                      top: 8,
+                                      child: _TagPill(
+                                        slot: slot,
+                                        height: 20,
+                                        scale: 1,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 13),
+                          Expanded(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  item.group.game.title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Tokens.display(
+                                    size: 15.5,
+                                    weight: FontWeight.w600,
+                                    ls: -0.2,
+                                    height: 1.1,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  _phoneSubtitle(slot),
+                                  // A long time label ("Quick save · 4 days
+                                  // ago") wraps to three lines at 200% on a
+                                  // 320 px phone; the row grows with it.
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Tokens.body(
+                                    size: 12.5,
+                                    color: Tokens.muted,
+                                    height: null,
+                                  ),
+                                ),
                               ],
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 13),
-                        Expanded(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                item.group.game.title,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: Tokens.display(
-                                  size: 15.5,
-                                  weight: FontWeight.w600,
-                                  ls: -0.2,
-                                  height: 1.1,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                _phoneSubtitle(slot),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: Tokens.body(
-                                  size: 12.5,
-                                  color: Tokens.muted,
-                                  height: null,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
