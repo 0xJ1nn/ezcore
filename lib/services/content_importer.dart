@@ -4,6 +4,7 @@ import 'dart:io';
 
 import '../models/core_manifest.dart';
 import '../models/game_entry.dart';
+import 'game_titles.dart';
 import 'hash_verifier.dart';
 import 'rom_validator.dart';
 
@@ -71,10 +72,13 @@ class ContentImporter {
   /// [knownShas] is the set of SHA-256 hashes already in the library; used
   /// to reject duplicates. [catalog] is the parsed core manifest catalog
   /// (id -> manifest) used to match extensions to systems.
+  /// [knownTitles] maps those hashes to the titles the library already shows,
+  /// so a game imported again under a different file name keeps its name.
   Future<ImportResult> importFile(
     String filePath, {
     required Set<String> knownShas,
     required Map<String, CoreManifest> catalog,
+    Map<String, String> knownTitles = const {},
   }) async {
     final file = File(filePath);
     if (!file.existsSync()) {
@@ -126,7 +130,14 @@ class ContentImporter {
     final core = _selectCore(matchingCores.toList(), identity.system);
     final system =
         identity.system ?? (core.systems.isNotEmpty ? core.systems.first : ext);
-    final title = filePath.split(RegExp(r'[\\/]')).last;
+    // The name a player reads, not the dump's file name: the library's own
+    // title for this content first, then the cleaned file name, and the
+    // cartridge header only when the file name is no title at all.
+    final title = gameTitle(
+      filePath: filePath,
+      libraryTitle: knownTitles[sha] ?? '',
+      headerTitle: identity.headerTitle,
+    );
     final game = GameEntry(
       id: 'imp-$sha',
       title: title,
@@ -136,6 +147,7 @@ class ContentImporter {
       fileSize: await file.length(),
       sha1: sha,
       coreId: core.id,
+      headerTitle: identity.headerTitle,
     );
     return ImportResult(filePath: filePath, game: game);
   }
@@ -192,12 +204,17 @@ class ContentImporter {
   /// Returns an [ImportScan] listing each file's outcome. Does not mutate
   /// the library — the caller decides which results to accept.
   ///
+  /// [onResult] is called for each file as it is checked, so a screen can
+  /// show the count and the log while the scan is still running.
+  ///
   /// Skips hidden directories, caches, SDKs, and other non-ROM dirs
   /// (see [shouldSkipDir]) to keep the scan fast.
   Future<ImportScan> scanDirectory(
     String dirPath, {
     required Set<String> knownShas,
     required Map<String, CoreManifest> catalog,
+    Map<String, String> knownTitles = const {},
+    void Function(ImportResult)? onResult,
   }) async {
     final dir = Directory(dirPath);
     if (!dir.existsSync()) {
@@ -208,7 +225,8 @@ class ContentImporter {
     }
 
     final results = <ImportResult>[];
-    await _scanRecursive(dir, knownShas, catalog, results);
+    await _scanRecursive(
+        dir, knownShas, catalog, results, onResult, knownTitles);
     return ImportScan(results: results);
   }
 
@@ -218,19 +236,24 @@ class ContentImporter {
     Set<String> knownShas,
     Map<String, CoreManifest> catalog,
     List<ImportResult> results,
+    void Function(ImportResult)? onResult,
+    Map<String, String> knownTitles,
   ) async {
     for (final entity in dir.listSync(followLinks: false)) {
       if (entity is Directory) {
         final dirName = entity.path.split(RegExp(r'[\\/]')).last;
         if (shouldSkipDir(dirName)) continue;
-        await _scanRecursive(entity, knownShas, catalog, results);
+        await _scanRecursive(
+            entity, knownShas, catalog, results, onResult, knownTitles);
       } else if (entity is File) {
         final result = await importFile(
           entity.path,
           knownShas: knownShas,
           catalog: catalog,
+          knownTitles: knownTitles,
         );
         results.add(result);
+        onResult?.call(result);
         // A file accepted in this pass becomes "known" so a second copy
         // of the same content (same directory or a sibling folder in the
         // same scan) is reported as a duplicate instead of imported

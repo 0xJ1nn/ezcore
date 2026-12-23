@@ -66,7 +66,7 @@ void main() {
     expect(report.added, 1);
     expect(report.foldersScanned, 1);
     expect(state.games, hasLength(1));
-    expect(state.games.first.title, 'supertux.gba');
+    expect(state.games.first.title, 'Supertux');
     expect(state.games.first.coreId, 'mgba');
     expect(state.games.first.system, 'gba');
   });
@@ -139,7 +139,7 @@ void main() {
 
     expect(report.added, 1);
     expect(state.games, hasLength(1));
-    expect(state.games.first.title, 'game.gba');
+    expect(state.games.first.title, 'Game');
   });
 
   test('rescan relabels a stale system name and keeps a playable core',
