@@ -67,12 +67,25 @@ void main() {
     expect(find.text('100%'), findsOneWidget);
     expect(find.text('Controller: A'), findsNothing);
 
-    // The design's switch is 56×32 with a 24 px knob (§8.7).
+    // The design's switch is 56×32 with a 24 px knob (§8.7). The touch
+    // target around it is taller (48), so measure the drawn switch itself.
     final toggles = find.byWidgetPredicate(
       (w) => w is Semantics && w.properties.toggled != null,
     );
     expect(toggles, findsWidgets);
-    expect(tester.getSize(toggles.first), const Size(56, 32));
+    final drawnSwitch = find.descendant(
+      of: toggles.first,
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w is AnimatedContainer &&
+            w.constraints ==
+                BoxConstraints.tightFor(
+                  width: Tokens.toggleWidth,
+                  height: Tokens.toggleHeight,
+                ),
+      ),
+    );
+    expect(tester.getSize(drawnSwitch), const Size(56, 32));
     final knob = find.descendant(
       of: toggles.first,
       matching: find.byWidgetPredicate(

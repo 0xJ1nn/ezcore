@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../state/app_state.dart';
 import '../theme/tokens.dart';
+import '../widgets/tv_text.dart';
+import 'core_manager_screen.dart' show coreTitle;
 
 /// One core option as the core declared it, plus the player's choice.
 ///
@@ -72,101 +74,119 @@ class CoreOptionsSheet extends StatelessWidget {
   /// Called after a value is saved, so a live player can push it to the core.
   final Future<void> Function(String key, String value)? onApply;
 
+  /// The name players see for [coreId]: the core's own title from the
+  /// catalog, or the id itself when the core is not known here.
+  String _coreLabel() {
+    final manifest = state.registry.catalog
+        .where((m) => m.id == coreId)
+        .firstOrNull;
+    return manifest == null ? coreId : coreTitle(manifest);
+  }
+
   @override
   Widget build(BuildContext context) {
     final shown = [
       for (final o in options ?? const <CoreOptionEntry>[])
         if (o.visible) o,
     ];
-    final saved = state.coreOptionsFor(
-      coreId: coreId,
-      gameId: gameId ?? '',
-    );
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Container(
-                width: 44,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: Tokens.lineStrong,
-                  borderRadius: BorderRadius.circular(Tokens.radiusPill),
+    final saved = state.coreOptionsFor(coreId: coreId, gameId: gameId ?? '');
+    return TvTextFloor(
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 44,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: Tokens.lineStrong,
+                    borderRadius: BorderRadius.circular(Tokens.radiusPill),
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'Core options',
-              style: Tokens.displayPanel.copyWith(color: Colors.white),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              options == null
-                  ? 'Saved choices for $coreId. Start a game to see every '
-                        'option the core offers.'
-                  : gameId == null
-                  ? 'Saved for this core, and used by every game on it.'
-                  : 'Saved for this game only.',
-              style: Tokens.body(size: 13, color: Tokens.muted, height: 1.5),
-            ),
-            const SizedBox(height: 14),
-            if (options != null && shown.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Text(
-                  'This core declares no options.',
-                  style: Tokens.body(size: 13.5, color: Tokens.muted),
+              const SizedBox(height: 16),
+              Text(
+                'Core options',
+                style: Tokens.displayPanel.copyWith(color: Colors.white),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                options == null
+                    ? 'Saved choices for ${_coreLabel()}. Start a game to see '
+                          'every option the core offers.'
+                    : gameId == null
+                    ? 'Saved for this core, and used by every game on it.'
+                    : 'Saved for this game only.',
+                style: Tokens.body(size: 13, color: Tokens.muted, height: 1.5),
+              ),
+              const SizedBox(height: 14),
+              if (options != null && shown.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    'This core declares no options.',
+                    style: Tokens.body(size: 13.5, color: Tokens.muted),
+                  ),
                 ),
-              ),
-            for (final option in shown) ...[
-              _OptionRow(
-                entry: option,
-                chosen: saved[option.key] ?? option.value,
-                onChoose: (value) async {
-                  if (gameId == null) {
-                    await state.setCoreOptionOverride(coreId, option.key, value);
-                  } else {
-                    await state.setGameCoreOptionOverride(
-                      gameId!,
-                      option.key,
-                      value,
-                    );
-                  }
-                  await onApply?.call(option.key, value);
-                },
-              ),
-              const SizedBox(height: 8),
-            ],
-            if (options != null) ...[
-              const SizedBox(height: 6),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  /* Every option, hidden ones included: their saved value
+              for (final option in shown) ...[
+                _OptionRow(
+                  entry: option,
+                  chosen: saved[option.key] ?? option.value,
+                  onChoose: (value) async {
+                    if (gameId == null) {
+                      await state.setCoreOptionOverride(
+                        coreId,
+                        option.key,
+                        value,
+                      );
+                    } else {
+                      await state.setGameCoreOptionOverride(
+                        gameId!,
+                        option.key,
+                        value,
+                      );
+                    }
+                    await onApply?.call(option.key, value);
+                  },
+                ),
+                const SizedBox(height: 8),
+              ],
+              if (options != null) ...[
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    /* Every option, hidden ones included: their saved value
                    * must not survive a reset just because the core hides
                    * them right now. */
-                  onPressed: () async {
-                    for (final option in options!) {
-                      if (gameId == null) {
-                        await state.setCoreOptionOverride(coreId, option.key,
-                            null);
-                      } else {
-                        await state.setGameCoreOptionOverride(
-                            gameId!, option.key, null);
+                    onPressed: () async {
+                      for (final option in options!) {
+                        if (gameId == null) {
+                          await state.setCoreOptionOverride(
+                            coreId,
+                            option.key,
+                            null,
+                          );
+                        } else {
+                          await state.setGameCoreOptionOverride(
+                            gameId!,
+                            option.key,
+                            null,
+                          );
+                        }
+                        await onApply?.call(option.key, option.defaultValue);
                       }
-                      await onApply?.call(option.key, option.defaultValue);
-                    }
-                  },
-                  child: const Text('Reset to the core defaults'),
+                    },
+                    child: const Text('Reset to the core defaults'),
+                  ),
                 ),
-              ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -301,7 +321,9 @@ Future<void> showCoreOptionsSheet(
     isDismissible: true,
     backgroundColor: Tokens.sheetDecor.color,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(Tokens.radiusSheet)),
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(Tokens.radiusSheet),
+      ),
     ),
     builder: (_) => ConstrainedBox(
       constraints: BoxConstraints(

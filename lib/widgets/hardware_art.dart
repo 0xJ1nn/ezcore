@@ -176,12 +176,13 @@ class CoreConsoleArt extends StatelessWidget {
                 child: Text(
                   'CONSOLE ART\n$name.webp',
                   textAlign: TextAlign.center,
-                  // The design's 10.5 px technical label. Manrope (rather than
-                  // a system mono) keeps it renderable in every build,
-                  // including headless design captures with no system fonts.
+                  // A technical label for the missing art. 12 px is the
+                  // floor for any text; Manrope (rather than a system mono)
+                  // keeps it renderable in every build, including headless
+                  // design captures with no system fonts.
                   style: const TextStyle(
                     fontFamily: Tokens.bodyFamily,
-                    fontSize: 10.5,
+                    fontSize: 12,
                     fontWeight: FontWeight.w500,
                     letterSpacing: 0.2,
                     height: 1.4,
