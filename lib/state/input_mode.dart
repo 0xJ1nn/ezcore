@@ -45,13 +45,21 @@ class InputMode extends ChangeNotifier {
   /// The single app-wide instance. Screens listen to it through [Layout].
   static final InputMode shared = InputMode._();
 
-  OrbitInputSource _lastSource = OrbitInputSource.keyboard;
+  // Nothing has been used yet: a key chip must not appear before a key has
+  // been pressed, so the starting point is "no input" (the pointer value),
+  // not the keyboard.
+  OrbitInputSource _lastSource = OrbitInputSource.pointer;
   bool _pointerSeen = false;
+  bool _keyboardUsed = false;
   String? _padName;
   String? _forced;
   OrbitPadFamily _padFamily = OrbitPadFamily.xbox;
 
   OrbitInputSource get lastSource => _lastSource;
+
+  /// True once a real key event has arrived. Key names (Enter, V, E) are only
+  /// drawn after this, never on a touch-only or pad-only device.
+  bool get keyboardUsed => _keyboardUsed;
 
   /// The family of the last pad seen. Kept even after a key or a mouse moves
   /// focus, so switching back to the pad restores its own glyph set.
@@ -143,7 +151,11 @@ class InputMode extends ChangeNotifier {
   String? get forced => _forced;
 
   void noteKeyboard() {
-    if (_lastSource == OrbitInputSource.keyboard) return;
+    _keyboardUsed = true;
+    if (_lastSource == OrbitInputSource.keyboard) {
+      notifyListeners();
+      return;
+    }
     _lastSource = OrbitInputSource.keyboard;
     notifyListeners();
   }
@@ -236,8 +248,9 @@ class InputMode extends ChangeNotifier {
 
   /// Test-only reset: the singleton outlives individual widget tests.
   void reset() {
-    _lastSource = OrbitInputSource.keyboard;
+    _lastSource = OrbitInputSource.pointer;
     _pointerSeen = false;
+    _keyboardUsed = false;
     _padName = null;
     _padFamily = OrbitPadFamily.xbox;
     _forced = null;
