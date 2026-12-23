@@ -787,7 +787,9 @@ class _CoreRowState extends State<_CoreRow> {
           child: AnimatedContainer(
             duration: Tokens.fastDur,
             curve: Tokens.ease,
-            height: 76,
+            // The design's 76 px row; it grows with the text so a wrapped
+            // name or status is never squeezed out.
+            constraints: const BoxConstraints(minHeight: 76),
             clipBehavior: Clip.antiAlias,
             decoration:
                 (lit ? Tokens.coreCardSelectedDecor : Tokens.coreCardDecor)
