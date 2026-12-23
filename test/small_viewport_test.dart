@@ -9,6 +9,7 @@ import 'package:ezcore/screens/settings_screen.dart';
 import 'package:ezcore/screens/vault_screen.dart';
 import 'package:ezcore/state/app_state.dart';
 import 'package:ezcore/theme/tokens.dart';
+import 'package:ezcore/widgets/library_header.dart' show LookPill;
 
 /// Phone-viewport rendering gate: every space must build its Orbit chrome
 /// at 390x844 without layout exceptions.
@@ -45,12 +46,12 @@ void main() {
       ),
     ];
     await pumpPhone(tester, HomeScreen(state: state));
-    // Phone portrait: Resume for the last game, search and the View menu, and
-    // the chips (the test font is wide, so later chips are scrolled to;
+    // Phone portrait: Resume for the last game, search and the look pill,
+    // and the chips (the test font is wide, so later chips are scrolled to;
     // library_views_test covers them).
     expect(find.text('Resume'), findsOneWidget);
     expect(find.byTooltip('Search'), findsOneWidget);
-    expect(find.byTooltip('View options'), findsOneWidget);
+    expect(find.byType(LookPill), findsOneWidget);
     expect(find.text('All games'), findsOneWidget);
     expect(find.text('My GBA Dump'), findsWidgets);
   });

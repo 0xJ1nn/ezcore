@@ -18,6 +18,7 @@ class GameEntry {
     this.cheatsOn = 0,
     this.stateCount = 0,
     this.year,
+    this.headerTitle = '',
   });
 
   final String id;
@@ -36,6 +37,11 @@ class GameEntry {
   /// Release year, when it is known (ROM headers, the import scan). Null
   /// keeps covers and badges honest instead of showing a guess.
   final int? year;
+
+  /// The title the game's own header carries (a GBA cartridge header, for
+  /// one), read from the file's bytes at import. Empty when unknown, so a
+  /// display can fall back to the file name.
+  final String headerTitle;
 
   GameEntry copyWith({
     bool? favorite,
@@ -78,6 +84,7 @@ class GameEntry {
     'cheatsOn': cheatsOn,
     'stateCount': stateCount,
     'year': year,
+    'headerTitle': headerTitle,
   };
 
   factory GameEntry.fromJson(Map<String, dynamic> json) => GameEntry(
@@ -94,6 +101,7 @@ class GameEntry {
     cheatsOn: json['cheatsOn'] as int? ?? 0,
     stateCount: json['stateCount'] as int? ?? 0,
     year: json['year'] as int?,
+    headerTitle: json['headerTitle'] as String? ?? '',
   );
 
   @override
@@ -113,7 +121,8 @@ class GameEntry {
           lastPlayedMs == other.lastPlayedMs &&
           cheatsOn == other.cheatsOn &&
           stateCount == other.stateCount &&
-          year == other.year;
+          year == other.year &&
+          headerTitle == other.headerTitle;
 
   @override
   int get hashCode => Object.hash(
@@ -130,5 +139,6 @@ class GameEntry {
     cheatsOn,
     stateCount,
     year,
+    headerTitle,
   );
 }

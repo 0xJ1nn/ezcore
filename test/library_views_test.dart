@@ -13,6 +13,7 @@ import 'package:ezcore/widgets/collection_view.dart';
 import 'package:ezcore/widgets/cover_flow.dart';
 import 'package:ezcore/widgets/game_dock.dart';
 import 'package:ezcore/widgets/library_header.dart';
+import 'package:ezcore/widgets/library_looks/list_look.dart';
 import 'package:ezcore/widgets/pad_navigator.dart';
 import 'package:ezcore/widgets/search_overlay.dart';
 import 'package:ezcore/services/gamepad.dart';
@@ -123,10 +124,21 @@ void main() {
         .firstWhere((d) => [...games, zeta].any((g) => g.title == d));
   }
 
-  /// Sort through the View chip's menu.
+  /// Sort through the look menu (the pill on compact families, the V chip on
+  /// a desktop where a keyboard is in use).
   Future<void> chooseSort(WidgetTester t, String label) async {
-    await t.tap(find.byTooltip('View options'));
-    await t.pumpAndSettle();
+    final pill = find.byType(LookPill);
+    if (pill.evaluate().isNotEmpty) {
+      await t.tap(pill);
+      await t.pumpAndSettle();
+    } else {
+      // A desktop before any key press draws no V chip: the keyboard's V
+      // cycles the look, and the View chip's menu comes back after a key.
+      InputMode.shared.noteKeyboard();
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('View options'));
+      await t.pumpAndSettle();
+    }
     await t.tap(find.text(label));
     await t.pumpAndSettle();
   }
@@ -253,8 +265,7 @@ void main() {
     }
     expect(s.settings[libraryViewKey], 'list');
     expect(find.byType(CoverFlow), findsNothing);
-    expect(find.byKey(const Key('library-all-games')), findsOneWidget);
-    expect(find.textContaining('Not played yet'), findsOneWidget);
+    expect(find.byType(ListLook), findsOneWidget);
     for (var i = 0; i < 12; i++) {
       await t.sendKeyEvent(LogicalKeyboardKey.keyV);
       await t.pump();
@@ -302,9 +313,9 @@ void main() {
         ) async {
           final s = await pump(t, view: view, size: e.value);
           expect(t.takeException(), isNull);
-          // The short rhythm hides the header tools on tablets, sideways
-          // phones and tiny windows. Search and the looks are still reachable
-          // from the keyboard, which is what those families are built for.
+          // The short rhythm keeps one compact tools row on tablets and
+          // sideways phones; a tiny window keeps it too and still answers the
+          // keyboard, which is what makes every action reachable there.
           const compact = {
             'tablet',
             'tablet portrait',
@@ -312,10 +323,16 @@ void main() {
             'very short window',
           };
           if (compact.contains(e.key)) {
-            expect(find.byTooltip('View options'), findsNothing);
-            final root = t.widget<Focus>(find.byWidgetPredicate(
-              (w) => w is Focus && w.focusNode?.debugLabel == 'library screen',
-            ));
+            // The look pill is the look control; no second look button.
+            expect(find.byType(LookPill), findsOneWidget);
+            expect(find.byType(LibraryViewChip), findsNothing);
+            expect(find.byTooltip('Search'), findsOneWidget);
+            final root = t.widget<Focus>(
+              find.byWidgetPredicate(
+                (w) =>
+                    w is Focus && w.focusNode?.debugLabel == 'library screen',
+              ),
+            );
             root.focusNode!.requestFocus();
             await t.pump();
             final before = s.settings[libraryViewKey];
@@ -340,8 +357,7 @@ void main() {
                 find.byTooltip('Search').evaluate().isNotEmpty,
             isTrue,
           );
-          expect(find.byTooltip('View options'), findsOneWidget);
-          // A look switch on wide screens; the View menu covers phones.
+          // A look switch on wide screens; the look pill covers the rest.
           if (find.byType(LibraryLookSwitch).evaluate().isNotEmpty) {
             expect(find.byType(LibraryLookSwitch), findsOneWidget);
           }
@@ -426,7 +442,8 @@ void main() {
         library: [...games, zeta],
       );
       await chooseSort(t, 'Sort: By system');
-      final titles = t.widgetList<Text>(find.byType(Text))
+      final titles = t
+          .widgetList<Text>(find.byType(Text))
           .map((w) => w.data?.replaceAll(RegExp(r'\s+'), ' ').trim())
           .toList();
       final alpha = titles.indexWhere((s) => s == 'Alpha Quest');

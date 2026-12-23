@@ -86,11 +86,11 @@ list.
 ## 4. Flutter, Dart packages, and platform runtimes
 
 The app is built with **Flutter** (BSD-3-Clause, © Google) and uses the
-packages below. Exact versions are in `pubspec.lock`, which pins 76 packages
-in total; the table covers the 36 entries a shipped build uses, with the
+packages below. Exact versions are in `pubspec.lock`, which pins 81 packages
+in total; the table covers the 40 entries a shipped build uses, with the
 licence read from each package's own `LICENSE` file. Every entry in the table
-is permissive (MIT, BSD-3-Clause or Apache-2.0); one Gradle dependency the
-Android build links is not, and it is noted below.
+is permissive (MIT, BSD-3-Clause, Apache-2.0 or MPL-2.0); one Gradle dependency
+the Android build links is not, and it is noted below.
 
 | Package | License |
 |---|---|
@@ -99,6 +99,8 @@ Android build links is not, and it is noted below.
 | `collection` | BSD-3-Clause |
 | `cross_file` | BSD-3-Clause |
 | `cupertino_icons` | MIT |
+| `dbus` | MPL-2.0 |
+| `desktop_drop` | Apache-2.0 |
 | `ffi` | BSD-3-Clause |
 | `file_selector` | BSD-3-Clause |
 | `file_selector_android` | Apache-2.0 (also bundles aFileChooser, Apache-2.0) |
@@ -127,6 +129,7 @@ Android build links is not, and it is noted below.
 | `platform` | BSD-3-Clause |
 | `plugin_platform_interface` | BSD-3-Clause |
 | `pub_semver` | BSD-3-Clause |
+| `universal_platform` | MIT |
 | `vector_math` | BSD-3-Clause |
 | `xdg_directories` | BSD-3-Clause |
 
@@ -146,7 +149,8 @@ bundle: `args`, `async`, `code_assets`, `crypto`, `hooks`, `http`,
 `web`, `file_selector_web` and `flutter_web_plugins`, which only cross-file's
 web-only conditional import or a web target would pull in (this tree has no
 `web/` directory). They are BSD-3-Clause or MIT; `yaml` also carries Kirill
-Simonov's MIT notice for the Python port it derives from.
+Simonov's MIT notice for the Python port it derives from. `xml` and
+`petitparser` arrive with `dbus` and are MIT; `web` is listed there already.
 
 `in_app_purchase` resolves one implementation per platform, and only that one
 is bundled: `in_app_purchase_android` on Android, `in_app_purchase_storekit`

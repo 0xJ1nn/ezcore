@@ -93,10 +93,12 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
 
-    expect(find.text('Controller connected'), findsOneWidget);
-    expect(find.textContaining('Ready when you are.'), findsOneWidget);
+    // No pad is connected in a widget test, so the step says that instead of
+    // claiming a controller came in.
+    expect(find.text('Controller connected'), findsNothing);
+    expect(find.text('Ready when you are'), findsOneWidget);
     expect(
-      find.textContaining('Everything in ezCORE works from here.'),
+      find.textContaining('Keys, mouse, touch and a controller all work'),
       findsOneWidget,
     );
     expect(find.byIcon(Symbols.sportsEsports), findsOneWidget);

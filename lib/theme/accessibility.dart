@@ -96,12 +96,100 @@ class MotionPreference extends ChangeNotifier {
   void reset() => set(ReducedMotion.system);
 }
 
+/// The system text scaler composed with the in-app text-size choice.
+///
+/// The two settings are independent: the OS scale (which on Android is a
+/// non-linear curve, larger steps at small sizes than at big ones) and the
+/// app's 100/115/130% choice. Multiplying the OS result by the app factor
+/// keeps the OS curve's shape instead of flattening it to a line, and the
+/// result is capped at [maxScale] × the font size so a large OS setting plus
+/// a large in-app setting stays usable.
+class CombinedTextScaler extends TextScaler {
+  const CombinedTextScaler(this.system, this.factor);
+
+  final TextScaler system;
+  final double factor;
+
+  /// The largest total scale any text may reach.
+  static const double maxScale = 2.0;
+
+  @override
+  double scale(double fontSize) {
+    final scaled = system.scale(fontSize) * factor;
+    final cap = maxScale * fontSize;
+    return scaled > cap ? cap : scaled;
+  }
+
+  @override
+  // ignore: deprecated_member_use
+  double get textScaleFactor {
+    // ignore: deprecated_member_use
+    final factor = system.textScaleFactor * this.factor;
+    return factor > maxScale ? maxScale : factor;
+  }
+
+  @override
+  TextScaler clamp({
+    double minScaleFactor = 0,
+    double maxScaleFactor = double.infinity,
+  }) {
+    assert(maxScaleFactor >= minScaleFactor);
+    final lower = minScaleFactor > 0 ? minScaleFactor : 0.0;
+    final upper = maxScaleFactor < maxScale ? maxScaleFactor : maxScale;
+    return _ClampedCombined(this, lower, upper);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is CombinedTextScaler &&
+      other.system == system &&
+      other.factor == factor;
+
+  @override
+  int get hashCode => Object.hash(system, factor);
+}
+
+class _ClampedCombined extends TextScaler {
+  const _ClampedCombined(this.inner, this.minScale, this.maxScale);
+
+  final CombinedTextScaler inner;
+  final double minScale;
+  final double maxScale;
+
+  @override
+  double scale(double fontSize) {
+    final value = inner.scale(fontSize);
+    final low = minScale * fontSize;
+    final high = maxScale * fontSize;
+    if (value < low) return low;
+    if (value > high) return high;
+    return value;
+  }
+
+  @override
+  double get textScaleFactor =>
+      inner.textScaleFactor.clamp(minScale, maxScale).toDouble();
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ClampedCombined &&
+      other.inner == inner &&
+      other.minScale == minScale &&
+      other.maxScale == maxScale;
+
+  @override
+  int get hashCode => Object.hash(inner, minScale, maxScale);
+}
+
 /// Applies the accessibility preferences to everything below it.
 ///
 /// MediaQuery is the channel Flutter widgets already use for both settings:
 /// animated widgets read `disableAnimations`, and every `Text` reads the
 /// `textScaler`. Wrapping once means a preference is not re-implemented in
 /// each screen.
+///
+/// The text size is a *combination*, not a replacement: the OS scale stays in
+/// force and the in-app choice multiplies it (see [CombinedTextScaler]).
 class AccessibilityScope extends StatelessWidget {
   const AccessibilityScope({
     super.key,
@@ -111,6 +199,8 @@ class AccessibilityScope extends StatelessWidget {
   });
 
   final ReducedMotion reducedMotion;
+
+  /// The in-app text-size choice as a factor: 1, 1.15 or 1.3.
   final double textScale;
   final Widget child;
 
@@ -120,7 +210,9 @@ class AccessibilityScope extends StatelessWidget {
     return MediaQuery(
       data: media.copyWith(
         disableAnimations: reducedMotion.resolve(media.disableAnimations),
-        textScaler: TextScaler.linear(textScale),
+        textScaler: textScale == 1
+            ? media.textScaler
+            : CombinedTextScaler(media.textScaler, textScale),
       ),
       child: child,
     );

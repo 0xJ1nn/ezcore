@@ -17,6 +17,7 @@ import '../theme/layout.dart';
 import '../theme/symbols.dart';
 import '../theme/system_hues.dart';
 import '../theme/tokens.dart';
+import '../widgets/tv_text.dart';
 import '../widgets/orbit_chrome.dart';
 import '../widgets/orbit_cover.dart';
 import '../widgets/orbit_dialog.dart';
@@ -272,101 +273,114 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: state,
-      builder: (context, _) {
-        final game = state.games
-            .where((g) => g.id == widget.gameId)
-            .firstOrNull;
-        if (game == null) return const Scaffold(backgroundColor: Tokens.bg);
-        final media = MediaQuery.of(context);
-        final layout = Layout.ofSize(media.size, media.orientation);
-        // The design shows the OS bar, backdrop and hint row on the full
-        // desktop composition only; the tablet and phone frames carry just
-        // the page content.
-        final desktopChrome =
-            layout == OrbitLayout.desktop && media.size.width >= 1360;
-        return Scaffold(
-          backgroundColor: desktopChrome ? Colors.transparent : Tokens.bg,
-          body: Stack(
-            fit: StackFit.expand,
-            children: [
-              // The same backdrop Library sits inside. Motion is static
-              // here: it is a still scene behind a page, not its own loop.
-              if (desktopChrome) const Ambient(motion: false),
-              _RoomTint(system: game.system),
-              LayoutBuilder(
-                builder: (context, c) {
-                  return FutureBuilder<List<SaveSlot>>(
-                    future: _saves,
-                    builder: (context, snap) {
-                      final saves = snap.data ?? const <SaveSlot>[];
-                      final cores = state.registry.compatibleCores(
-                        game.extension,
-                      );
-                      final cheatsOn = state
-                          .cheatsFor(game.id)
-                          .where((c) => c.enabled)
-                          .length;
-                      final data = _DetailData(
-                        game: game,
-                        saves: saves,
-                        cheatsOn: cheatsOn,
-                        core: _coreFor(game, cores),
-                        canChangeCore: cores.length > 1,
-                        playtime: playtimeLabel(state, game.id),
-                        actions: _DetailActions(
-                          back: _back,
-                          play: (resume) => _play(game, resume: resume),
-                          playSlot: (id) => _play(game, slot: id),
-                          cheats: () => _openCheats(game),
-                          favourite: () => state.toggleFavorite(game.id),
-                          core: cores.length > 1
-                              ? () => _chooseCore(game, cores)
-                              : null,
-                          snapshotMenu: _snapshotMenu,
-                        ),
-                      );
-                      final content = _content(
-                        data,
-                        layout,
-                        c.maxWidth,
-                        c.maxHeight,
-                        media.padding,
-                      );
-                      return GestureDetector(
-                        behavior: HitTestBehavior.translucent,
-                        onLongPress: () => _gameMenu(game, cores),
-                        onSecondaryTap: () => _gameMenu(game, cores),
-                        child: content,
-                      );
-                    },
-                  );
-                },
-              ),
-              if (desktopChrome) ...[
-                const Positioned(
-                  left: 152,
-                  right: 44,
-                  top: 24,
-                  child: OrbitTopBar(compact: false),
+    return TvTextFloor(
+      child: ListenableBuilder(
+        listenable: state,
+        builder: (context, _) {
+          final game = state.games
+              .where((g) => g.id == widget.gameId)
+              .firstOrNull;
+          if (game == null) return const Scaffold(backgroundColor: Tokens.bg);
+          final media = MediaQuery.of(context);
+          final layout = Layout.ofSize(media.size, media.orientation);
+          // The design shows the OS bar, backdrop and hint row on the full
+          // desktop composition only; the tablet and phone frames carry just
+          // the page content.
+          final desktopChrome =
+              layout == OrbitLayout.desktop && media.size.width >= 1360;
+          return Scaffold(
+            backgroundColor: desktopChrome ? Colors.transparent : Tokens.bg,
+            body: Stack(
+              fit: StackFit.expand,
+              children: [
+                // The same backdrop Library sits inside. Motion is static
+                // here: it is a still scene behind a page, not its own loop.
+                if (desktopChrome) const Ambient(motion: false),
+                _RoomTint(system: game.system),
+                LayoutBuilder(
+                  builder: (context, c) {
+                    return FutureBuilder<List<SaveSlot>>(
+                      future: _saves,
+                      builder: (context, snap) {
+                        final saves = snap.data ?? const <SaveSlot>[];
+                        final cores = state.registry.compatibleCores(
+                          game.extension,
+                        );
+                        final cheatsOn = state
+                            .cheatsFor(game.id)
+                            .where((c) => c.enabled)
+                            .length;
+                        final data = _DetailData(
+                          game: game,
+                          saves: saves,
+                          cheatsOn: cheatsOn,
+                          core: _coreFor(game, cores),
+                          canChangeCore: cores.length > 1,
+                          playtime: playtimeLabel(state, game.id),
+                          actions: _DetailActions(
+                            back: _back,
+                            play: (resume) => _play(game, resume: resume),
+                            playSlot: (id) => _play(game, slot: id),
+                            cheats: () => _openCheats(game),
+                            favourite: () => state.toggleFavorite(game.id),
+                            core: cores.length > 1
+                                ? () => _chooseCore(game, cores)
+                                : null,
+                            snapshotMenu: _snapshotMenu,
+                          ),
+                        );
+                        final content = _content(
+                          data,
+                          layout,
+                          c.maxWidth,
+                          c.maxHeight,
+                          media.padding,
+                        );
+                        return Semantics(
+                          // The whole page answers a long press with the
+                          // game's options; without a label the gesture is
+                          // invisible to a screen reader.
+                          label: '${game.title} options',
+                          onLongPress: () => _gameMenu(game, cores),
+                          child: GestureDetector(
+                            // The Semantics above already names this gesture;
+                            // a second, unlabelled node from the detector would
+                            // only repeat the actions without the name.
+                            excludeFromSemantics: true,
+                            behavior: HitTestBehavior.translucent,
+                            onLongPress: () => _gameMenu(game, cores),
+                            onSecondaryTap: () => _gameMenu(game, cores),
+                            child: content,
+                          ),
+                        );
+                      },
+                    );
+                  },
                 ),
-                const Positioned(
-                  right: 44,
-                  bottom: 18,
-                  child: OrbitKeyHints(
-                    hints: [
-                      (['Enter'], 'Select'),
-                      (['E'], 'Favorite'),
-                      (['Esc'], 'Back'),
-                    ],
+                if (desktopChrome) ...[
+                  const Positioned(
+                    left: 152,
+                    right: 44,
+                    top: 24,
+                    child: OrbitTopBar(compact: false),
                   ),
-                ),
+                  const Positioned(
+                    right: 44,
+                    bottom: 18,
+                    child: OrbitKeyHints(
+                      hints: [
+                        (['Enter'], 'Select'),
+                        (['E'], 'Favorite'),
+                        (['Esc'], 'Back'),
+                      ],
+                    ),
+                  ),
+                ],
               ],
-            ],
-          ),
-        );
-      },
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -552,6 +566,11 @@ class _WideDetail extends StatelessWidget {
                     size: titleSize,
                     align: TextAlign.start,
                     maxLines: 1,
+                    // The right column is narrower than the design's on a
+                    // tablet, and larger text needs more room everywhere: the
+                    // hero title fits itself to its column instead of being
+                    // cut.
+                    shrink: true,
                   ),
                   SizedBox(height: desktop ? 22 : 18),
                   _StatsStrip(data: data, compact: compact),
@@ -610,85 +629,93 @@ class _PortraitStack extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final side = 44.0;
-    final coverWidth = math.min(280.0, width * 0.42);
+    // An upright tablet is wide: the cover, the title and the actions stay a
+    // readable column instead of stretching across the whole screen.
+    final column = math.min(width - side * 2, 720.0);
+    final coverWidth = math.min(280.0, column * 0.42);
     return SafeArea(
       child: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(side, 24, side, 40),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
+        child: Center(
+          child: SizedBox(
+            width: column,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _RoundButton(
-                  tooltip: 'Back',
-                  icon: Symbols.arrowBack,
-                  onPressed: data.actions.back,
+                Row(
+                  children: [
+                    _RoundButton(
+                      tooltip: 'Back',
+                      icon: Symbols.arrowBack,
+                      onPressed: data.actions.back,
+                    ),
+                    // One favourite control per page: the action row below
+                    // carries the heart, as design 5c has it.
+                  ],
                 ),
-                const Spacer(),
-                _FavouriteButton(
-                  favorite: data.game.favorite,
-                  onPressed: data.actions.favourite,
+                const SizedBox(height: 28),
+                Center(
+                  child: _CoverArt(
+                    game: data.game,
+                    width: coverWidth,
+                    yaw: 8,
+                    pitch: 2,
+                  ),
+                ),
+                const SizedBox(height: 32),
+                Center(
+                  child: _Badges(game: data.game, mode: _BadgeMode.tablet),
+                ),
+                const SizedBox(height: 18),
+                Center(
+                  child: _Title(
+                    text: data.game.title,
+                    size: 44,
+                    align: TextAlign.center,
+                    maxLines: 2,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Center(child: _MetaLine(text: data.metaLine)),
+                const SizedBox(height: 26),
+                Center(child: _StatsStrip(data: data, compact: true)),
+                const SizedBox(height: 28),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: _actionChildren(
+                    data,
+                    compact: true,
+                    compactWidths: false,
+                  ),
+                ),
+                const SizedBox(height: 34),
+                _SnapshotHeader(showNote: false, phone: false),
+                const SizedBox(height: 14),
+                _SnapshotRow(
+                  system: data.game.system,
+                  saves: data.saves,
+                  width: width - side * 2,
+                  cardWidth: 178,
+                  thumbHeight: 110,
+                  showNames: false,
+                  showSlotTags: true,
+                  compactCaptions: true,
+                  onLoad: data.actions.playSlot,
+                  onMenu: data.actions.snapshotMenu,
                 ),
               ],
             ),
-            const SizedBox(height: 28),
-            Center(
-              child: _CoverArt(
-                game: data.game,
-                width: coverWidth,
-                yaw: 8,
-                pitch: 2,
-              ),
-            ),
-            const SizedBox(height: 32),
-            Center(
-              child: _Badges(game: data.game, mode: _BadgeMode.tablet),
-            ),
-            const SizedBox(height: 18),
-            Center(
-              child: _Title(
-                text: data.game.title,
-                size: 44,
-                align: TextAlign.center,
-                maxLines: 2,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Center(child: _MetaLine(text: data.metaLine)),
-            const SizedBox(height: 26),
-            Center(child: _StatsStrip(data: data, compact: true)),
-            const SizedBox(height: 28),
-            Wrap(
-              alignment: WrapAlignment.center,
-              spacing: 10,
-              runSpacing: 10,
-              children: _actionChildren(
-                data,
-                compact: true,
-                compactWidths: false,
-              ),
-            ),
-            const SizedBox(height: 34),
-            _SnapshotHeader(showNote: false, phone: false),
-            const SizedBox(height: 14),
-            _SnapshotRow(
-              system: data.game.system,
-              saves: data.saves,
-              width: width - side * 2,
-              cardWidth: 178,
-              thumbHeight: 110,
-              showNames: false,
-              showSlotTags: true,
-              compactCaptions: true,
-              onLoad: data.actions.playSlot,
-              onMenu: data.actions.snapshotMenu,
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
 }
+
+/// The width the game page's four actions need on one row, compact.
+const _landscapeActions = 526.0;
 
 class _LandscapeStack extends StatelessWidget {
   const _LandscapeStack({required this.data});
@@ -700,14 +727,19 @@ class _LandscapeStack extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, c) {
           final pad = 20.0;
-          final coverWidth = math.min(150.0, c.maxHeight * 0.36);
+          // The four actions measure 526 px side by side at their compact
+          // widths. The cover takes what is left (the design's 150 on a
+          // wide window), so no button drops onto a second row on a short
+          // phone and pushes the snapshots off the screen.
+          final coverWidth = (c.maxWidth - pad * 2 - 16 - _landscapeActions)
+              .clamp(56.0, 150.0);
           return SingleChildScrollView(
             padding: EdgeInsets.fromLTRB(pad, 12, pad, 16),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _CoverArt(game: data.game, width: coverWidth, yaw: 8, pitch: 2),
-                const SizedBox(width: 26),
+                const SizedBox(width: 16),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -721,12 +753,8 @@ class _LandscapeStack extends StatelessWidget {
                             size: 36,
                             onPressed: data.actions.back,
                           ),
-                          const Spacer(),
-                          _FavouriteButton(
-                            favorite: data.game.favorite,
-                            onPressed: data.actions.favourite,
-                            size: 36,
-                          ),
+                          // The action row below already carries the heart;
+                          // the design has one favourite control per page.
                         ],
                       ),
                       const SizedBox(height: 6),
@@ -812,14 +840,10 @@ List<Widget> _actionChildren(
       fontSize: compactWidths ? 14 : 15,
       onPressed: data.actions.cheats,
     ),
-    SizedBox(
-      width: compactWidths ? 44 : 52,
-      height: compactWidths ? 44 : 52,
-      child: _FavouriteButton(
-        favorite: data.game.favorite,
-        onPressed: data.actions.favourite,
-        size: compactWidths ? 44 : 52,
-      ),
+    _FavouriteButton(
+      favorite: data.game.favorite,
+      onPressed: data.actions.favourite,
+      size: compactWidths ? 44 : 52,
     ),
   ];
 }
@@ -928,11 +952,16 @@ class _PhonePortrait extends StatelessWidget {
                   onPressed: () => data.actions.play(data.hasAuto),
                 ),
                 const SizedBox(height: 10),
-                Row(
-                  children: [
-                    if (data.hasAuto) ...[
-                      Expanded(
-                        child: _ActionButton(
+                // Two buttons side by side when their labels fit; a narrow
+                // phone or a large text size stacks them full width instead
+                // of cutting "From start" or "Cheats · n".
+                LayoutBuilder(
+                  builder: (context, row) {
+                    final scale = MediaQuery.textScalerOf(context).scale(1);
+                    final stacked = row.maxWidth < 300 * scale;
+                    final buttons = [
+                      if (data.hasAuto)
+                        _ActionButton(
                           label: 'From start',
                           icon: Symbols.restartAlt,
                           height: 56,
@@ -940,19 +969,34 @@ class _PhonePortrait extends StatelessWidget {
                           hint: fromStartHint,
                           onPressed: () => data.actions.play(false),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                    ],
-                    Expanded(
-                      child: _ActionButton(
+                      _ActionButton(
                         label: data.cheatsLabel(full: false),
                         icon: Symbols.bolt,
                         height: 56,
                         fontSize: 16,
                         onPressed: data.actions.cheats,
                       ),
-                    ),
-                  ],
+                    ];
+                    if (stacked) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var i = 0; i < buttons.length; i++) ...[
+                            if (i > 0) const SizedBox(height: 10),
+                            buttons[i],
+                          ],
+                        ],
+                      );
+                    }
+                    return Row(
+                      children: [
+                        for (var i = 0; i < buttons.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 10),
+                          Expanded(child: buttons[i]),
+                        ],
+                      ],
+                    );
+                  },
                 ),
               ],
             ),
@@ -1209,10 +1253,26 @@ class _TapRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
-      child: Padding(padding: const EdgeInsets.all(2), child: child),
+    return Semantics(
+      button: true,
+      label: child is Text ? (child as Text).data : 'Back to library',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(6),
+        // The drawn row is small; the touch target around it is not.
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.all(2),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              widthFactor: 1,
+              heightFactor: 1,
+              child: child,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1223,26 +1283,41 @@ class _Title extends StatelessWidget {
     required this.size,
     required this.align,
     required this.maxLines,
+    this.shrink = false,
   });
   final String text;
   final double size;
   final TextAlign align;
   final int maxLines;
 
+  /// Fit the line to the space it has instead of cutting it: a long title in
+  /// a column that is narrower than the design is still readable whole.
+  final bool shrink;
+
   @override
   Widget build(BuildContext context) {
+    final style = Tokens.display(
+      size: size,
+      weight: FontWeight.w700,
+      ls: -0.035 * size,
+      color: Colors.white,
+      height: 0.95,
+    );
+    if (shrink) {
+      return FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: align == TextAlign.center
+            ? Alignment.center
+            : Alignment.centerLeft,
+        child: Text(text, textAlign: align, maxLines: 1, style: style),
+      );
+    }
     return Text(
       text,
       textAlign: align,
       maxLines: maxLines,
       overflow: TextOverflow.ellipsis,
-      style: Tokens.display(
-        size: size,
-        weight: FontWeight.w700,
-        ls: -0.035 * size,
-        color: Colors.white,
-        height: 0.95,
-      ),
+      style: style,
     );
   }
 }
@@ -1526,66 +1601,71 @@ class _ActionButtonState extends State<_ActionButton> {
           message: widget.hint ?? '',
           // An empty message shows no tooltip at all.
           child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(Tokens.radiusPrimary),
-              onTap: widget.onPressed,
-              child: AnimatedContainer(
-                duration: Tokens.fastDur,
-                curve: Tokens.ease,
-                width: widget.width,
-                height: widget.height,
-                padding: EdgeInsets.symmetric(horizontal: actionPad),
-                decoration: decoration,
-                child: Row(
-                  mainAxisSize: widget.width == null
-                      ? MainAxisSize.max
-                      : MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    if (widget.glyph != null) ...[
-                      Container(
-                        height: 20,
-                        constraints: const BoxConstraints(minWidth: 24),
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.2),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          widget.glyph!,
-                          style: Tokens.display(
-                            size: 10.5,
-                            weight: FontWeight.w700,
-                            ls: 0,
-                            color: Colors.white,
-                            height: 1,
-                          ),
-                        ),
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(Tokens.radiusPrimary),
+            onTap: widget.onPressed,
+            child: AnimatedContainer(
+              duration: Tokens.fastDur,
+              curve: Tokens.ease,
+              // Widths are the design's; the height is never under 48, and
+              // grows when a wrapped label needs it.
+              constraints: BoxConstraints(
+                minWidth: widget.width ?? 0,
+                minHeight: math.max(48, widget.height),
+              ),
+              padding: EdgeInsets.symmetric(horizontal: actionPad),
+              decoration: decoration,
+              child: Row(
+                mainAxisSize: widget.width == null
+                    ? MainAxisSize.max
+                    : MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (widget.glyph != null) ...[
+                    Container(
+                      height: 20,
+                      constraints: const BoxConstraints(minWidth: 24),
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(10),
                       ),
-                      SizedBox(width: gap),
-                    ],
-                    Icon(widget.icon, size: 21, color: fg, fill: 1),
-                    SizedBox(width: gap),
-                    Flexible(
                       child: Text(
-                        widget.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Tokens.body(
-                          size: widget.fontSize,
-                          weight: FontWeight.w600,
-                          color: fg,
-                          height: null,
+                        widget.glyph!,
+                        style: Tokens.display(
+                          size: 10.5,
+                          weight: FontWeight.w700,
+                          ls: 0,
+                          color: Colors.white,
+                          height: 1,
                         ),
                       ),
                     ),
+                    SizedBox(width: gap),
                   ],
-                ),
+                  Icon(widget.icon, size: 21, color: fg, fill: 1),
+                  SizedBox(width: gap),
+                  Flexible(
+                    child: Text(
+                      widget.label,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: Tokens.body(
+                        size: widget.fontSize,
+                        weight: FontWeight.w600,
+                        color: fg,
+                        height: 1.15,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
+        ),
         ),
       ),
     );
@@ -1622,30 +1702,45 @@ class _FavouriteButtonState extends State<_FavouriteButton> {
         : Tokens.text;
     return Tooltip(
       message: widget.favorite ? 'Remove from favourites' : 'Add to favourites',
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = false),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(
-              accent ? Tokens.radiusPill : Tokens.radiusMd,
-            ),
-            onTap: widget.onPressed,
-            child: AnimatedContainer(
-              duration: Tokens.fastDur,
-              curve: Tokens.ease,
-              width: widget.size,
-              height: widget.size,
-              decoration: Tokens.secondaryButton(
-                state: state,
-                radius: accent ? Tokens.radiusPill : Tokens.radiusMd,
+      child: Semantics(
+        button: true,
+        label: widget.favorite ? 'Remove from favourites' : 'Add to favourites',
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(
+                accent ? Tokens.radiusPill : Tokens.radiusMd,
               ),
-              child: Icon(
-                Symbols.favorite,
-                size: widget.size * 0.42,
-                fill: widget.favorite ? 1 : 0,
-                color: ink,
+              onTap: widget.onPressed,
+              // The heart is drawn at [size]; the target around it never
+              // drops below 48 px.
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                // Both factors: the target is 48 px around the heart, not the
+                // whole row it is laid out in.
+                child: Center(
+                  widthFactor: 1,
+                  heightFactor: 1,
+                  child: AnimatedContainer(
+                    duration: Tokens.fastDur,
+                    curve: Tokens.ease,
+                    width: widget.size,
+                    height: widget.size,
+                    decoration: Tokens.secondaryButton(
+                      state: state,
+                      radius: accent ? Tokens.radiusPill : Tokens.radiusMd,
+                    ),
+                    child: Icon(
+                      Symbols.favorite,
+                      size: widget.size * 0.42,
+                      fill: widget.favorite ? 1 : 0,
+                      color: ink,
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -1686,19 +1781,30 @@ class _RoundButtonState extends State<_RoundButton> {
           child: InkWell(
             borderRadius: BorderRadius.circular(Tokens.radiusPill),
             onTap: widget.onPressed,
-            child: AnimatedContainer(
-              duration: Tokens.fastDur,
-              curve: Tokens.ease,
-              width: widget.size,
-              height: widget.size,
-              decoration: Tokens.secondaryButton(
-                state: _hover ? OrbitButtonState.hover : OrbitButtonState.rest,
-                radius: Tokens.radiusPill,
-              ),
-              child: Icon(
-                widget.icon,
-                size: widget.size * 0.45,
-                color: Tokens.text,
+            // The circle is drawn at [size] (44 in the design); the touch
+            // target around it is at least 48, per the accessibility gate.
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              child: Center(
+                widthFactor: 1,
+                heightFactor: 1,
+                child: AnimatedContainer(
+                  duration: Tokens.fastDur,
+                  curve: Tokens.ease,
+                  width: widget.size,
+                  height: widget.size,
+                  decoration: Tokens.secondaryButton(
+                    state: _hover
+                        ? OrbitButtonState.hover
+                        : OrbitButtonState.rest,
+                    radius: Tokens.radiusPill,
+                  ),
+                  child: Icon(
+                    widget.icon,
+                    size: widget.size * 0.45,
+                    color: Tokens.text,
+                  ),
+                ),
               ),
             ),
           ),
@@ -1860,141 +1966,147 @@ class _SnapshotCardState extends State<_SnapshotCard> {
         : snapshotTagColor(widget.slot.id);
     final nameSize = widget.width >= 160 ? 15.0 : 13.0;
     final metaSize = widget.width >= 160 ? 13.0 : 12.0;
+    final when = widget.compactCaption
+        ? snapshotWhen(widget.slot, compact: true)
+        : snapshotWhen(widget.slot);
     return SizedBox(
       width: widget.width,
-      // The options button on a keyboard is the menu key (or Shift+F10), the
-      // same pair every other menu in the app answers to.
-      child: CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.contextMenu): widget.onMenu,
-          const SingleActivator(LogicalKeyboardKey.f10, shift: true):
-              widget.onMenu,
-        },
-        child: GestureDetector(
+      child: Semantics(
+        button: true,
+        // A screen reader hears what the card is for: which snapshot, when it
+        // was taken and what a tap does.
+        label: '${saveName(widget.slot.id)}, $when. Load snapshot',
+        onLongPress: widget.onMenu,
+        onTap: widget.onLoad,
+        // The options button on a keyboard is the menu key (or Shift+F10),
+        // the same pair every other menu in the app answers to.
+        child: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.contextMenu):
+                widget.onMenu,
+            const SingleActivator(LogicalKeyboardKey.f10, shift: true):
+                widget.onMenu,
+          },
+          child: GestureDetector(
+          excludeFromSemantics: true,
           onLongPress: widget.onMenu,
           onSecondaryTap: widget.onMenu,
-          child: Semantics(
-            button: true,
-            label: 'Load ${saveName(widget.slot.id)}',
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                onTap: widget.onLoad,
-                borderRadius: BorderRadius.circular(10),
-                child: MouseRegion(
-                  onEnter: (_) => setState(() => _hover = true),
-                  onExit: (_) => setState(() => _hover = false),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      AnimatedContainer(
-                        duration: Tokens.fastDur,
-                        curve: Tokens.ease,
-                        height: widget.thumbHeight,
-                        width: widget.width,
-                        transform: _hover
-                            ? (Matrix4.identity()
-                                ..translateByDouble(0, -2, 0, 1)
-                                ..scaleByDouble(1.02, 1.02, 1, 1))
-                            : Matrix4.identity(),
-                        transformAlignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: _hover
-                                ? Tokens.accent
-                                : const Color(0x24DDE6F4),
-                          ),
-                          boxShadow: _hover
-                              ? [
-                                  const BoxShadow(
-                                    color: Tokens.focusHalo,
-                                    blurRadius: 18,
-                                  ),
-                                ]
-                              : null,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: widget.onLoad,
+              borderRadius: BorderRadius.circular(10),
+              child: MouseRegion(
+                onEnter: (_) => setState(() => _hover = true),
+                onExit: (_) => setState(() => _hover = false),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AnimatedContainer(
+                      duration: Tokens.fastDur,
+                      curve: Tokens.ease,
+                      height: widget.thumbHeight,
+                      width: widget.width,
+                      transform: _hover
+                          ? (Matrix4.identity()
+                              ..translateByDouble(0, -2, 0, 1)
+                              ..scaleByDouble(1.02, 1.02, 1, 1))
+                          : Matrix4.identity(),
+                      transformAlignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: _hover
+                              ? Tokens.accent
+                              : const Color(0x24DDE6F4),
                         ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(9),
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              CustomPaint(
-                                painter: _SnapshotStripes(
-                                  color: SystemHues.blockFor(widget.system),
-                                  period: widget.width >= 160 ? 8.2 : 9.6,
+                        boxShadow: _hover
+                            ? [
+                                const BoxShadow(
+                                  color: Tokens.focusHalo,
+                                  blurRadius: 18,
+                                ),
+                              ]
+                            : null,
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(9),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            CustomPaint(
+                              painter: _SnapshotStripes(
+                                color: SystemHues.blockFor(widget.system),
+                                period: widget.width >= 160 ? 8.2 : 9.6,
+                              ),
+                            ),
+                            if (tag != null)
+                              Positioned(
+                                left: widget.width >= 160 ? 12 : 10,
+                                top: widget.width >= 160 ? 11 : 10,
+                                child: Container(
+                                  height: 22,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xBF060B14),
+                                    borderRadius: BorderRadius.circular(11),
+                                  ),
+                                  child: Text(
+                                    tag,
+                                    style: Tokens.body(
+                                      size: 11,
+                                      weight: FontWeight.w700,
+                                      color: tagColor,
+                                      height: 1,
+                                    ),
+                                  ),
                                 ),
                               ),
-                              if (tag != null)
-                                Positioned(
-                                  left: widget.width >= 160 ? 12 : 10,
-                                  top: widget.width >= 160 ? 11 : 10,
-                                  child: Container(
-                                    height: 22,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                    ),
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xBF060B14),
-                                      borderRadius: BorderRadius.circular(11),
-                                    ),
-                                    child: Text(
-                                      tag,
-                                      style: Tokens.body(
-                                        size: 11,
-                                        weight: FontWeight.w700,
-                                        color: tagColor,
-                                        height: 1,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 10),
-                      if (widget.showName) ...[
-                        Text(
-                          saveName(widget.slot.id),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Tokens.body(
-                            size: nameSize,
-                            weight: FontWeight.w700,
-                            color: Tokens.text,
-                            height: 1,
-                          ),
-                        ),
-                        const SizedBox(height: 5),
-                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    if (widget.showName) ...[
                       Text(
-                        widget.compactCaption
-                            ? snapshotWhen(widget.slot, compact: true)
-                            : snapshotWhen(widget.slot),
+                        saveName(widget.slot.id),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Tokens.body(
-                          size: metaSize,
-                          weight: FontWeight.w500,
-                          color: const Color(0xFF8A9AA8),
+                          size: nameSize,
+                          weight: FontWeight.w700,
+                          color: Tokens.text,
                           height: 1,
                         ),
                       ),
+                      const SizedBox(height: 5),
                     ],
-                  ),
+                    Text(
+                      when,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Tokens.body(
+                        size: metaSize,
+                        weight: FontWeight.w500,
+                        color: const Color(0xFF8A9AA8),
+                        height: 1,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
           ),
         ),
+        ),
       ),
     );
   }
 }
-
 class _SnapshotStripes extends CustomPainter {
   _SnapshotStripes({required this.color, required this.period});
   final Color color;

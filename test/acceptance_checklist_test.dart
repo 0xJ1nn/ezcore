@@ -88,8 +88,14 @@ void main() {
       _host(OrbitStatus(now: () => DateTime(2026, 11, 21, 7, 20))),
     );
     expect(find.text('On this device'), findsOneWidget);
-    expect(find.text('Keyboard'), findsOneWidget);
+    // Nothing has been used yet in this test: the starting point is "no
+    // input", not the keyboard, so no key name is claimed.
+    expect(find.text('Keyboard'), findsNothing);
     expect(find.text('07:20'), findsOneWidget);
+
+    InputMode.shared.noteKeyboard();
+    await t.pump();
+    expect(find.text('Keyboard'), findsOneWidget);
 
     InputMode.shared.notePointer();
     await t.pump();

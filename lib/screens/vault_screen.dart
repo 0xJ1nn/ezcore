@@ -14,6 +14,7 @@ import '../state/save_sync.dart';
 import '../theme/layout.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
+import '../widgets/tv_text.dart';
 import '../widgets/orbit_toast.dart';
 import '../widgets/orbit_widgets.dart';
 import 'game_detail_screen.dart' show saveName;
@@ -112,103 +113,105 @@ class _VaultScreenState extends State<VaultScreen> {
         ? 18.0
         : 36.0;
 
-    return ListenableBuilder(
-      listenable: state,
-      builder: (context, _) {
-        if (_stamp != _gameStamp) {
-          _stamp = _gameStamp;
-          _future = _load();
-        }
-        return FutureBuilder<List<_GameSaves>>(
-          future: _future,
-          builder: (context, snap) {
-            final groups = snap.data ?? const <_GameSaves>[];
-            final total = groups.fold<int>(
-              0,
-              (sum, g) =>
-                  sum + g.slots.fold<int>(0, (s, slot) => s + slot.size),
-            );
-            final sizeLabel = _vaultSize(total, capacity: false);
-            final meterSize = _vaultSize(total, capacity: true);
-            final titleSize = phonePortrait
-                ? 30.0
-                : layout == OrbitLayout.phoneLandscape
-                ? 26.0
-                : layout == OrbitLayout.tablet
-                ? 34.0
-                : 44.0;
-            final header = _Header(
-              titleSize: titleSize,
-              compactMeter: phonePortrait,
-              meterWidth: desktop
-                  ? 320.0
-                  : layout == OrbitLayout.tabletPortrait
-                  ? 230.0
-                  : phone
-                  ? 250.0
-                  : 260.0,
-              vaultLabel: _vaultLabel,
-              sizeLabel: sizeLabel,
-              meterSize: meterSize,
-            );
+    return TvTextFloor(
+      child: ListenableBuilder(
+        listenable: state,
+        builder: (context, _) {
+          if (_stamp != _gameStamp) {
+            _stamp = _gameStamp;
+            _future = _load();
+          }
+          return FutureBuilder<List<_GameSaves>>(
+            future: _future,
+            builder: (context, snap) {
+              final groups = snap.data ?? const <_GameSaves>[];
+              final total = groups.fold<int>(
+                0,
+                (sum, g) =>
+                    sum + g.slots.fold<int>(0, (s, slot) => s + slot.size),
+              );
+              final sizeLabel = _vaultSize(total, capacity: false);
+              final meterSize = _vaultSize(total, capacity: true);
+              final titleSize = phonePortrait
+                  ? 30.0
+                  : layout == OrbitLayout.phoneLandscape
+                  ? 26.0
+                  : layout == OrbitLayout.tablet
+                  ? 34.0
+                  : 44.0;
+              final header = _Header(
+                titleSize: titleSize,
+                compactMeter: phonePortrait,
+                meterWidth: desktop
+                    ? 320.0
+                    : layout == OrbitLayout.tabletPortrait
+                    ? 230.0
+                    : phone
+                    ? 250.0
+                    : 260.0,
+                vaultLabel: _vaultLabel,
+                sizeLabel: sizeLabel,
+                meterSize: meterSize,
+              );
 
-            final Widget body;
-            if (snap.connectionState != ConnectionState.done) {
-              body = const Center(
-                child: CircularProgressIndicator(color: Tokens.accent),
-              );
-            } else if (groups.isEmpty) {
-              body = _EmptyState(scale: scale, noGames: state.games.isEmpty);
-            } else if (phonePortrait) {
-              body = _VerticalTimeline(
-                groups: groups,
-                selected: _selected,
-                saves: state.saves,
-                onSelect: _select,
-                onOpen: _open,
-                onMenu: (g, s) => _menu(context, g, s),
-              );
-            } else {
-              body = _RailsTimeline(
-                groups: groups,
-                selected: _selected,
-                scale: scale,
-                saves: state.saves,
-                romFolders: state.romFolders,
-                leftPad: railBodyInset,
-                bottomPad: desktop
-                    ? 70
-                    : layout == OrbitLayout.phoneLandscape
-                    ? 12
-                    : 40,
-                onSelect: _select,
-                onOpen: _open,
-                onMenu: (g, s) => _menu(context, g, s),
-              );
-            }
+              final Widget body;
+              if (snap.connectionState != ConnectionState.done) {
+                body = const Center(
+                  child: CircularProgressIndicator(color: Tokens.accent),
+                );
+              } else if (groups.isEmpty) {
+                body = _EmptyState(scale: scale, noGames: state.games.isEmpty);
+              } else if (phonePortrait) {
+                body = _VerticalTimeline(
+                  groups: groups,
+                  selected: _selected,
+                  saves: state.saves,
+                  onSelect: _select,
+                  onOpen: _open,
+                  onMenu: (g, s) => _menu(context, g, s),
+                );
+              } else {
+                body = _RailsTimeline(
+                  groups: groups,
+                  selected: _selected,
+                  scale: scale,
+                  saves: state.saves,
+                  romFolders: state.romFolders,
+                  leftPad: railBodyInset,
+                  bottomPad: desktop
+                      ? 70
+                      : layout == OrbitLayout.phoneLandscape
+                      ? 12
+                      : 40,
+                  onSelect: _select,
+                  onOpen: _open,
+                  onMenu: (g, s) => _menu(context, g, s),
+                );
+              }
 
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: EdgeInsets.fromLTRB(side, top, right, 0),
-                  child: header,
-                ),
-                SizedBox(
-                  height: phonePortrait
-                      ? 20
-                      : Layout.isShort(layout)
-                      ? 14
-                      : desktop
-                      ? 40
-                      : 22,
-                ),
-                Expanded(child: body),
-              ],
-            );
-          },
-        );
-      },
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(side, top, right, 0),
+                    child: header,
+                  ),
+                  SizedBox(
+                    height: phonePortrait
+                        ? 20
+                        : Layout.isShort(layout)
+                        ? 14
+                        : desktop
+                        ? 40
+                        : 22,
+                  ),
+                  Expanded(child: body),
+                ],
+              );
+            },
+          );
+        },
+      ),
     );
   }
 
@@ -541,8 +544,9 @@ class _VaultMeter extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class _RailsMetrics {
-  _RailsMetrics(double scale)
-    : rowHeight = 150 * (scale < 1 ? 0.87 : 1),
+  _RailsMetrics(double scale, double textScale)
+    : rowHeight =
+          150 * (scale < 1 ? 0.87 : 1) * (textScale > 1 ? textScale : 1),
       rowGap = 18 * (scale < 1 ? 0.78 : 1),
       metaWidth = 230 * scale,
       metaGap = 20 * scale,
@@ -557,7 +561,8 @@ class _RailsMetrics {
       dotSize = 9 * (scale < 1 ? 0.9 : 1),
       dotTop = 10 * (scale < 1 ? 0.8 : 1),
       labelGap = 8 * (scale < 1 ? 0.8 : 1),
-      tagHeight = 20 * (scale < 1 ? 0.9 : 1),
+      // 12 px is the floor for any text; the tag was 10.5 on phones.
+      tagHeight = 22 * (scale < 1 ? 0.95 : 1),
       tagInset = 7 * scale;
 
   final double rowHeight;
@@ -606,7 +611,7 @@ class _RailsTimeline extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final m = _RailsMetrics(scale);
+    final m = _RailsMetrics(scale, MediaQuery.textScalerOf(context).scale(1));
     final focusedRow = _focusedRow();
     return Padding(
       padding: EdgeInsets.only(bottom: bottomPad),
@@ -938,15 +943,17 @@ class _SnapshotCard extends StatelessWidget {
                   padding: EdgeInsets.only(top: metrics.labelGap),
                   child: SizedBox(
                     width: metrics.cardWidth,
+                    // The caption under a still wraps instead of adding a
+                    // line inside a row whose height is the design's.
                     child: Text(
                       _when(slot),
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: Tokens.body(
                         size: 12.5 * scale,
                         weight: FontWeight.w600,
                         color: Tokens.muted,
-                        height: 1,
+                        height: 1.15,
                       ),
                     ),
                   ),
@@ -991,7 +998,8 @@ class _TagPill extends StatelessWidget {
         tag,
         style: TextStyle(
           fontFamily: Tokens.bodyFamily,
-          fontSize: 10.5 * scale,
+          // 12 px is the design's floor for any text.
+          fontSize: math.max(12, 10.5 * scale),
           height: 1,
           fontWeight: FontWeight.w700,
           color: color,
@@ -1045,6 +1053,11 @@ class _VerticalTimeline extends StatelessWidget {
   static const _cardHeight = 96.0;
   static const _gutter = 46.0;
 
+  /// A title and its time wrap to two lines on a small phone or at a large
+  /// text size; the row and card grow with the text instead of cutting them.
+  static double rowHeightFor(double textScale) =>
+      _rowHeight * (textScale > 1 ? textScale : 1);
+
   List<_FlatSave> get _flat {
     final out = <_FlatSave>[
       for (final g in groups)
@@ -1057,6 +1070,7 @@ class _VerticalTimeline extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final items = _flat;
+    final rowHeight = rowHeightFor(MediaQuery.textScalerOf(context).scale(1));
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
       itemCount: items.length,
@@ -1066,6 +1080,7 @@ class _VerticalTimeline extends StatelessWidget {
         final focused = selected == null ? i == 0 : selected == key;
         return _VerticalRow(
           item: item,
+          rowHeight: rowHeight,
           first: i == 0,
           last: i == items.length - 1,
           focused: focused,
@@ -1088,6 +1103,7 @@ class _FlatSave {
 class _VerticalRow extends StatelessWidget {
   const _VerticalRow({
     required this.item,
+    required this.rowHeight,
     required this.first,
     required this.last,
     required this.focused,
@@ -1098,6 +1114,7 @@ class _VerticalRow extends StatelessWidget {
   });
 
   final _FlatSave item;
+  final double rowHeight;
   final bool first;
   final bool last;
   final bool focused;
@@ -1108,7 +1125,6 @@ class _VerticalRow extends StatelessWidget {
 
   static const _cardHeight = _VerticalTimeline._cardHeight;
   static const _gutter = _VerticalTimeline._gutter;
-  static const _rowHeight = _VerticalTimeline._rowHeight;
   static const _dot = 9.0;
 
   @override
@@ -1125,19 +1141,22 @@ class _VerticalRow extends StatelessWidget {
     );
     const restFill = Color(0x09DDE6F4);
 
-    return SizedBox(
-      height: _rowHeight,
+    // A minimum, not a fixed height: a wrapped title or time makes the card
+    // taller and the row grows with it, so nothing is squeezed out.
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: rowHeight),
       child: Row(
         children: [
           SizedBox(
             width: _gutter,
+            height: rowHeight,
             child: Stack(
               clipBehavior: Clip.none,
               children: [
                 Positioned(
                   left: _gutter / 2 - 0.5,
                   top: first ? _cardHeight / 2 : 0,
-                  bottom: last ? _rowHeight - _cardHeight / 2 : 0,
+                  bottom: last ? rowHeight - _cardHeight / 2 : 0,
                   child: Container(
                     width: 1,
                     decoration: const BoxDecoration(
@@ -1158,104 +1177,120 @@ class _VerticalRow extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: FocusableActionDetector(
-              mouseCursor: SystemMouseCursors.click,
-              onFocusChange: (hasFocus) {
-                if (hasFocus) onSelect();
-              },
-              actions: {
-                ActivateIntent: CallbackAction<ActivateIntent>(
-                  onInvoke: (_) {
-                    onOpen();
-                    return null;
-                  },
-                ),
-              },
-              child: MouseRegion(
-                onEnter: (_) => onSelect(),
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: onOpen,
-                  onLongPress: onMenu,
-                  onSecondaryTap: onMenu,
-                  child: AnimatedContainer(
-                    duration: Tokens.fastDur,
-                    curve: Tokens.ease,
-                    height: _cardHeight,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 11,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: focused ? focusedFill : restFill,
-                      borderRadius: radius,
-                      border: Border.all(
-                        color: focused ? Colors.transparent : Tokens.lineStrong,
+            child: LayoutBuilder(
+              builder: (context, card) => FocusableActionDetector(
+                mouseCursor: SystemMouseCursors.click,
+                onFocusChange: (hasFocus) {
+                  if (hasFocus) onSelect();
+                },
+                actions: {
+                  ActivateIntent: CallbackAction<ActivateIntent>(
+                    onInvoke: (_) {
+                      onOpen();
+                      return null;
+                    },
+                  ),
+                },
+                child: MouseRegion(
+                  onEnter: (_) => onSelect(),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onOpen,
+                    onLongPress: onMenu,
+                    onSecondaryTap: onMenu,
+                    child: AnimatedContainer(
+                      duration: Tokens.fastDur,
+                      curve: Tokens.ease,
+                      // The design's 96 px card; it grows with the text so a
+                      // wrapped title or time is never cut.
+                      constraints: BoxConstraints(minHeight: rowHeight - 14),
+                      padding: EdgeInsets.symmetric(
+                        // A narrowed still keeps the text at least half the card.
+                        horizontal: 11,
+                        vertical: 10,
                       ),
-                      boxShadow: focused ? Tokens.halo : null,
-                    ),
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 120,
-                          height: 76,
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                _SnapshotArt(
-                                  systemId: item.group.game.system,
-                                  saves: saves,
-                                  gameId: item.group.game.id,
-                                  slot: slot.id,
-                                ),
-                                if (tag.isNotEmpty)
-                                  Positioned(
-                                    left: 8,
-                                    top: 8,
-                                    child: _TagPill(
-                                      slot: slot,
-                                      height: 20,
-                                      scale: 1,
-                                    ),
+                      decoration: BoxDecoration(
+                        color: focused ? focusedFill : restFill,
+                        borderRadius: radius,
+                        border: Border.all(
+                          color: focused
+                              ? Colors.transparent
+                              : Tokens.lineStrong,
+                        ),
+                        boxShadow: focused ? Tokens.halo : null,
+                      ),
+                      child: Row(
+                        children: [
+                          // The still is a miniature: it keeps the card's height
+                          // and gives width back to the text on a narrow phone,
+                          // so a title and its time wrap instead of being cut.
+                          SizedBox(
+                            width: card.maxWidth < 260
+                                ? card.maxWidth * 0.3
+                                : 120,
+                            height: math.min(76, rowHeight - 34),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  _SnapshotArt(
+                                    systemId: item.group.game.system,
+                                    saves: saves,
+                                    gameId: item.group.game.id,
+                                    slot: slot.id,
                                   ),
+                                  if (tag.isNotEmpty)
+                                    Positioned(
+                                      left: 8,
+                                      top: 8,
+                                      child: _TagPill(
+                                        slot: slot,
+                                        height: 20,
+                                        scale: 1,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 13),
+                          Expanded(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  item.group.game.title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Tokens.display(
+                                    size: 15.5,
+                                    weight: FontWeight.w600,
+                                    ls: -0.2,
+                                    height: 1.1,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  _phoneSubtitle(slot),
+                                  // A long time label ("Quick save · 4 days
+                                  // ago") wraps to three lines at 200% on a
+                                  // 320 px phone; the row grows with it.
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Tokens.body(
+                                    size: 12.5,
+                                    color: Tokens.muted,
+                                    height: null,
+                                  ),
+                                ),
                               ],
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 13),
-                        Expanded(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                item.group.game.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Tokens.display(
-                                  size: 15.5,
-                                  weight: FontWeight.w600,
-                                  ls: -0.2,
-                                  height: 1.1,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                _phoneSubtitle(slot),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Tokens.body(
-                                  size: 12.5,
-                                  color: Tokens.muted,
-                                  height: null,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),

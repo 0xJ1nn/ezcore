@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/system_labels.dart';
+import '../state/input_mode.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
 
@@ -119,26 +120,42 @@ class LibrarySearchField extends StatelessWidget {
                 ),
                 const SizedBox(width: Tokens.searchIconGap),
                 Expanded(
-                  child: TextField(
-                    controller: controller,
-                    focusNode: focusNode,
-                    autofocus: autofocus,
-                    onChanged: onChanged,
-                    style: Tokens.body(size: 14, color: Tokens.text),
-                    cursorColor: Tokens.accent,
-                    decoration: InputDecoration(
-                      hintText: hint,
-                      hintStyle: Tokens.body(
-                        size: 14,
-                        color: Tokens.muted,
-                        height: null,
+                  // The pill is drawn 46 px (the design's measurement), but a
+                  // target must be 48: the field itself takes 48, centred on
+                  // the pill, and its text stays on the same line.
+                  child: SizedBox(
+                    height: 48,
+                    child: OverflowBox(
+                      minHeight: 48,
+                      maxHeight: 48,
+                      child: TextField(
+                        controller: controller,
+                        focusNode: focusNode,
+                        autofocus: autofocus,
+                        onChanged: onChanged,
+                        style: Tokens.body(size: 14, color: Tokens.text),
+                        cursorColor: Tokens.accent,
+                        // The text fills the field's height, so the field's touch
+                        // area is the whole 46 px pill and not one line of text.
+                        expands: true,
+                        maxLines: null,
+                        minLines: null,
+                        textAlignVertical: TextAlignVertical.center,
+                        decoration: InputDecoration(
+                          hintText: hint,
+                          hintStyle: Tokens.body(
+                            size: 14,
+                            color: Tokens.muted,
+                            height: null,
+                          ),
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          filled: false,
+                          isDense: true,
+                          contentPadding: EdgeInsets.zero,
+                        ),
                       ),
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      filled: false,
-                      isDense: true,
-                      contentPadding: EdgeInsets.zero,
                     ),
                   ),
                 ),
@@ -252,6 +269,37 @@ class _LookButton extends StatelessWidget {
         height: null,
       ),
     );
+    // The drawn item keeps its measured size; the area around it is the
+    // 48 px minimum every target needs.
+    final item = AnimatedContainer(
+      duration: Tokens.fastDur,
+      curve: Tokens.ease,
+      height: height,
+      constraints: const BoxConstraints(minWidth: 42),
+      padding: EdgeInsets.symmetric(horizontal: active && !iconOnly ? 14 : 0),
+      decoration: BoxDecoration(
+        color: active ? const Color(0x38007BFF) : Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: active ? const Color(0x8C007BFF) : Colors.transparent,
+        ),
+        boxShadow: active
+            ? const [BoxShadow(color: Color(0x38007BFF), blurRadius: 12)]
+            : null,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(
+            look.icon,
+            size: 21,
+            color: active ? Colors.white : Tokens.muted,
+          ),
+          if (active && !iconOnly) ...[const SizedBox(width: 8), label],
+        ],
+      ),
+    );
     return Semantics(
       button: true,
       selected: active,
@@ -263,37 +311,86 @@ class _LookButton extends StatelessWidget {
           child: InkWell(
             onTap: onTap,
             borderRadius: BorderRadius.circular(12),
-            child: AnimatedContainer(
-              duration: Tokens.fastDur,
-              curve: Tokens.ease,
-              height: height,
-              constraints: const BoxConstraints(minWidth: 42),
-              padding: EdgeInsets.symmetric(
-                horizontal: active && !iconOnly ? 14 : 0,
-              ),
-              decoration: BoxDecoration(
-                color: active ? const Color(0x38007BFF) : Colors.transparent,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: active ? const Color(0x8C007BFF) : Colors.transparent,
-                ),
-                boxShadow: active
-                    ? const [
-                        BoxShadow(color: Color(0x38007BFF), blurRadius: 12),
-                      ]
-                    : null,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    look.icon,
-                    size: 21,
-                    color: active ? Colors.white : Tokens.muted,
+            child: ConstrainedBox(
+              // The switch pill is only as tall as its item; the touch area
+              // inside is a full 48 px tall.
+              constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+              child: Center(widthFactor: 1, child: item),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The phone's look pill (design 4a): the current look's icon and name in one
+/// pill, which opens the look picker. It replaces the keyboard "V" chip on a
+/// touch screen, where no key exists to press.
+class LookPill extends StatelessWidget {
+  const LookPill({
+    super.key,
+    required this.value,
+    required this.onPressed,
+    this.iconOnly = false,
+  });
+
+  final LibraryLook value;
+  final VoidCallback onPressed;
+
+  /// The tightest phone draws the look's icon alone, so the title and the
+  /// tools share one row; the name stays in semantics.
+  final bool iconOnly;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Change look',
+      child: Semantics(
+        button: true,
+        label: 'Look: ${value.label}',
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onPressed,
+            borderRadius: BorderRadius.circular(20),
+            // Drawn as a 34 px pill inside the 48 px touch minimum.
+            child: SizedBox(
+              // At least the 48 px minimum in both directions; the drawn pill
+              // stays 34 px high.
+              height: 48,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 48),
+                child: Center(
+                  child: Container(
+                    height: 34,
+                    padding: const EdgeInsets.fromLTRB(10, 0, 12, 0),
+                    decoration: BoxDecoration(
+                      color: const Color(0x1ADDE6F4),
+                      borderRadius: BorderRadius.circular(17),
+                      border: Border.all(color: const Color(0x2BFFFFFF)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(value.icon, size: 18, color: Tokens.text),
+                        if (!iconOnly) ...[
+                          const SizedBox(width: 6),
+                          Text(
+                            value.label,
+                            maxLines: 1,
+                            style: Tokens.body(
+                              size: 13,
+                              weight: FontWeight.w600,
+                              color: Tokens.text,
+                              height: null,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
-                  if (active && !iconOnly) ...[const SizedBox(width: 8), label],
-                ],
+                ),
               ),
             ),
           ),
@@ -305,6 +402,9 @@ class _LookButton extends StatelessWidget {
 
 /// The View glyph chip: shows the key, and opens the look + sort menu so a
 /// mouse or thumb can reach both without a keyboard.
+///
+/// The key is only meaningful after a keyboard was used: on a touch screen
+/// the chip shows the menu icon instead of a "V" no one can press.
 class LibraryViewChip extends StatelessWidget {
   const LibraryViewChip({
     super.key,
@@ -319,6 +419,7 @@ class LibraryViewChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final keyboard = InputMode.shared.keyboardUsed;
     return Tooltip(
       message: tooltip,
       child: Semantics(
@@ -329,21 +430,30 @@ class LibraryViewChip extends StatelessWidget {
           child: InkWell(
             onTap: onPressed,
             borderRadius: BorderRadius.circular(13),
-            child: Container(
-              constraints: const BoxConstraints(minWidth: 30),
-              height: 26,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: const Color(0x1ADDE6F4),
-                borderRadius: BorderRadius.circular(13),
-                border: Border.all(color: const Color(0x2BFFFFFF)),
-              ),
-              child: Text(
-                'V',
-                style: Tokens.glyphChip.copyWith(
-                  color: Tokens.text,
-                  fontSize: 11,
+            child: SizedBox(
+              // The chip is drawn 30×26; the touch area is the 48 px minimum.
+              width: 48,
+              height: 48,
+              child: Center(
+                child: Container(
+                  constraints: const BoxConstraints(minWidth: 30),
+                  height: 26,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: const Color(0x1ADDE6F4),
+                    borderRadius: BorderRadius.circular(13),
+                    border: Border.all(color: const Color(0x2BFFFFFF)),
+                  ),
+                  child: keyboard
+                      ? Text(
+                          'V',
+                          style: Tokens.glyphChip.copyWith(
+                            color: Tokens.text,
+                            fontSize: 11,
+                          ),
+                        )
+                      : Icon(Symbols.tune, size: 15, color: Tokens.text),
                 ),
               ),
             ),

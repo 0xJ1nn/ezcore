@@ -6,9 +6,11 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../brand/brand_mark.dart';
+import '../services/gamepad.dart';
 import '../state/app_state.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
+import '../widgets/tv_text.dart';
 import '../widgets/collection_view.dart' show libraryViewKey;
 import '../widgets/library_header.dart' show LibraryLook;
 import '../widgets/onboarding_look_picker.dart';
@@ -101,7 +103,41 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         !MediaQuery.disableAnimationsOf(context);
 
     if (wide) {
-      return Scaffold(
+      return TvTextFloor(
+        child: Scaffold(
+          backgroundColor: Tokens.bg,
+          body: Stack(
+            fit: StackFit.expand,
+            children: [
+              const RepaintBoundary(
+                child: CustomPaint(painter: _FirstRunBackdrop()),
+              ),
+              LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight,
+                    ),
+                    child: Center(child: _centredContent(true, motion)),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 64,
+                child: Center(
+                  child: _StepDots(index: _step, count: _stepCount),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return TvTextFloor(
+      child: Scaffold(
         backgroundColor: Tokens.bg,
         body: Stack(
           fit: StackFit.expand,
@@ -109,51 +145,27 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             const RepaintBoundary(
               child: CustomPaint(painter: _FirstRunBackdrop()),
             ),
-            LayoutBuilder(
-              builder: (context, constraints) => SingleChildScrollView(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                  child: Center(child: _centredContent(true, motion)),
-                ),
-              ),
-            ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 64,
-              child: Center(
-                child: _StepDots(index: _step, count: _stepCount),
-              ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: _content(false, motion)),
+                _phoneFooter(),
+              ],
             ),
           ],
         ),
-      );
-    }
-
-    return Scaffold(
-      backgroundColor: Tokens.bg,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          const RepaintBoundary(
-            child: CustomPaint(painter: _FirstRunBackdrop()),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: _content(false, motion)),
-              _phoneFooter(),
-            ],
-          ),
-        ],
       ),
     );
   }
 
   Widget _content(bool wide, bool motion) {
     if (_step == 2 && !wide) {
+      // The footer (Continue and the dots) is drawn over the bottom of this
+      // list, so the list keeps room for it: the last card scrolls clear of
+      // the button instead of running under it.
+      final footer = _footerHeight(context);
       return SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 82, 16, 24),
+        padding: EdgeInsets.fromLTRB(16, 82, 16, footer + 24),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -228,6 +240,17 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 
   Widget _controller(bool wide) {
+    // Say only what is true: a pad that is connected gets its own name; with
+    // none, list what does work instead of claiming a controller.
+    final pad = GamepadService.shared.connectedPad;
+    final title = pad == null || pad.isEmpty
+        ? 'Ready when you are'
+        : '$pad connected';
+    final body = pad == null || pad.isEmpty
+        ? 'Keys, mouse, touch and a controller all work in ezCORE, '
+              'whenever you reach for one.'
+        : 'Everything in ezCORE works from here. A mouse, keyboard or touch '
+              'screen works too, whenever you reach for one.';
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -261,18 +284,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           ),
         ),
         SizedBox(height: wide ? 34 : 28),
-        Text(
-          'Controller connected',
-          textAlign: TextAlign.center,
-          style: _titleStyle(wide),
-        ),
+        Text(title, textAlign: TextAlign.center, style: _titleStyle(wide)),
         SizedBox(height: wide ? 16 : 12),
         ConstrainedBox(
           constraints: BoxConstraints(maxWidth: wide ? 620 : 340),
           child: Text(
-            'Ready when you are. Everything in ezCORE works from here. '
-            'A mouse, keyboard or touch screen works too, whenever you '
-            'reach for one.',
+            body,
             textAlign: TextAlign.center,
             style: _bodyStyle(wide),
           ),
@@ -332,6 +349,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         ),
       ],
     );
+  }
+
+  /// How tall the phone footer is: the Continue button, its gap and the
+  /// dots, measured with the current text size rather than guessed.
+  static double _footerHeight(BuildContext context) {
+    final text = MediaQuery.textScalerOf(context).scale(14);
+    return (56 + text * 1.2) + 20 + 20 + 20;
   }
 
   Widget _phoneFooter() {

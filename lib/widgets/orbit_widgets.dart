@@ -7,6 +7,7 @@ import '../services/game_art.dart';
 import '../services/system_labels.dart';
 import '../state/input_mode.dart';
 import '../theme/layout.dart';
+import '../theme/symbols.dart';
 import '../theme/tokens.dart';
 import 'orbit_cover.dart';
 import 'space_backdrop.dart';
@@ -125,25 +126,85 @@ class OrbitRail extends StatelessWidget {
         short ? 8 : 0,
         short ? 14 : 28,
       ),
-      child: Column(
-        children: [
-          for (final it in items) ...[
-            // The design separates Add games from the four destinations by
-            // an extra 18 px, so the route reads as an action, not a tab.
-            if (it.id == 'import' && !short)
-              const SizedBox(height: Tokens.railAddGap),
-            _RailButton(
-              item: it,
-              active: page == it.id,
-              short: short,
-              hideLabel: handheld,
-              height: short ? 52.0 : Tokens.railItemHeight,
-              onTap: () => it.id == 'import' ? onAddGames?.call() : onGo(it.id),
-            ),
-            SizedBox(height: short ? 4 : Tokens.railItemGap),
+      child: short
+          ? _shortColumn(context, items)
+          : _fullColumn(items, handheld: handheld),
+    );
+  }
+
+  /// The full rail with labels. A large text size (or a short TV window)
+  /// would make the five stops taller than the window: the gaps close first
+  /// and the button height then shrinks, down to a 48 px minimum, so the rail
+  /// never overflows and never needs to scroll.
+  Widget _fullColumn(List<OrbitNavItem> items, {required bool handheld}) {
+    return LayoutBuilder(
+      builder: (context, c) {
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final wanted = Tokens.railItemHeight * scale;
+        final fixed = 96 + 28 + Tokens.railAddGap;
+        final count = items.length;
+        var gap = Tokens.railItemGap;
+        var itemHeight = wanted;
+        final room = c.maxHeight - fixed - gap * count;
+        if (room < wanted * count) {
+          gap = 4;
+          final room2 = c.maxHeight - fixed - gap * count;
+          itemHeight = (room2 / count).clamp(48.0, wanted);
+        }
+        return Column(
+          children: [
+            for (final it in items) ...[
+              if (it.id == 'import') SizedBox(height: Tokens.railAddGap),
+              _RailButton(
+                item: it,
+                active: page == it.id,
+                short: false,
+                hideLabel: handheld,
+                height: itemHeight,
+                onTap: () =>
+                    it.id == 'import' ? onAddGames?.call() : onGo(it.id),
+              ),
+              SizedBox(height: gap),
+            ],
           ],
-        ],
-      ),
+        );
+      },
+    );
+  }
+
+  /// The compact rail: icons only, each named for a screen reader.
+  ///
+  /// The design's sideways-phone rail is 72 px with no labels (frame 1b), and
+  /// a label under a 24 px icon in that width can only be cut ("Syste…"), so
+  /// it is not drawn at all. The buttons keep their full names in semantics,
+  /// and the whole rail scrolls if the window is too short for five of them.
+  Widget _shortColumn(BuildContext context, List<OrbitNavItem> items) {
+    return LayoutBuilder(
+      builder: (context, c) {
+        final list = <Widget>[];
+        for (final it in items) {
+          if (it.id == 'import') list.add(const SizedBox(height: 10));
+          list
+            ..add(
+              _RailButton(
+                item: it,
+                active: page == it.id,
+                short: true,
+                hideLabel: true,
+                height: 52,
+                onTap: () =>
+                    it.id == 'import' ? onAddGames?.call() : onGo(it.id),
+              ),
+            )
+            ..add(const SizedBox(height: 4));
+        }
+        return SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: c.maxHeight),
+            child: Column(children: list),
+          ),
+        );
+      },
     );
   }
 }
@@ -168,71 +229,97 @@ class _RailButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final foreground = active ? Colors.white : Tokens.muted;
     final radius = BorderRadius.circular(short ? 14 : 16);
-    return Semantics(
-      button: true,
-      selected: active,
-      label: item.label,
-      child: AnimatedContainer(
-        duration: Tokens.fastDur,
-        // Set the measured width on this outer box so the 1.2 px focus border
-        // is drawn inside the 80 px item (the CSS sets `width:80px`). Short
-        // rails keep their compact intrinsic width.
-        width: short ? null : Tokens.railItemWidth,
-        decoration: BoxDecoration(
-          borderRadius: radius,
-          gradient: active
-              ? const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Color(0x40007BFF), Color(0x14007BFF)],
-                )
-              : null,
-          border: Border.all(
-            color: active ? const Color(0xB3007BFF) : Colors.transparent,
-            width: 1.2,
-          ),
-          boxShadow: active
-              ? const [BoxShadow(color: Color(0x55007BFF), blurRadius: 18)]
-              : null,
-        ),
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            borderRadius: radius,
+    // The focusable node does not add semantics of its own: the labelled
+    // Semantics below is the one stop a screen reader and the guideline see.
+    // MergeSemantics folds the ink well's tap action into that same node, so
+    // the stop is one labelled, tappable target rather than two.
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        selected: active,
+        label: item.label,
+        child: FocusableActionDetector(
+          includeFocusSemantics: false,
+          mouseCursor: SystemMouseCursors.click,
+          actions: {
+            ActivateIntent: CallbackAction<ActivateIntent>(
+              onInvoke: (_) {
+                onTap();
+                return null;
+              },
+            ),
+          },
+          child: GestureDetector(
             onTap: onTap,
-            child: Container(
-              width: double.infinity,
-              constraints: BoxConstraints(minHeight: height),
-              padding: EdgeInsets.symmetric(
-                vertical: short ? 2 : 10,
-                horizontal: 3,
+            behavior: HitTestBehavior.opaque,
+            child: AnimatedContainer(
+              duration: Tokens.fastDur,
+              // Set the measured width on this outer box so the 1.2 px focus border
+              // is drawn inside the 80 px item (the CSS sets `width:80px`). Short
+              // rails keep their compact intrinsic width.
+              width: short ? null : Tokens.railItemWidth,
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                gradient: active
+                    ? const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0x40007BFF), Color(0x14007BFF)],
+                      )
+                    : null,
+                border: Border.all(
+                  color: active ? const Color(0xB3007BFF) : Colors.transparent,
+                  width: 1.2,
+                ),
+                boxShadow: active
+                    ? const [
+                        BoxShadow(color: Color(0x55007BFF), blurRadius: 18),
+                      ]
+                    : null,
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    active ? item.filled : item.icon,
-                    size: short ? 24 : 26,
-                    color: foreground,
-                  ),
-                  if (!hideLabel) ...[
-                    SizedBox(height: short ? 2 : 7),
-                    ExcludeSemantics(
-                      child: Text(
-                        item.label,
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.ellipsis,
-                        style: Tokens.body(
-                          size: short ? 10 : 12.5,
-                          weight: FontWeight.w600,
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  borderRadius: radius,
+                  onTap: onTap,
+                  child: Container(
+                    width: double.infinity,
+                    constraints: BoxConstraints(minHeight: height),
+                    padding: EdgeInsets.symmetric(
+                      vertical: short ? 2 : 10,
+                      horizontal: 3,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          active ? item.filled : item.icon,
+                          size: short ? 24 : 26,
                           color: foreground,
                         ),
-                      ),
+                        // A short rail is icons only: its 72 px cannot hold a whole
+                        // word, and a cut label is worse than none (frame 1b).
+                        if (!hideLabel) ...[
+                          SizedBox(height: short ? 2 : 7),
+                          ExcludeSemantics(
+                            child: Text(
+                              item.label,
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.ellipsis,
+                              style: Tokens.body(
+                                size: short ? 10 : 12.5,
+                                weight: FontWeight.w600,
+                                color: foreground,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                  ],
-                ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -243,6 +330,67 @@ class _RailButton extends StatelessWidget {
 }
 
 // ---- Buttons ----
+
+/// A page's way back: an arrow that is a full 48 px touch target with a
+/// spoken label, drawn small enough to sit in a header row. Pages pushed on
+/// top of another (cheats, core options, memory search, sections of Settings,
+/// first run) put it first, so touch, mouse, keys and pad all find the same
+/// exit.
+class OrbitBackButton extends StatelessWidget {
+  const OrbitBackButton({
+    super.key,
+    required this.onPressed,
+    this.label = 'Back',
+    this.tone = Tokens.text,
+  });
+
+  final VoidCallback? onPressed;
+  final String label;
+  final Color tone;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: label,
+      child: Tooltip(
+        message: label,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(Tokens.radiusPill),
+            onTap: onPressed,
+            child: Container(
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              decoration: BoxDecoration(
+                color: Tokens.text.withValues(alpha: 0.05),
+                borderRadius: BorderRadius.circular(Tokens.radiusPill),
+                border: Tokens.ringBorder,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Symbols.arrowBack, size: 20, color: tone),
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: Tokens.body(
+                      size: 14,
+                      weight: FontWeight.w600,
+                      color: tone,
+                      height: null,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class OrbitPrimary extends StatelessWidget {
   const OrbitPrimary({
@@ -472,9 +620,11 @@ class OrbitToggle extends StatelessWidget {
       toggled: value,
       child: GestureDetector(
         onTap: () => onChanged(!value),
+        // The switch is drawn 56x32; the row it sits in gives it 48 px of
+        // height to be hit in.
         child: Container(
           width: Tokens.toggleWidth,
-          height: 44,
+          height: 48,
           alignment: Alignment.center,
           color: Colors.transparent,
           child: AnimatedContainer(
@@ -856,13 +1006,22 @@ class _BottomNavButton extends StatelessWidget {
               color: active ? Tokens.accent : Tokens.muted,
             ),
             const SizedBox(height: 5),
-            Text(
-              label,
-              style: Tokens.body(
-                size: 12,
-                weight: FontWeight.w600,
-                height: 1,
-                color: active ? Tokens.text : Tokens.muted,
+            // The bar is a fixed 64 px, so its labels keep their 12 px
+            // instead of growing with the text size and overflowing; a
+            // narrow cell wraps the word rather than cutting it.
+            Flexible(
+              child: MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1,
+                child: Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  style: Tokens.body(
+                    size: 12,
+                    weight: FontWeight.w600,
+                    height: 1,
+                    color: active ? Tokens.text : Tokens.muted,
+                  ),
+                ),
               ),
             ),
           ],

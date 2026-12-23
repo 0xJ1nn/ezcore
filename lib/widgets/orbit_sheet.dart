@@ -72,65 +72,72 @@ class OrbitOptionsSheet extends StatelessWidget {
       type: MaterialType.transparency,
       child: Container(
         width: sheetWidth,
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 76),
+        constraints: BoxConstraints(
+          // A short window (a sideways phone) cannot hold the title and five
+          // rows: the sheet then scrolls instead of running off the bottom.
+          maxHeight: MediaQuery.sizeOf(context).height * 0.92,
+        ),
         decoration: Tokens.sheetDecor,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Container(
-                width: 44,
-                height: 5,
-                margin: const EdgeInsets.only(bottom: 10),
-                decoration: BoxDecoration(
-                  color: Tokens.text.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(3),
-                ),
-              ),
-            ),
-            const SizedBox(height: 6),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Tokens.display(
-                  size: 22,
-                  weight: FontWeight.w600,
-                  ls: 0,
-                  color: Colors.white,
-                  height: 1.1,
-                ),
-              ),
-            ),
-            const SizedBox(height: 2),
-            if (subtitle != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-                child: Text(
-                  subtitle!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Tokens.body(
-                    size: 14,
-                    color: Tokens.muted,
-                    height: null,
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 76),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 44,
+                  height: 5,
+                  margin: const EdgeInsets.only(bottom: 10),
+                  decoration: BoxDecoration(
+                    color: Tokens.text.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(3),
                   ),
                 ),
-              )
-            else
-              const SizedBox(height: 10),
-            for (var i = 0; i < items.length; i++) ...[
-              if (i > 0) const SizedBox(height: 6),
-              _SheetRow(
-                item: items[i],
-                autofocus: i == firstEnabled,
-                onTap: () => _select(context, items[i]),
               ),
+              const SizedBox(height: 6),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Tokens.display(
+                    size: 22,
+                    weight: FontWeight.w600,
+                    ls: 0,
+                    color: Colors.white,
+                    height: 1.1,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 2),
+              if (subtitle != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                  child: Text(
+                    subtitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Tokens.body(
+                      size: 14,
+                      color: Tokens.muted,
+                      height: null,
+                    ),
+                  ),
+                )
+              else
+                const SizedBox(height: 10),
+              for (var i = 0; i < items.length; i++) ...[
+                if (i > 0) const SizedBox(height: 6),
+                _SheetRow(
+                  item: items[i],
+                  autofocus: i == firstEnabled,
+                  onTap: () => _select(context, items[i]),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

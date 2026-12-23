@@ -27,39 +27,46 @@ class LookPickerSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Five 62 px rows plus the title do not fit a sideways phone: the sheet
+    // scrolls inside the window instead of running off the bottom.
     return Container(
       decoration: Tokens.sheetDecor,
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Center(
-            child: Container(
-              width: 44,
-              height: 5,
-              decoration: BoxDecoration(
-                color: Tokens.lineStrong,
-                borderRadius: BorderRadius.circular(3),
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.92,
+      ),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 44,
+                height: 5,
+                decoration: BoxDecoration(
+                  color: Tokens.lineStrong,
+                  borderRadius: BorderRadius.circular(3),
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 20),
-          Text(
-            'Library look',
-            style: Tokens.display(size: 22, weight: FontWeight.w600),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Same games, five ways to browse.',
-            style: Tokens.body(size: 14, color: Tokens.muted, height: 1.5),
-          ),
-          const SizedBox(height: 16),
-          for (final look in LibraryLook.values) ...[
-            _LookRow(look: look, selected: look == value),
-            const SizedBox(height: 8),
+            const SizedBox(height: 20),
+            Text(
+              'Library look',
+              style: Tokens.display(size: 22, weight: FontWeight.w600),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Same games, five ways to browse.',
+              style: Tokens.body(size: 14, color: Tokens.muted, height: 1.5),
+            ),
+            const SizedBox(height: 16),
+            for (final look in LibraryLook.values) ...[
+              _LookRow(look: look, selected: look == value),
+              const SizedBox(height: 8),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -169,11 +176,7 @@ class _LookPreview extends StatelessWidget {
         LibraryLook.flow => Row(
           mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            _bar(6, 15, 0.5),
-            _bar(12, 24, 1),
-            _bar(6, 15, 0.5),
-          ],
+          children: [_bar(6, 15, 0.5), _bar(12, 24, 1), _bar(6, 15, 0.5)],
         ),
         LibraryLook.shelf => Column(
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,

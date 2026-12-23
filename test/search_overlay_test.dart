@@ -3,6 +3,7 @@
 import 'package:ezcore/models/game_entry.dart';
 import 'package:ezcore/screens/home_screen.dart';
 import 'package:ezcore/state/app_state.dart';
+import 'package:ezcore/state/input_mode.dart';
 import 'package:ezcore/theme/tokens.dart';
 import 'package:ezcore/widgets/search_overlay.dart';
 import 'package:flutter/material.dart';
@@ -177,7 +178,10 @@ void main() {
     await settleOverlay(tester);
 
     expect(inOverlay(find.text('Nothing called “zelta”')), findsOneWidget);
-    expect(inOverlay(find.textContaining('Check the spelling')), findsOneWidget);
+    expect(
+      inOverlay(find.textContaining('Check the spelling')),
+      findsOneWidget,
+    );
     expect(inOverlay(find.text('GBA')), findsOneWidget);
     expect(inOverlay(find.text('Favorites')), findsOneWidget);
   });
@@ -212,6 +216,26 @@ void main() {
     );
     await settleOverlay(tester);
     expect(find.text('Nothing called “zelta”'), findsOneWidget);
+  });
+
+  testWidgets('a sideways phone keeps the pad grid only when a pad is there', (
+    tester,
+  ) async {
+    await pumpLibrary(tester, size: const Size(844, 390));
+    await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+    await settleOverlay(tester);
+    // Touch, no pad: the system keyboard does the typing, so the letter grid
+    // is not drawn and nothing overflows a 390 px-tall window.
+    expect(inOverlay(find.text('Space')), findsNothing);
+
+    // A connected pad brings the grid back: it is the pad's keyboard.
+    await tester.pumpWidget(const SizedBox());
+    InputMode.shared.notePad('Xbox');
+    addTearDown(InputMode.shared.reset);
+    await pumpLibrary(tester, size: const Size(844, 390));
+    await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+    await settleOverlay(tester);
+    expect(inOverlay(find.text('Space')), findsOneWidget);
   });
 
   testWidgets('choosing a result returns that game', (tester) async {

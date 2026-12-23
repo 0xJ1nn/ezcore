@@ -679,6 +679,10 @@ class AppState extends ChangeNotifier {
   static const romsFolderKey = 'ezcoreRomsFolder';
   static const romsFolderPromptKey = 'ezcoreRomsFolderPrompted';
 
+  /// Where the managed folder goes when the player picks another place than
+  /// Documents (null = the platform Documents directory).
+  static const romsFolderBaseKey = 'ezcoreRomsFolderBase';
+
   /// Path of the managed folder, once the user opted in (null otherwise).
   String? get ezcoreRomsFolder {
     final raw = _settings[romsFolderKey];
@@ -705,12 +709,51 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Where the managed folder would be created right now, without creating
+  /// it: the offer shows the full path before the player agrees.
+  Future<String> plannedRomsFolderPath() async {
+    final chosen = _settings[romsFolderBaseKey];
+    final base = chosen is String && chosen.isNotEmpty
+        ? Directory(chosen)
+        : await _romsBaseDir();
+    return '${base.path}${Platform.pathSeparator}ezCORE ROMs';
+  }
+
+  /// A cloud service that syncs [path] (its own folder, or one above it),
+  /// or null for a plain local folder.
+  ///
+  /// A games folder inside a synced tree is copied to the cloud on every
+  /// import and can be half-synced while a game reads it, so the offer warns
+  /// instead of silently choosing it.
+  static String? cloudServiceFor(String path) {
+    final parts = path
+        .split(RegExp(r'[\\/]'))
+        .map((p) => p.toLowerCase().trim())
+        .toList();
+    const services = <(String, String)>[
+      ('onedrive', 'OneDrive'),
+      ('icloud drive', 'iCloud Drive'),
+      ('mobile documents', 'iCloud Drive'),
+      ('dropbox', 'Dropbox'),
+      ('google drive', 'Google Drive'),
+      ('googledrive', 'Google Drive'),
+    ];
+    for (final (needle, name) in services) {
+      if (parts.any((p) => p == needle || p.startsWith('$needle '))) return name;
+    }
+    return null;
+  }
+
+  /// Puts the managed folder under [dir] instead of Documents. The folder
+  /// itself is created by [createEzcoreRomsFolder], after the player agrees.
+  Future<void> chooseRomsFolderBase(String dir) =>
+      setSetting(romsFolderBaseKey, dir);
+
   /// Creates `<Documents>/ezCORE ROMs`, registers it as a watched ROM
   /// folder, and records the prompt as answered. Idempotent: repeat
   /// calls return the same path without duplicating watch entries.
   Future<String> createEzcoreRomsFolder() async {
-    final base = await _romsBaseDir();
-    final dir = Directory('${base.path}${Platform.pathSeparator}ezCORE ROMs');
+    final dir = Directory(await plannedRomsFolderPath());
     if (!dir.existsSync()) dir.createSync(recursive: true);
     if (ezcoreRomsFolder != dir.path) {
       await setSetting(romsFolderKey, dir.path);

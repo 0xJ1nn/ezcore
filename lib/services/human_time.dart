@@ -21,14 +21,27 @@ String lastPlayedLabel(int epochMs) {
   if (diff.inDays < 365) {
     return '${(diff.inDays / 7).floor()} wk ago';
   }
-  final mm = then.month.toString().padLeft(2, '0');
-  final dd = then.day.toString().padLeft(2, '0');
-  return '${then.year}-$mm-$dd';
+  // A year-old date reads short: it is a fact line in a dock or a row.
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  return '${then.day} ${months[then.month - 1]} ${then.year}';
 }
 
 /// Byte count as a short, honest label.
 String fileSizeLabel(int bytes) {
-  if (bytes <= 0) return 'Unknown size';
+  if (bytes <= 0) return 'Unknown';
   if (bytes < 1024) return '$bytes B';
   if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
   if (bytes < 1024 * 1024 * 1024) {

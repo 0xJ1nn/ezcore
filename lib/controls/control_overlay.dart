@@ -177,6 +177,10 @@ class ShellPainter extends CustomPainter {
   bool shouldRepaint(ShellPainter old) => old.shell != shell;
 }
 
+/// The smallest touch target, in logical pixels. A control drawn smaller
+/// keeps its shape and grows its hit area to this.
+const kMinTap = 48.0;
+
 /// The touch layer. One [Listener] tracks every pointer and decides which
 /// control it is on, so a thumb can slide from B to A or around the d-pad,
 /// several fingers work at once, and lifting a finger always releases what
@@ -220,7 +224,7 @@ class ControlOverlayState extends State<ControlOverlay> {
   /// Inputs a pointer at [p] presses.
   Set<String> inputsAt(Offset p) {
     for (final c in widget.layout.controls) {
-      final r = c.rect.resolve(_size.width, _size.height);
+      final r = hitRect(c.rect.resolve(_size.width, _size.height));
       if (!r.contains(p)) continue;
       if (c.type == ControlType.button) return {c.input!};
       // D-pad: direction from the centre, with a dead zone and diagonals.
@@ -234,6 +238,18 @@ class ControlOverlayState extends State<ControlOverlay> {
       };
     }
     return const {};
+  }
+
+  /// The area a thumb may land on for a control drawn at [r]. A pill thinner
+  /// than 48 px (Menu, Select, Start) keeps its drawn shape and grows its
+  /// hit area around it, so a target is never smaller than a finger.
+  static Rect hitRect(Rect r) {
+    if (r.width >= kMinTap && r.height >= kMinTap) return r;
+    return Rect.fromCenter(
+      center: r.center,
+      width: math.max(r.width, kMinTap),
+      height: math.max(r.height, kMinTap),
+    );
   }
 
   void _set(int pointer, Set<String> next) {

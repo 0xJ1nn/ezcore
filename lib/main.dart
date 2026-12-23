@@ -6,7 +6,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'brand/brand_mark.dart';
 import 'services/game_art.dart';
 import 'services/gamepad.dart';
 import 'services/haptics.dart';
@@ -338,11 +337,19 @@ class _ShellState extends State<Shell> {
     final ultrawide = Layout.isUltrawide(modifier);
     final hasRail = Layout.hasRail(layout);
     final short = Layout.isShort(layout) || handheld;
+    // The compact rail is for the families the design draws it on: a phone
+    // held sideways and a handheld. A tablet keeps its 104 px rail with the
+    // full destination names, even though its rhythm is short.
+    final compactRail = Layout.isPhone(layout) || handheld;
     final portrait = !hasRail;
 
+    final isPhone = Layout.isPhone(layout);
     Widget content = SafeArea(
+      // A sideways phone's notch is on its left and right edges: the rail
+      // must start after it, and the content after the rail.
+      left: !hasRail || isPhone,
+      right: isPhone,
       bottom: hasRail && !tv,
-      left: !hasRail,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -379,68 +386,64 @@ class _ShellState extends State<Shell> {
       );
     }
 
-    final safe = Layout.safeArea(modifier);
+    // The rail and the page both sit inside the window's safe area, so the
+    // rail is never drawn under a notch and covers never paint over it.
     Widget body = Stack(
       children: [
         Ambient(motion: widget.state.settings['motion'] != false),
-        if (hasRail)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Focus(
-                focusNode: _railFocus,
-                child: OrbitRail(
-                  page: page,
-                  onGo: _go,
-                  short: short,
-                  modifier: modifier,
-                  onAddGames: _openAddGames,
+        SafeArea(
+          // The phone bar brings its own inset below it; the rail layouts
+          // reserve the gesture area here.
+          bottom: hasRail && !tv,
+          left: true,
+          right: true,
+          top: true,
+          child: hasRail
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Focus(
+                      focusNode: _railFocus,
+                      child: OrbitRail(
+                        page: page,
+                        onGo: _go,
+                        short: compactRail,
+                        modifier: modifier,
+                        onAddGames: _openAddGames,
+                      ),
+                    ),
+                    Expanded(child: content),
+                  ],
+                )
+              : Column(
+                  children: [
+                    Expanded(child: content),
+                    // The inset sits below the measured 64 px row, so the
+                    // gesture area stays clear without shrinking the row's
+                    // touch targets.
+                    SafeArea(
+                      top: false,
+                      left: false,
+                      right: false,
+                      // The plate draws a 26 px inset under the 64 px row; a
+                      // device with a deeper gesture area can only add more
+                      // room.
+                      minimum: const EdgeInsets.only(bottom: 26),
+                      child: OrbitBottomNav(
+                        page: page,
+                        onGo: _go,
+                        onAddGames: _openAddGames,
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-              Expanded(child: content),
-            ],
-          )
-        else
-          Column(
-            children: [
-              Expanded(child: content),
-              // The inset sits below the measured 64 px row, so the gesture
-              // area stays clear without shrinking the row's touch targets.
-              SafeArea(
-                top: false,
-                left: false,
-                right: false,
-                // The plate draws a 26 px inset under the 64 px row; a device
-                // with a deeper gesture area can only add more room.
-                minimum: const EdgeInsets.only(bottom: 26),
-                child: OrbitBottomNav(
-                  page: page,
-                  onGo: _go,
-                  onAddGames: _openAddGames,
-                ),
-              ),
-            ],
-          ),
+        ),
       ],
     );
     body = InputAwareViewport(child: body);
-    if (tv && page == 'library') {
-      body = Stack(
-        children: [
-          body,
-          Positioned(
-            left: Layout.railWidth(layout, modifier) + safe,
-            top: safe + Tokens.s2,
-            child: const BrandLockup(height: 30),
-          ),
-          Positioned(
-            right: safe,
-            top: safe + Tokens.s2,
-            child: const OrbitStatus(),
-          ),
-        ],
-      );
-    }
+    // A TV keeps the shell's OS bar (which draws the lockup and the status
+    // corner) above the page: a second lockup pinned over the library's own
+    // title only painted over the word "Library" (frame 1f).
 
     return CallbackShortcuts(
       bindings: {
