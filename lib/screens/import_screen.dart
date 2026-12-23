@@ -4,15 +4,20 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/content_importer.dart';
+import '../services/game_titles.dart';
 import '../services/hash_verifier.dart';
+import '../services/live_batch.dart';
 import '../services/scoped_files.dart';
 import '../services/system_labels.dart';
 import '../state/app_state.dart';
+import '../state/input_mode.dart';
 import '../theme/layout.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
@@ -31,6 +36,13 @@ class ImportScreen extends StatefulWidget {
     this.driveRoots = ContentImporter.driveRoots,
   });
 
+  /// Whether this platform has a window that files can be dropped onto.
+  ///
+  /// The drop plugin is registered on the three desktop systems; a phone has
+  /// no window drag, so the cards stay the only way in there.
+  static bool get supportsDrop =>
+      !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
+
   final AppState state;
 
   /// Capture/test seam: a scripted scan so the design-parity harness can
@@ -42,6 +54,11 @@ class ImportScreen extends StatefulWidget {
   /// Lists the games folders this device already has. Tests pass their own so
   /// the home folder of the machine they run on does not decide the result.
   final List<String> Function() driveRoots;
+
+  /// Test seam: replaces the system folder picker, which no widget test can
+  /// answer. Production leaves it null and the real picker runs.
+  @visibleForTesting
+  static Future<String?> Function()? debugPickDirectory;
 
   @override
   State<ImportScreen> createState() => _ImportScreenState();
@@ -92,8 +109,20 @@ class _ImportScreenState extends State<ImportScreen>
 
   /// Scanned results waiting for the progress animation to finish.
   List<ImportResult> _pending = [];
+
+  /// Results the running scan has produced so far, so the counter and the
+  /// file log move while the scan runs instead of jumping at the end.
+  List<ImportResult> _live = [];
   String? _scanError;
   bool _scanDone = false;
+
+  /// The last scan found nothing to review; the source step says so.
+  bool _emptyScan = false;
+
+  /// Where the managed games folder would go, and the cloud service syncing
+  /// it (null for a local folder). Resolved on first show and after a change.
+  String? _romsFolderPath;
+  String? _romsFolderCloud;
 
   String? rescanSummary;
   String? folderNote;
@@ -113,6 +142,17 @@ class _ImportScreenState extends State<ImportScreen>
   bool _fixtureHold = false;
 
   bool _advancedOpen = false;
+
+  /// A drag carrying files is over the window right now.
+  bool _dragOver = false;
+
+  /// The library's titles by content hash and by file path, as they were when
+  /// the current scan started.
+  Map<String, String> _libraryByHash = const {};
+  Map<String, String> _libraryByPath = const {};
+
+  /// How often the scan's counter and log may repaint while files arrive.
+  static const _liveInterval = Duration(milliseconds: 100);
 
   /// The source card showing the focus halo. One at a time, like every
   /// other surface in the shell.
@@ -134,10 +174,19 @@ class _ImportScreenState extends State<ImportScreen>
   void initState() {
     super.initState();
     _progress.addStatusListener(_onProgressStatus);
+    // A controller can connect while this route is open; the copy that names
+    // one has to follow it.
+    InputMode.shared.addListener(_onInputMode);
+    _refreshRomsFolderPath();
+  }
+
+  void _onInputMode() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    InputMode.shared.removeListener(_onInputMode);
     _progress.removeStatusListener(_onProgressStatus);
     _sweep.dispose();
     _progress.dispose();
@@ -185,6 +234,59 @@ class _ImportScreenState extends State<ImportScreen>
     await _startScan(roots);
   }
 
+  /// Files and folders dropped anywhere on the window are one scan. A folder
+  /// scans in place and a file is imported, exactly as if they had been
+  /// picked; empty drops (a drag of text, or a failed portal hand-off) are
+  /// ignored rather than scanning nothing.
+  ///
+  /// While a scan runs the drop is ignored (a second scan beside the first
+  /// would fight it for the same counters), and on Review the new files join
+  /// the list being reviewed instead of replacing it.
+  Future<void> _onDrop(DropDoneDetails details) async {
+    if (!mounted) return;
+    setState(() => _dragOver = false);
+    if (busy) return;
+    final paths = [
+      for (final item in details.files)
+        if (item.path.trim().isNotEmpty) item.path,
+    ];
+    if (paths.isEmpty) return;
+    if (_step == _Step.review) {
+      await _addToReview(paths);
+    } else {
+      await _startScan(paths);
+    }
+  }
+
+  /// Scans [paths] and appends what they add to the Review already on screen,
+  /// keeping its order (ready, duplicate, needs a system).
+  Future<void> _addToReview(List<String> paths) async {
+    final generation = ++_generation;
+    setState(() => busy = true);
+    List<ImportResult> scanned;
+    try {
+      scanned = await _runScan(paths);
+    } catch (e) {
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        busy = false;
+        error = e.toString();
+      });
+      return;
+    }
+    if (!mounted || generation != _generation) return;
+    setState(() {
+      busy = false;
+      // A file already on the list is not listed, or added, twice.
+      final listed = {for (final r in results) r.filePath};
+      results = [
+        ...results,
+        for (final r in scanned)
+          if (listed.add(r.filePath)) r,
+      ];
+    });
+  }
+
   // ---------------------------------------------------------------------
   // Scan
   // ---------------------------------------------------------------------
@@ -201,6 +303,8 @@ class _ImportScreenState extends State<ImportScreen>
       return;
     }
     final generation = ++_generation;
+    // One index of the library for every row this scan will show.
+    _indexLibrary();
     final normalized = fixture != null
         ? inputs
         : [
@@ -215,7 +319,9 @@ class _ImportScreenState extends State<ImportScreen>
       error = null;
       _scanError = null;
       _scanDone = false;
+      _emptyScan = false;
       _pending = [];
+      _live = [];
       results = [];
       _step = _Step.scan;
       _scanInputs = normalized;
@@ -231,6 +337,7 @@ class _ImportScreenState extends State<ImportScreen>
       // the sweep on screen (a long scan); otherwise the normal wait for the
       // progress bar still applies.
       _pending = fixture.results;
+      _live = fixture.results;
       _scanDone = !fixture.hold;
       if (fixture.pct == null) _progress.forward(from: 0);
       _maybeLeaveScan();
@@ -248,6 +355,7 @@ class _ImportScreenState extends State<ImportScreen>
     }
     if (!mounted || generation != _generation) return;
     _pending = scanned ?? [];
+    _live = _pending;
     _scanError = failure?.toString();
     _scanDone = true;
     _maybeLeaveScan();
@@ -257,6 +365,12 @@ class _ImportScreenState extends State<ImportScreen>
     final importer = ContentImporter(const PlatformHashVerifier());
     final catalog = {for (final m in state.registry.catalog) m.id: m};
     final known = state.games.map((g) => g.sha1).toSet();
+    // The library's own names, so a file it already knows is shown under
+    // the title the player gave it, not under its dump name.
+    final knownTitles = {
+      for (final g in state.games)
+        if (g.sha1.isNotEmpty && g.title.trim().isNotEmpty) g.sha1: g.title,
+    };
     final scanned = <ImportResult>[];
     // When the managed folder exists, copy picked files into it so every
     // game lands in one place. Directories and missing paths pass through
@@ -265,34 +379,58 @@ class _ImportScreenState extends State<ImportScreen>
     if (state.ezcoreRomsFolder != null) {
       toScan = await state.copyGamesIntoRomsFolder(inputs);
     }
-    for (final input in toScan) {
-      if (await File(input).exists()) {
-        scanned.add(
-          await importer.importFile(
+    // The screen's counter and log follow the scan as it runs; the scan
+    // itself is the only source of these rows, so nothing is invented. One
+    // append into one list, delivered at most once per [_liveInterval]: a
+    // folder of thousands of files would otherwise rebuild once per file.
+    final liveBatch = LiveBatch<ImportResult>(
+      interval: _liveInterval,
+      onFlush: (rows) {
+        if (mounted) setState(() => _live = rows);
+      },
+    );
+
+    void live(ImportResult r) => liveBatch.add(r);
+
+    try {
+      for (final input in toScan) {
+        if (await File(input).exists()) {
+          final one = await importer.importFile(
             File(input).absolute.path,
             knownShas: known,
             catalog: catalog,
-          ),
-        );
-      } else if (await Directory(input).exists()) {
-        final scan = await importer.scanDirectory(
-          Directory(input).absolute.path,
-          knownShas: known,
-          catalog: catalog,
-        );
-        if (scan.manifestError != null) throw StateError(scan.manifestError!);
-        scanned.addAll(scan.results);
-      } else {
-        throw StateError('Directory does not exist: $input');
+            knownTitles: knownTitles,
+          );
+          scanned.add(one);
+          live(one);
+        } else if (await Directory(input).exists()) {
+          final scan = await importer.scanDirectory(
+            Directory(input).absolute.path,
+            knownShas: known,
+            catalog: catalog,
+            knownTitles: knownTitles,
+            onResult: live,
+          );
+          if (scan.manifestError != null) {
+            throw StateError(scan.manifestError!);
+          }
+          scanned.addAll(scan.results);
+        } else {
+          throw StateError('Directory does not exist: $input');
+        }
       }
+      // Stable order regardless of how the filesystem listed the directory.
+      scanned.sort(
+        (a, b) => a.filePath
+            .toLowerCase()
+            .compareTo(b.filePath.toLowerCase()),
+      );
+      return scanned;
+    } finally {
+      // The counter shows every file the scan saw, even the last few inside
+      // one interval.
+      liveBatch.close();
     }
-    // Stable order regardless of how the filesystem listed the directory.
-    scanned.sort(
-      (a, b) => a.filePath
-          .toLowerCase()
-          .compareTo(b.filePath.toLowerCase()),
-    );
-    return scanned;
   }
 
   void _onProgressStatus(AnimationStatus status) {
@@ -312,6 +450,20 @@ class _ImportScreenState extends State<ImportScreen>
         _step = _Step.source;
         error = failure;
         results = [];
+      });
+      _stopAnimation();
+      return;
+    }
+    // A scan that found nothing has nothing to review: say the folder was
+    // empty and offer another one instead of a Review page of zero rows.
+    final found = _pending.where((r) => _kindOf(r) != _FileKind.notGame);
+    if (found.isEmpty) {
+      setState(() {
+        busy = false;
+        _step = _Step.source;
+        results = [];
+        error = null;
+        _emptyScan = true;
       });
       _stopAnimation();
       return;
@@ -441,6 +593,8 @@ class _ImportScreenState extends State<ImportScreen>
   ///
   /// The design has no dialog on open, so the first source card carries the
   /// offer inline; this confirmation only appears after the user picks it.
+  /// It names the full path it will create and lets the player put it
+  /// somewhere else first.
   Future<void> _offerRomsFolder() async {
     if (busy) return;
     final choice = await showDialog<String>(
@@ -450,12 +604,39 @@ class _ImportScreenState extends State<ImportScreen>
           'One place for your games?',
           style: Tokens.body(size: 15, weight: FontWeight.w600),
         ),
-        content: Text(
-          'Shall ezCORE create an "ezCORE ROMs" folder on your device '
-          'and copy all the ROMs there?',
-          style: Tokens.body(size: 13, height: 1.6),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Shall ezCORE create this folder on your device and copy all '
+              'the ROMs there?',
+              style: Tokens.body(size: 13, height: 1.6),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              _romsFolderPath ?? '…',
+              key: const Key('roms-folder-path'),
+              style: Tokens.mono(size: 12, color: Tokens.text, height: 1.4),
+            ),
+            if (_romsFolderCloud != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                'This is inside $_romsFolderCloud, which syncs to the cloud. '
+                'Every import would be uploaded and a game may be read while '
+                'it is half synced. Choose another place if you can.',
+                key: const Key('roms-folder-cloud-warning'),
+                style: Tokens.body(size: 12, height: 1.5, color: Tokens.warn),
+              ),
+            ],
+          ],
         ),
         actions: [
+          TextButton(
+            key: const Key('roms-folder-change'),
+            onPressed: () => Navigator.of(ctx).pop('change'),
+            child: const Text('Change location…'),
+          ),
           TextButton(
             key: const Key('roms-folder-later'),
             onPressed: () => Navigator.of(ctx).pop('later'),
@@ -470,16 +651,43 @@ class _ImportScreenState extends State<ImportScreen>
       ),
     );
     if (!mounted || choice == null) return;
-    if (choice == 'create') {
-      final dir = await state.createEzcoreRomsFolder();
-      if (!mounted) return;
-      setState(() {
-        folderNote = 'ezCORE ROMs folder created — copies land in $dir';
-      });
-    } else {
-      await state.declineEzcoreRomsFolder();
-      if (mounted) setState(() {});
+    switch (choice) {
+      case 'create':
+        final dir = await state.createEzcoreRomsFolder();
+        if (!mounted) return;
+        setState(() {
+          folderNote = 'ezCORE ROMs folder created — copies land in $dir';
+          _romsFolderPath = dir;
+          _romsFolderCloud = AppState.cloudServiceFor(dir);
+        });
+      case 'change':
+        await _chooseRomsFolderBase();
+      default:
+        await state.declineEzcoreRomsFolder();
+        if (mounted) setState(() {});
     }
+  }
+
+  /// Resolves the folder the offer would create, for the card and the dialog.
+  Future<void> _refreshRomsFolderPath() async {
+    final planned = await state.plannedRomsFolderPath();
+    if (!mounted) return;
+    setState(() {
+      _romsFolderPath = planned;
+      _romsFolderCloud = AppState.cloudServiceFor(planned);
+    });
+  }
+
+  /// Picks a new base directory for the managed folder, then shows the offer
+  /// again with the new path.
+  Future<void> _chooseRomsFolderBase() async {
+    final pick = ImportScreen.debugPickDirectory ?? getDirectoryPath;
+    final dir = await pick();
+    if (dir == null || dir.isEmpty) return;
+    await state.chooseRomsFolderBase(dir);
+    await _refreshRomsFolderPath();
+    if (!mounted) return;
+    await _offerRomsFolder();
   }
 
   // ---------------------------------------------------------------------
@@ -549,6 +757,36 @@ class _ImportScreenState extends State<ImportScreen>
     }
   }
 
+  /// The name a row shows: the library's own title for the same game (by
+  /// content hash, or by file when the hash is not known), else the cleaned
+  /// file name, and the cartridge header only when the file name says
+  /// nothing. The same order the importer uses when it stores a title.
+  ///
+  /// The lookup maps are built once per scan ([_indexLibrary]), not walked
+  /// per row on every build: Review of a big folder draws thousands of rows.
+  String _titleOf(ImportResult r) {
+    final sha = r.game?.sha1 ?? '';
+    final byHash = sha.isEmpty ? null : _libraryByHash[sha];
+    if (byHash != null) return byHash;
+    final byPath = _libraryByPath[r.filePath];
+    if (byPath != null) return byPath;
+    return gameTitle(
+      filePath: r.filePath,
+      headerTitle: r.game?.headerTitle ?? '',
+    );
+  }
+
+  /// Fills the two title maps from the library as it is when the scan starts.
+  void _indexLibrary() {
+    _libraryByHash = {};
+    _libraryByPath = {};
+    for (final g in state.games) {
+      if (g.title.trim().isEmpty) continue;
+      if (g.sha1.isNotEmpty) _libraryByHash[g.sha1] = g.title;
+      _libraryByPath[g.filePath] = g.title;
+    }
+  }
+
   // ---------------------------------------------------------------------
   // Layout
   // ---------------------------------------------------------------------
@@ -590,7 +828,15 @@ class _ImportScreenState extends State<ImportScreen>
             }
           },
         },
-        child: LayoutBuilder(
+        child: _DropArea(
+          enabled: ImportScreen.supportsDrop,
+          // A scan already running has no room for a second one, so the
+          // ring would promise a drop that is then ignored.
+          active: _dragOver && !busy,
+          onEnter: () => setState(() => _dragOver = true),
+          onLeave: () => setState(() => _dragOver = false),
+          onDrop: _onDrop,
+          child: LayoutBuilder(
           builder: (context, c) {
             final width = c.maxWidth - rail - bodySide - rightSide;
             final headerExtent = eyebrowSize + 8 + titleSize;
@@ -627,6 +873,7 @@ class _ImportScreenState extends State<ImportScreen>
               child: content,
             );
           },
+          ),
         ),
       ),
     );
@@ -640,7 +887,7 @@ class _ImportScreenState extends State<ImportScreen>
     required bool showPills,
   }) {
     final (eyebrow, title) = switch (_step) {
-      _Step.source => ('POINT AT A FOLDER', 'Add games'),
+      _Step.source => ('FOLDERS, FILES OR A DRIVE', 'Add games'),
       _Step.scan => ('MATCHING BY CONTENTS', 'Looking for games…'),
       _Step.review => (
         'NOTHING CHANGES UNTIL YOU SAY',
@@ -650,6 +897,14 @@ class _ImportScreenState extends State<ImportScreen>
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        Padding(
+          padding: EdgeInsets.only(top: phone ? 2 : 8, right: phone ? 12 : 18),
+          child: _BackButton(
+            key: const Key('import-back'),
+            onTap: _back,
+            phone: phone,
+          ),
+        ),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -694,6 +949,16 @@ class _ImportScreenState extends State<ImportScreen>
     );
   }
 
+  /// Leaves the flow. During a scan the first press stops it (nothing has
+  /// been added yet), otherwise it pops the route.
+  void _back() {
+    if (_step == _Step.scan) {
+      _stopScan();
+    } else {
+      Navigator.of(context).maybePop();
+    }
+  }
+
   void _selectStep(_Step step) {
     if (step == _step) return;
     switch (step) {
@@ -728,20 +993,44 @@ class _ImportScreenState extends State<ImportScreen>
           title: hasWatched ? _watchedTitle : 'Create an ezCORE ROMs folder',
           description: hasWatched
               ? _watchedDescription
-              : 'One place for your games on this device',
+              : (_romsFolderPath ?? 'One place for your games on this device'),
           focused: _focusedSource == 0,
           onFocus: () => setState(() => _focusedSource = 0),
           phone: phone,
           onTap: busy ? null : (hasWatched ? _scanWatched : _offerRomsFolder),
+        ),
+        if (!hasWatched && _romsFolderCloud != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            '$_romsFolderCloud syncs this folder to the cloud. Choose another '
+            'location in the offer if you can.',
+            key: const Key('import-roms-folder-cloud-note'),
+            style: Tokens.body(size: 12, height: 1.5, color: Tokens.warn),
+          ),
+        ],
+        const SizedBox(height: 12),
+        _SourceCard(
+          key: const Key('import-source-files'),
+          icon: Symbols.uploadFile,
+          title: 'Add files…',
+          description: Platform.isIOS || Platform.isAndroid
+              ? 'Pick game files from this device'
+              : 'Pick one or several game files',
+          focused: _focusedSource == 1,
+          onFocus: () => setState(() => _focusedSource = 1),
+          phone: phone,
+          onTap: busy ? null : browse,
         ),
         const SizedBox(height: 12),
         _SourceCard(
           key: const Key('import-source-folder'),
           icon: Symbols.createNewFolder,
           title: 'Choose another folder…',
-          description: 'Browse this device with your controller',
-          focused: _focusedSource == 1,
-          onFocus: () => setState(() => _focusedSource = 1),
+          description: InputMode.shared.padConnected
+              ? 'Browse this device with your controller'
+              : 'Browse this device for a games folder',
+          focused: _focusedSource == 2,
+          onFocus: () => setState(() => _focusedSource = 2),
           phone: phone,
           onTap: busy ? null : _pickFolder,
         ),
@@ -751,10 +1040,11 @@ class _ImportScreenState extends State<ImportScreen>
           icon: Symbols.usb,
           title: 'Removable drive',
           description: _driveDescription,
-          focused: _focusedSource == 2,
-          onFocus: () => setState(() => _focusedSource = 2),
+          focused: _focusedSource == 3,
+          onFocus: () => setState(() => _focusedSource = 3),
           phone: phone,
-          onTap: busy ? null : _pickRemovable,
+          onTap: busy || widget.driveRoots().isEmpty ? null : _pickRemovable,
+          enabled: widget.driveRoots().isNotEmpty,
         ),
       ],
     );
@@ -793,6 +1083,26 @@ class _ImportScreenState extends State<ImportScreen>
           Text(
             error!,
             style: Tokens.body(size: 14, color: Tokens.dangerText),
+          ),
+        ],
+        if (_emptyScan && error == null) ...[
+          const SizedBox(height: 18),
+          Text(
+            'No games found in this folder.',
+            key: const Key('import-empty-scan'),
+            style: Tokens.body(size: 14, color: Tokens.muted),
+          ),
+          const SizedBox(height: 12),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 320),
+            child: _OrbitAction(
+              key: const Key('import-empty-choose-another'),
+              label: 'Choose another folder',
+              primary: false,
+              compact: phone,
+              enabled: !busy,
+              onTap: _pickFolder,
+            ),
           ),
         ],
         if (folderNote != null) ...[
@@ -859,7 +1169,7 @@ class _ImportScreenState extends State<ImportScreen>
       builder: (context, _) {
         final pct =
             _fixturePct ?? (_progress.isCompleted ? 1.0 : _progress.value * 0.96);
-        final done = _pending;
+        final done = _live;
         final found = done
             .where((r) => _kindOf(r) != _FileKind.notGame)
             .length;
@@ -1016,6 +1326,7 @@ class _ImportScreenState extends State<ImportScreen>
       kindOf: _kindOf,
       systemOf: _systemOf,
       sizeOf: _sizeOf,
+      titleOf: _titleOf,
       phone: phone,
     );
     final summary = _ReviewSummary(
@@ -1047,26 +1358,30 @@ class _ImportScreenState extends State<ImportScreen>
     // the right edge of the same content width. The list keeps 24 px clear
     // of the summary; a narrower window falls back to the stacked layout
     // above instead of squeezing the list under the panel.
+    //
+    // A Row, not a Stack: the summary is usually taller than the rows (one
+    // game, four actions), and a Stack does not hit-test a child that hangs
+    // outside its box, so its buttons would paint but not press.
     final listWidth = math.min(820.0, width - 464);
-    return SizedBox(
-      height: math.max(92.0, _reviewable.length * 92.0),
-      child: Stack(
-        children: [
-          Positioned(
-            left: 0,
-            top: 0,
-            width: listWidth,
-            child: KeyedSubtree(key: const Key('import-review-list'), child: list),
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: listWidth,
+          child: KeyedSubtree(key: const Key('import-review-list'), child: list),
+        ),
+        const SizedBox(width: 24),
+        Expanded(
+          child: Align(
+            alignment: Alignment.topRight,
+            child: SizedBox(
+              width: 440,
+              child: KeyedSubtree(
+                  key: const Key('import-review-summary'), child: summary),
+            ),
           ),
-          Positioned(
-            right: 0,
-            top: 0,
-            width: 440,
-            child: KeyedSubtree(
-                key: const Key('import-review-summary'), child: summary),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -1074,6 +1389,135 @@ class _ImportScreenState extends State<ImportScreen>
 // ---------------------------------------------------------------------------
 // Header pieces
 // ---------------------------------------------------------------------------
+
+/// The window-wide drop target: a file or folder dragged anywhere over the
+/// page is accepted, and a soft ring says so while the drag is over it.
+///
+/// On a platform without a drop channel ([enabled] false) it is a plain
+/// pass-through, so phones behave exactly as before.
+class _DropArea extends StatelessWidget {
+  const _DropArea({
+    required this.enabled,
+    required this.active,
+    required this.onEnter,
+    required this.onLeave,
+    required this.onDrop,
+    required this.child,
+  });
+
+  final bool enabled;
+  final bool active;
+  final VoidCallback onEnter;
+  final VoidCallback onLeave;
+  final Future<void> Function(DropDoneDetails) onDrop;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!enabled) return child;
+    return DropTarget(
+      onDragEntered: (_) => onEnter(),
+      onDragExited: (_) => onLeave(),
+      onDragDone: onDrop,
+      child: Stack(
+        children: [
+          Positioned.fill(child: child),
+          if (active)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Container(
+                  key: const Key('import-drop-overlay'),
+                  margin: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Tokens.accent.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: Tokens.accent, width: 2),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    'Drop games or a folder to add them',
+                    style: Tokens.body(
+                      size: 15,
+                      weight: FontWeight.w600,
+                      color: Tokens.text,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The flow's way back: one round secondary control that a pointer, a finger,
+/// a keyboard (focus + Enter) and a pad (ActivateIntent) all reach.
+class _BackButton extends StatefulWidget {
+  const _BackButton({super.key, required this.onTap, this.phone = false});
+
+  final VoidCallback onTap;
+  final bool phone;
+
+  @override
+  State<_BackButton> createState() => _BackButtonState();
+}
+
+class _BackButtonState extends State<_BackButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    // The drawn circle keeps its design size; the target around it is the
+    // 48 x 48 minimum every input (finger, mouse, pad) needs to hit it.
+    final size = widget.phone ? 40.0 : 44.0;
+    return Semantics(
+      button: true,
+      label: 'Back',
+      child: Tooltip(
+        message: 'Back',
+        child: FocusableActionDetector(
+          mouseCursor: SystemMouseCursors.click,
+          onShowHoverHighlight: (v) => setState(() => _hover = v),
+          actions: {
+            ActivateIntent: CallbackAction<ActivateIntent>(
+              onInvoke: (_) {
+                widget.onTap();
+                return null;
+              },
+            ),
+          },
+          child: GestureDetector(
+            onTap: widget.onTap,
+            behavior: HitTestBehavior.opaque,
+            child: SizedBox(
+              width: 48,
+              height: 48,
+              child: Center(
+                child: AnimatedContainer(
+                  duration: Tokens.fastDur,
+                  curve: Tokens.ease,
+                  width: size,
+                  height: size,
+                  decoration: Tokens.secondaryButton(
+                    state:
+                        _hover ? OrbitButtonState.hover : OrbitButtonState.rest,
+                    radius: Tokens.radiusPill,
+                  ),
+                  child: Icon(
+                    Symbols.arrowBack,
+                    size: size * 0.45,
+                    color: Tokens.text,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class _StepPills extends StatelessWidget {
   const _StepPills({required this.step, required this.onSelect});
@@ -1185,6 +1629,7 @@ class _SourceCard extends StatefulWidget {
     required this.focused,
     required this.onFocus,
     this.phone = false,
+    this.enabled = true,
   });
 
   final IconData icon;
@@ -1195,34 +1640,53 @@ class _SourceCard extends StatefulWidget {
   final VoidCallback onFocus;
   final bool phone;
 
+  /// A card whose source is not there (no removable drive connected) takes no
+  /// focus and shows no halo; its description says why.
+  final bool enabled;
+
   @override
   State<_SourceCard> createState() => _SourceCardState();
 }
 
 class _SourceCardState extends State<_SourceCard> {
+  final FocusNode _node = FocusNode(debugLabel: 'import source card');
   bool _focus = false;
-  bool _hover = false;
+
+  @override
+  void dispose() {
+    _node.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final active = widget.focused || _focus || _hover;
-    final height = widget.phone ? 84.0 : 92.0;
+    final enabled = widget.enabled;
+    // One focus owner: hover requests the focus instead of painting a
+    // second highlight beside it.
+    final active = enabled && _focus;
+    // A floor, not a fixed height: a small phone with large text needs the
+    // card to grow so its title and description wrap instead of being cut.
+    final minHeight = widget.phone ? 84.0 : 92.0;
     final tile = widget.phone ? 46.0 : 52.0;
     return Semantics(
       button: true,
+      enabled: enabled,
       label: widget.title,
       hint: widget.description,
       child: FocusableActionDetector(
-        autofocus: widget.focused,
-        onShowFocusHighlight: (v) {
+        focusNode: _node,
+        enabled: enabled,
+        autofocus: widget.focused && enabled,
+        onFocusChange: (v) {
           setState(() => _focus = v);
           if (v) widget.onFocus();
         },
         onShowHoverHighlight: (v) {
-          setState(() => _hover = v);
-          if (v) widget.onFocus();
+          if (v && enabled) _node.requestFocus();
         },
-        mouseCursor: SystemMouseCursors.click,
+        mouseCursor: enabled
+            ? SystemMouseCursors.click
+            : SystemMouseCursors.basic,
         actions: {
           ActivateIntent: CallbackAction<ActivateIntent>(
             onInvoke: (_) {
@@ -1237,9 +1701,12 @@ class _SourceCardState extends State<_SourceCard> {
           child: AnimatedContainer(
             duration: Tokens.fastDur,
             curve: Tokens.ease,
-            height: height,
+            constraints: BoxConstraints(minHeight: minHeight),
             transform: Matrix4.translationValues(active ? 6 : 0, 0, 0),
-            padding: EdgeInsets.symmetric(horizontal: widget.phone ? 18 : 24),
+            padding: EdgeInsets.symmetric(
+              horizontal: widget.phone ? 18 : 24,
+              vertical: widget.phone ? 14 : 16,
+            ),
             decoration: BoxDecoration(
               // Opaque surfaces: the focus halo is painted as a shadow behind
               // the card, and Flutter (unlike CSS) does not clip an outer
@@ -1257,59 +1724,58 @@ class _SourceCardState extends State<_SourceCard> {
               ),
               boxShadow: active ? Tokens.halo : null,
             ),
-            child: Row(
-              children: [
-                Container(
-                  width: tile,
-                  height: tile,
-                  decoration: BoxDecoration(
-                    color: const Color(0x1F007BFF),
-                    borderRadius: BorderRadius.circular(14),
+            child: Opacity(
+              opacity: enabled ? 1 : 0.5,
+              child: Row(
+                children: [
+                  Container(
+                    width: tile,
+                    height: tile,
+                    decoration: BoxDecoration(
+                      color: const Color(0x1F007BFF),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Icon(
+                      widget.icon,
+                      size: widget.phone ? 24 : 28,
+                      color: Tokens.iconBlue,
+                    ),
                   ),
-                  child: Icon(
-                    widget.icon,
-                    size: widget.phone ? 24 : 28,
-                    color: Tokens.iconBlue,
-                  ),
-                ),
-                SizedBox(width: widget.phone ? 14 : 20),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        widget.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Tokens.body(
-                          size: widget.phone ? 16 : 18,
-                          weight: FontWeight.w700,
-                          color: Colors.white,
-                          height: 1,
+                  SizedBox(width: widget.phone ? 14 : 20),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.title,
+                          style: Tokens.body(
+                            size: widget.phone ? 16 : 18,
+                            weight: FontWeight.w700,
+                            color: Colors.white,
+                            height: 1.2,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 7),
-                      Text(
-                        widget.description,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Tokens.body(
-                          size: widget.phone ? 13 : 14,
-                          color: Tokens.muted,
-                          height: 1,
+                        const SizedBox(height: 7),
+                        Text(
+                          widget.description,
+                          style: Tokens.body(
+                            size: widget.phone ? 13 : 14,
+                            color: Tokens.muted,
+                            height: 1.2,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                const SizedBox(width: 12),
-                const Icon(
-                  Symbols.chevronRight,
-                  size: 24,
-                  color: Tokens.muted,
-                ),
-              ],
+                  const SizedBox(width: 12),
+                  Icon(
+                    Symbols.chevronRight,
+                    size: 24,
+                    color: enabled ? Tokens.muted : Tokens.separator,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -1722,6 +2188,7 @@ class _ReviewList extends StatelessWidget {
     required this.kindOf,
     required this.systemOf,
     required this.sizeOf,
+    required this.titleOf,
     required this.phone,
   });
 
@@ -1729,6 +2196,7 @@ class _ReviewList extends StatelessWidget {
   final _FileKind Function(ImportResult) kindOf;
   final String Function(ImportResult) systemOf;
   final int Function(ImportResult) sizeOf;
+  final String Function(ImportResult) titleOf;
   final bool phone;
 
   @override
@@ -1747,6 +2215,7 @@ class _ReviewList extends StatelessWidget {
               _ReviewRow(
                 result: results[i],
                 kind: kindOf(results[i]),
+                title: titleOf(results[i]),
                 system: systemOf(results[i]),
                 bytes: sizeOf(results[i]),
                 phone: phone,
@@ -1763,6 +2232,7 @@ class _ReviewRow extends StatelessWidget {
   const _ReviewRow({
     required this.result,
     required this.kind,
+    required this.title,
     required this.system,
     required this.bytes,
     required this.phone,
@@ -1771,6 +2241,7 @@ class _ReviewRow extends StatelessWidget {
 
   final ImportResult result;
   final _FileKind kind;
+  final String title;
   final String system;
   final int bytes;
   final bool phone;
@@ -1778,9 +2249,6 @@ class _ReviewRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final title = kind == _FileKind.noCore || kind == _FileKind.notGame
-        ? _fileName(result.filePath)
-        : _prettyName(result.filePath);
     final subtitle = switch (kind) {
       _FileKind.ready => '${systemLabel(system)} · ${_size(bytes)}',
       _FileKind.duplicate =>
@@ -2292,31 +2760,6 @@ class _SmallAction extends StatelessWidget {
 // ---------------------------------------------------------------------------
 // Small formatting helpers
 // ---------------------------------------------------------------------------
-
-/// "ember-circuit.gba" -> "Ember Circuit" for the review row.
-String _prettyName(String filePath) {
-  final name = filePath.split(RegExp(r'[\\/]')).last;
-  final dot = name.lastIndexOf('.');
-  var stem = dot > 0 ? name.substring(0, dot) : name;
-  // A region or revision tag is metadata, not part of the title.
-  stem = stem.replaceAll(
-    RegExp(r'\s*\((usa|europe|japan|world|rev [^)]*)\)',
-        caseSensitive: false),
-    '',
-  );
-  final words = stem
-      .replaceAll(RegExp(r'[_-]+'), ' ')
-      .split(' ')
-      .where((w) => w.isNotEmpty);
-  return words
-      .map((w) => w.length == 1
-          ? w.toUpperCase()
-          : '${w[0].toUpperCase()}${w.substring(1)}')
-      .join(' ');
-}
-
-/// The raw file name, for rows whose content is not a game.
-String _fileName(String filePath) => filePath.split(RegExp(r'[\\/]')).last;
 
 String _size(int bytes) {
   if (bytes <= 0) return 'unknown size';

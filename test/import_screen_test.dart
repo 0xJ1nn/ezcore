@@ -68,7 +68,7 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 100));
     }
-    expect(find.text('Fixture'), findsOneWidget);
+    expect(find.text('Fixture'), findsWidgets);
     expect(find.text('Ready'), findsOneWidget);
     await tester.tap(find.text('Add 1 game'));
     for (var i = 0; i < 250; i++) {
@@ -80,7 +80,7 @@ void main() {
     }
     await tester.pumpAndSettle();
     expect(find.byType(ImportScreen), findsNothing);
-    expect(find.text('fixture.gba'), findsWidgets);
+    expect(find.text('Fixture'), findsWidgets);
     expect(
       state.games.single.filePath,
       File('${folder.path}/fixture.gba'.replaceAll('/', Platform.pathSeparator))

@@ -163,6 +163,53 @@ void main() {
       expect(File(first.single).readAsStringSync(), 'AAAA');
       expect(File(second.single).readAsStringSync(), 'BBBB');
     });
+
+    test('the folder can be put under another directory', () async {
+      final state = makeState();
+      final elsewhere = makeSrcDir('ezcore_elsewhere');
+
+      // Before the player agrees, the planned path is shown but nothing is
+      // created.
+      final planned = await state.plannedRomsFolderPath();
+      expect(planned, inFolder(docsRoot.path, 'ezCORE ROMs'));
+      expect(Directory(planned).existsSync(), isFalse);
+
+      await state.chooseRomsFolderBase(elsewhere.path);
+      final dir = await state.createEzcoreRomsFolder();
+      expect(dir, inFolder(elsewhere.path, 'ezCORE ROMs'));
+      expect(Directory(dir).existsSync(), isTrue);
+      expect(state.ezcoreRomsFolder, dir);
+    });
+
+    test('a cloud-synced location is named, a plain one is not', () {
+      String p(List<String> parts) => parts.join(Platform.pathSeparator);
+      expect(
+        AppState.cloudServiceFor(p(['/home', 'player', 'OneDrive', 'ezCORE ROMs'])),
+        'OneDrive',
+      );
+      expect(
+        AppState.cloudServiceFor(
+          p(['/Users', 'player', 'Dropbox', 'ezCORE ROMs']),
+        ),
+        'Dropbox',
+      );
+      expect(
+        AppState.cloudServiceFor(
+          p(['/Users', 'player', 'Google Drive', 'ezCORE ROMs']),
+        ),
+        'Google Drive',
+      );
+      expect(
+        AppState.cloudServiceFor(
+          p(['/Users', 'player', 'Library', 'Mobile Documents', 'ezCORE ROMs']),
+        ),
+        'iCloud Drive',
+      );
+      expect(
+        AppState.cloudServiceFor(p(['/home', 'player', 'Documents', 'ezCORE ROMs'])),
+        isNull,
+      );
+    });
   });
 
   group('inline offer on the Source step', () {
@@ -177,8 +224,9 @@ void main() {
       // No dialog on open (the design has none).
       expect(find.byKey(const Key('roms-folder-create')), findsNothing);
       expect(find.text('Create an ezCORE ROMs folder'), findsOneWidget);
+      // The card names the folder's full path before anything is created.
       expect(
-        find.text('One place for your games on this device'),
+        find.text(inFolder(docsRoot.path, 'ezCORE ROMs')),
         findsOneWidget,
       );
 

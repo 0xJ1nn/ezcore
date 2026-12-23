@@ -6,7 +6,7 @@ import 'dart:io';
 /// recognized, or a rejection reason when the file is not playable ROM
 /// content for any bundled core.
 class RomIdentity {
-  const RomIdentity({this.system, this.rejectReason});
+  const RomIdentity({this.system, this.rejectReason, this.headerTitle = ''});
 
   /// Catalog system id detected from content (e.g. `gb`, `wii`,
   /// `atari2600`), or null when the content is valid but its system can't
@@ -15,6 +15,10 @@ class RomIdentity {
 
   /// Set when the file must not import; the string is user-facing.
   final String? rejectReason;
+
+  /// The title the file's own header carries, when the format has one.
+  /// Empty when the format has no header title or it holds nothing usable.
+  final String headerTitle;
 
   bool get rejected => rejectReason != null;
 }
@@ -494,7 +498,7 @@ class RomValidator {
             !_looksLikeArmHomebrew(bytes)) {
           return invalid;
         }
-        return const RomIdentity(system: 'gba');
+        return RomIdentity(system: 'gba', headerTitle: _gbaTitle(bytes));
 
       case 'iso':
         // Distinguish the disc systems when a disc magic is present; a
@@ -888,6 +892,32 @@ class RomValidator {
 
   /// DOL executable magic.
   static const _dolMagic = [0x00, 0xD0, 0x0D, 0xFE];
+
+  /// The game's own title from a GBA cartridge header (12 bytes at 0xA0,
+  /// zero- or padding-terminated). Empty when the header carries none.
+  ///
+  /// Only the bytes are read, never a filename: the header is what the
+  /// cartridge itself says the game is called.
+  static String _gbaTitle(List<int> bytes) {
+    const offset = 0xA0;
+    const length = 12;
+    if (bytes.length < offset + length) return '';
+    // The field is a fixed 12 bytes, padded with zeros or garbage after the
+    // title: take the printable run at its start.
+    final used = <int>[];
+    for (final b in bytes.sublist(offset, offset + length)) {
+      if (b < 0x20 || b > 0x7E) break;
+      used.add(b);
+    }
+    final text = String.fromCharCodes(used).trim();
+    // A header title is printable text; anything else is padding or a
+    // placeholder, and a guess would be worse than the file name.
+    if (text.isEmpty ||
+        !RegExp(r"^[A-Za-z0-9 .,!?:'\-&()/+]+$").hasMatch(text)) {
+      return '';
+    }
+    return text;
+  }
 
   /// Returns `true` if [bytes] look like a text file (ASCII/UTF-8).
   ///
