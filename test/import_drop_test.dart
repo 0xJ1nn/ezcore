@@ -133,6 +133,17 @@ void main() {
     expect(find.text('Ember Circuit'), findsOneWidget);
     expect(find.text('Add 2 games'), findsOneWidget);
 
+    // Dropped once more, the same file is not listed or added a second time.
+    await drop(tester, [other.path]);
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('Ember Circuit'), findsOneWidget);
+    expect(find.text('Add 2 games'), findsOneWidget);
+
     await tester.pumpWidget(const SizedBox());
     state.dispose();
     await tester.runAsync(() async {

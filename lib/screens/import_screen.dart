@@ -277,7 +277,13 @@ class _ImportScreenState extends State<ImportScreen>
     if (!mounted || generation != _generation) return;
     setState(() {
       busy = false;
-      results = [...results, ...scanned];
+      // A file already on the list is not listed, or added, twice.
+      final listed = {for (final r in results) r.filePath};
+      results = [
+        ...results,
+        for (final r in scanned)
+          if (listed.add(r.filePath)) r,
+      ];
     });
   }
 

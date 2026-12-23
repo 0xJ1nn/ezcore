@@ -24,6 +24,8 @@ void main() {
 
     test('a name in all capitals gets new capitals, Roman numerals stay', () {
       expect(cleanFileName('LANTERNS OF VELL II.md'), 'Lanterns of Vell II');
+      // The space inside a tag does not make the name a written one.
+      expect(cleanFileName('VELL_III_(Side B).fds'), 'Vell III (Side B)');
       for (var n = 2; n <= 20; n++) {
         final roman = _roman(n);
         expect(cleanFileName('VELL $roman.nes'), 'Vell $roman');

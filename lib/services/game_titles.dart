@@ -156,7 +156,8 @@ String _moveArticle(String name) {
 /// front, and the capitals are decided by [_capitals].
 String cleanFileName(String filePath) {
   final stem = _stem(filePath);
-  final written = _isWritten(stem);
+  // A space inside or beside a tag says nothing about the name itself.
+  final written = _isWritten(stem.replaceAll(_tag, '').trim());
   final parts = <String>[];
   var rest = stem.replaceAllMapped(_tag, (m) {
     if (_partTag.hasMatch(m.group(0)!)) parts.add(m.group(0)!);
