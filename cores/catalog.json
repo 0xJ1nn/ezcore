@@ -140,6 +140,15 @@
       "relationship": "independent build of upstream source; not affiliated with, endorsed by, or supported by the upstream project",
       "upstream_license": "GPL-2.0-or-later"
     },
+    "system_files": [
+      {
+        "md5": "38179df8f4ac870017db21ebcbf53114",
+        "note": "CD titles only. HuCard games start without it.",
+        "path": "syscard3.pce",
+        "required": false,
+        "system": "pcecd"
+      }
+    ],
     "systems": [
       "pce",
       "tg16",
@@ -177,11 +186,11 @@
       "linux-x64": "0407302467a879e79d06fb023ad98b165181b022622ba6c663171df0d5786c51"
     },
     "bios_files": [
-      "dc_boot.bin",
-      "dc_flash.bin"
+      "dc/dc_boot.bin",
+      "dc/dc_flash.bin"
     ],
-    "bios_notes": "User-supplied; presence-gated at boot.",
-    "bios_required": true,
+    "bios_notes": "Optional. The core reads dc/dc_boot.bin and dc/dc_flash.bin from the system folder and falls back to its built-in HLE BIOS when the boot ROM is absent (emulator.cpp:616-618, nvmem.cpp:304). NAOMI arcade sets need their MAME BIOS archive.",
+    "bios_required": false,
     "cheat_families": [
       "dc_codebreaker"
     ],
@@ -229,6 +238,27 @@
         "dir": "dc",
         "file": "vmu_save_A1.bin",
         "to": "%s.A1.bin"
+      }
+    ],
+    "system_files": [
+      {
+        "md5": "e10c53c2f8b90bab96ead2d368858623",
+        "note": "Dreamcast boot ROM. Without it the core uses its built-in HLE BIOS.",
+        "path": "dc/dc_boot.bin",
+        "required": false,
+        "system": "dc"
+      },
+      {
+        "note": "Dreamcast flash memory; the core creates one when it is missing (nvmem.cpp:266-268).",
+        "path": "dc/dc_flash.bin",
+        "required": false,
+        "system": "dc"
+      },
+      {
+        "note": "NAOMI BIOS set from MAME. NAOMI games need it; its contents cannot be checked.",
+        "path": "naomi.zip",
+        "required": false,
+        "system": "naomi"
       }
     ],
     "systems": [
@@ -284,6 +314,26 @@
       "relationship": "independent build of upstream source; not affiliated with, endorsed by, or supported by the upstream project",
       "upstream_license": "GPL-3.0"
     },
+    "system_files": [
+      {
+        "md5": "df692a80a5b1bc90728bc3dfc76cd948",
+        "path": "bios7.bin",
+        "required": false,
+        "system": "nds"
+      },
+      {
+        "md5": "a392174eb3e572fed6447e956bde4b25",
+        "path": "bios9.bin",
+        "required": false,
+        "system": "nds"
+      },
+      {
+        "note": "Without it the core generates a default firmware image.",
+        "path": "firmware.bin",
+        "required": false,
+        "system": "nds"
+      }
+    ],
     "systems": [
       "nds"
     ],
@@ -390,6 +440,29 @@
       "relationship": "independent build of upstream source; not affiliated with, endorsed by, or supported by the upstream project",
       "upstream_license": "GPL-3.0"
     },
+    "system_files": [
+      {
+        "md5": "8dd7d5296a650fac7319bce665a6a53c",
+        "note": "Japanese console. Optional: OpenBIOS works without it.",
+        "path": "scph5500.bin",
+        "required": false,
+        "system": "psx"
+      },
+      {
+        "md5": "490f666e1afb15b7362b406ed1cea246",
+        "note": "North American console. Optional: OpenBIOS works without it.",
+        "path": "scph5501.bin",
+        "required": false,
+        "system": "psx"
+      },
+      {
+        "md5": "32736f17079d0b2b7024407c39bd3050",
+        "note": "European console. Optional: OpenBIOS works without it.",
+        "path": "scph5502.bin",
+        "required": false,
+        "system": "psx"
+      }
+    ],
     "systems": [
       "psx"
     ],
@@ -579,6 +652,15 @@
       "relationship": "independent build of upstream source; not affiliated with, endorsed by, or supported by the upstream project",
       "upstream_license": "GPL-3.0-or-later"
     },
+    "system_files": [
+      {
+        "folder": true,
+        "note": "A folder holding your PS2 BIOS dump. The core accepts several file names inside it, so the app checks that the folder holds a file, not its name.",
+        "path": "pcsx2/bios",
+        "required": true,
+        "system": "ps2"
+      }
+    ],
     "systems": [
       "ps2"
     ],
@@ -631,6 +713,15 @@
       "relationship": "independent build of upstream source; not affiliated with, endorsed by, or supported by the upstream project",
       "upstream_license": "GPL-3.0"
     },
+    "system_files": [
+      {
+        "md5": "ca30b50f880eb660a320674ed365ef7a",
+        "note": "Famicom Disk System titles only.",
+        "path": "disksys.rom",
+        "required": false,
+        "system": "fds"
+      }
+    ],
     "systems": [
       "nes",
       "fds"
@@ -834,9 +925,11 @@
       "linux-x64": "932183e20d222d914850fa3c081dcd34c6d2acbde4a418a3dc1455545646c81e"
     },
     "bios_files": [
-      "IPL.bin"
+      "dolphin-emu/Sys/GC/USA/IPL.bin",
+      "dolphin-emu/Sys/GC/EUR/IPL.bin",
+      "dolphin-emu/Sys/GC/JAP/IPL.bin"
     ],
-    "bios_notes": "Optional \u2014 HLE default. User-supplied only.",
+    "bios_notes": "Optional. The IPL is read per disc region from dolphin-emu/Sys/GC/<region>/IPL.bin; without it the core boots with its HLE IPL. User-supplied only.",
     "bios_required": false,
     "cheat_families": [
       "gc_gecko"
@@ -880,6 +973,26 @@
     },
     "system_data": [
       "dolphin-emu"
+    ],
+    "system_files": [
+      {
+        "note": "GameCube IPL, North American games. The core skips it when absent (BootManager.cpp:217-232).",
+        "path": "dolphin-emu/Sys/GC/USA/IPL.bin",
+        "required": false,
+        "system": "gc"
+      },
+      {
+        "note": "GameCube IPL, European games. The core skips it when absent (BootManager.cpp:217-232).",
+        "path": "dolphin-emu/Sys/GC/EUR/IPL.bin",
+        "required": false,
+        "system": "gc"
+      },
+      {
+        "note": "GameCube IPL, Japanese games. The core skips it when absent (BootManager.cpp:217-232).",
+        "path": "dolphin-emu/Sys/GC/JAP/IPL.bin",
+        "required": false,
+        "system": "gc"
+      }
     ],
     "systems": [
       "gc",
@@ -1060,6 +1173,24 @@
       "relationship": "independent build of upstream source; not affiliated with, endorsed by, or supported by the upstream project",
       "upstream_license": "GPL-2.0-or-later"
     },
+    "system_files": [
+      {
+        "group": "saturn-bios",
+        "md5": "85ec9ca47d8f6807718151cbcca8b964",
+        "note": "Japanese Saturn BIOS.",
+        "path": "sega_101.bin",
+        "required": true,
+        "system": "saturn"
+      },
+      {
+        "group": "saturn-bios",
+        "md5": "3240872c70984b6cbfda1586cab68dbe",
+        "note": "North American and European Saturn BIOS.",
+        "path": "mpr-17933.bin",
+        "required": true,
+        "system": "saturn"
+      }
+    ],
     "systems": [
       "saturn"
     ],

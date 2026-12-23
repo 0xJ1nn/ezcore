@@ -48,5 +48,25 @@
     "built_from": "https://github.com/libretro/melonDS",
     "upstream_license": "GPL-3.0",
     "relationship": "independent build of upstream source; not affiliated with, endorsed by, or supported by the upstream project"
-  }
+  },
+  "system_files": [
+    {
+      "path": "bios7.bin",
+      "system": "nds",
+      "required": false,
+      "md5": "df692a80a5b1bc90728bc3dfc76cd948"
+    },
+    {
+      "path": "bios9.bin",
+      "system": "nds",
+      "required": false,
+      "md5": "a392174eb3e572fed6447e956bde4b25"
+    },
+    {
+      "path": "firmware.bin",
+      "system": "nds",
+      "required": false,
+      "note": "Without it the core generates a default firmware image."
+    }
+  ]
 }

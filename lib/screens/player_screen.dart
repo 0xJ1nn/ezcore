@@ -370,7 +370,13 @@ class _PlayerScreenState extends State<PlayerScreen>
       }
       final bios = await BiosCheck().check(manifest);
       if (!bios.satisfied) {
-        throw StateError(bios.guidance);
+        final first = bios.missingRequired.firstOrNull ?? bios.missing.firstOrNull;
+        throw StateError(
+          first == null
+              ? bios.guidance
+              : 'Missing BIOS for ${manifest.id}: ${first.file.path}. '
+                    'Add it from the BIOS screen, then try again.',
+        );
       }
       final root =
           widget.state.settings['coreDirectory'] as String? ??

@@ -22,11 +22,11 @@ CoreManifest _manifest({bool needBios = true, List<String> files = const ['sys.p
 
 void main() {
   test('reports missing files with guidance', () async {
-    final check = BiosCheck(fileExists: (_) => false, dirHasFiles: (_) => false);
+    final check = BiosCheck(fileExists: (_) => false, listDir: (_) => const []);
     final report = await check.check(_manifest());
     expect(report.required, isTrue);
     expect(report.satisfied, isFalse);
-    expect(report.missing, ['sys.pce', 'rom.bin']);
+    expect(report.missing.map((f) => f.file.path), ['sys.pce', 'rom.bin']);
     expect(report.guidance, contains('sys.pce'));
     expect(report.guidance, contains('system'));
   });
@@ -34,15 +34,16 @@ void main() {
   test('partial presence splits present and missing', () async {
     final check = BiosCheck(
       fileExists: (p) => p.endsWith('sys.pce'),
-      dirHasFiles: (_) => false,
+      readFile: (p) async => [1, 2, 3],
+      listDir: (_) => const [],
     );
     final report = await check.check(_manifest());
-    expect(report.present, ['sys.pce']);
-    expect(report.missing, ['rom.bin']);
+    expect(report.files.first.status, SystemFileStatus.found);
+    expect(report.missing.map((f) => f.file.path), ['rom.bin']);
   });
 
   test('cores without bios requirements always satisfy', () async {
-    final check = BiosCheck(fileExists: (_) => false, dirHasFiles: (_) => false);
+    final check = BiosCheck(fileExists: (_) => false, listDir: (_) => const []);
     final report = await check.check(_manifest(needBios: false, files: const []));
     expect(report.satisfied, isTrue);
     expect(report.guidance, isEmpty);
@@ -52,18 +53,19 @@ void main() {
       () async {
     final check = BiosCheck(
       fileExists: (_) => false,
-      dirHasFiles: (p) => p.endsWith('pcsx2/bios'),
+      readFile: (p) async => [1, 2, 3],
+      listDir: (p) => p.endsWith('pcsx2/bios') ? ['/system/pcsx2/bios/bios.bin'] : const [],
     );
     final report = await check.check(_manifest(files: const ['pcsx2/bios']));
     expect(report.satisfied, isTrue);
-    expect(report.present, ['pcsx2/bios']);
+    expect(report.files.single.status, SystemFileStatus.found);
   });
 
   test('empty BIOS directory reports the full expected path', () async {
-    final check = BiosCheck(fileExists: (_) => false, dirHasFiles: (_) => false);
+    final check = BiosCheck(fileExists: (_) => false, listDir: (_) => const []);
     final report = await check.check(_manifest(files: const ['pcsx2/bios']));
     expect(report.satisfied, isFalse);
-    expect(report.missing, ['pcsx2/bios']);
+    expect(report.missing.single.file.path, 'pcsx2/bios');
     expect(report.guidance, contains('system/pcsx2/bios'));
   });
 }
