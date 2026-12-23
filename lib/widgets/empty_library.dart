@@ -263,12 +263,12 @@ class _ActionButton extends StatelessWidget {
       semanticHint: primary ? 'Add the games you own' : null,
       lift: 1.02,
       child: Container(
-        height: height,
+        constraints: BoxConstraints(minHeight: height),
         padding: const EdgeInsets.fromLTRB(
           Tokens.ctaPadLeft,
-          0,
+          8,
           Tokens.ctaPadRight,
-          0,
+          8,
         ),
         alignment: Alignment.center,
         decoration: primary ? Tokens.primaryButton() : Tokens.secondaryButton(),
@@ -283,15 +283,19 @@ class _ActionButton extends StatelessWidget {
             ),
             const SizedBox(width: Tokens.dockGap),
             // LookTile owns the spoken label; exclude the visible Text so the
-            // merged node announces "Add games" once, not twice.
-            ExcludeSemantics(
-              child: Text(
-                label,
-                style: Tokens.body(
-                  size: fontSize,
-                  weight: FontWeight.w700,
-                  color: primary ? Colors.white : Tokens.text,
-                  height: null,
+            // merged node announces "Add games" once, not twice. The label
+            // wraps at a large text size instead of overflowing the button.
+            Flexible(
+              child: ExcludeSemantics(
+                child: Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  style: Tokens.body(
+                    size: fontSize,
+                    weight: FontWeight.w700,
+                    color: primary ? Colors.white : Tokens.text,
+                    height: null,
+                  ),
                 ),
               ),
             ),
