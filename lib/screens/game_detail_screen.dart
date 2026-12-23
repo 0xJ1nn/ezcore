@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/core_manifest.dart';
 import '../models/game_entry.dart';
@@ -21,6 +22,7 @@ import '../widgets/orbit_chrome.dart';
 import '../widgets/orbit_cover.dart';
 import '../widgets/orbit_dialog.dart';
 import '../widgets/orbit_sheet.dart';
+import '../widgets/snapshot_menu.dart';
 import '../widgets/orbit_widgets.dart';
 import 'cheats_screen.dart';
 import 'launch.dart';
@@ -202,32 +204,33 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
     if (mounted) _reload();
   }
 
+  /// The card's menu, the same Load / Rename / Lock / Delete the pause menu
+  /// and the Capsule offer for the same card.
   Future<void> _snapshotMenu(SaveSlot slot) async {
-    final choice = await showOrbitOptionsSheet<String>(
-      context,
-      title: saveName(slot.id),
-      subtitle: snapshotWhen(slot),
-      items: [
-        const OrbitSheetItem(
-          label: 'Load snapshot',
-          icon: Symbols.playArrow,
-          value: 'load',
-        ),
-        const OrbitSheetItem(
-          label: 'Delete snapshot',
-          icon: Symbols.delete,
-          value: 'delete',
-          danger: true,
-        ),
-      ],
-    );
+    final locked = (await state.saves.locked(widget.gameId)).contains(slot.id);
+    if (!mounted) return;
+    final choice = await showSnapshotMenu(context, slot: slot, locked: locked);
     if (!mounted || choice == null) return;
     final game = state.games.where((g) => g.id == widget.gameId).firstOrNull;
     if (game == null) return;
     switch (choice) {
-      case 'load':
+      case SnapshotAction.load:
         await _play(game, slot: slot.id);
-      case 'delete':
+      case SnapshotAction.rename:
+        final name = await askSnapshotName(context, slot);
+        if (name == null || !mounted) return;
+        final renamed = await state.saves.rename(widget.gameId, slot.id, name);
+        if (!mounted) return;
+        if (renamed == null) {
+          orbitToast(context, 'That name is already used, or cannot be kept');
+        }
+        _reload();
+      case SnapshotAction.lock:
+        await state.saves.setLocked(widget.gameId, slot.id, !locked);
+        if (!mounted) return;
+        orbitToast(context, locked ? 'Snapshot unlocked' : 'Snapshot locked');
+        _reload();
+      case SnapshotAction.delete:
         await _deleteSave(slot);
     }
   }
@@ -455,7 +458,7 @@ class _DetailData {
   final int cheatsOn;
   final CoreManifest? core;
   final bool canChangeCore;
-  final String playtime;
+  final String? playtime;
   final _DetailActions actions;
 
   bool get hasAuto => saves.any((s) => s.id == autoSlot);
@@ -475,22 +478,19 @@ class _DetailData {
     final last = game.lastPlayedMs > 0
         ? 'last ${lastPlayedLabel(game.lastPlayedMs).toLowerCase()}'
         : 'not played yet';
-    final played = playtime == '—' ? null : '$playtime played';
+    final played = playtime == null ? null : '$playtime played';
     return [played, last].where((s) => s != null).join(' · ');
   }
 }
 
-/// Playtime recorded by the runtime, in milliseconds, under a per-game
-/// setting. Nothing has recorded it yet in the shipped player, so an absent
-/// value stays honest as an em dash instead of a made-up number.
-String playtimeLabel(AppState state, String gameId) {
-  final raw = state.settings['playtime.$gameId'];
-  final ms = raw is num ? raw.toInt() : 0;
-  if (ms <= 0) return '—';
-  final hours = ms ~/ 3600000;
-  final minutes = (ms ~/ 60000) % 60;
-  return '${hours}h ${minutes.toString().padLeft(2, '0')}m';
-}
+/// Playtime recorded for a game, in milliseconds, under a per-game setting
+/// written by the player while a game runs. Zero when nothing is recorded.
+int playtimeMs(AppState state, String gameId) => state.playtimeFor(gameId);
+
+/// "14h 22m" for a recorded play time, or null when nothing is recorded: an
+/// unknown value is left out rather than shown as a dash.
+String? playtimeLabel(AppState state, String gameId) =>
+    formatPlaytime(state.playtimeFor(gameId));
 
 // ---------------------------------------------------------------------------
 // Wide composition (desktop and tablet landscape)
@@ -829,6 +829,7 @@ List<Widget> _actionChildren(
         width: compactWidths ? 148 : null,
         height: compactWidths ? 44 : 52,
         fontSize: compactWidths ? 14 : 15,
+        hint: fromStartHint,
         onPressed: () => data.actions.play(false),
       ),
     _ActionButton(
@@ -965,6 +966,7 @@ class _PhonePortrait extends StatelessWidget {
                           icon: Symbols.restartAlt,
                           height: 56,
                           fontSize: 16,
+                          hint: fromStartHint,
                           onPressed: () => data.actions.play(false),
                         ),
                       _ActionButton(
@@ -1076,6 +1078,11 @@ class _RoomTintPainter extends CustomPainter {
   @override
   bool shouldRepaint(_RoomTintPainter oldDelegate) => oldDelegate.tint != tint;
 }
+
+/// What "From start" means: the game begins again, and the autosave of where
+/// the player stopped is not touched, so Resume still finds it.
+const fromStartHint =
+    'The autosave stays: Resume still picks up where you left off';
 
 enum _BadgeMode { full, tablet, phone }
 
@@ -1344,13 +1351,11 @@ class _StatsStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // A value nothing has recorded is left out, not shown as a dash: the
+    // strip lists only facts that are known.
     final cells = [
-      _StatCell(
-        label: 'Played',
-        value: data.playtime,
-        tooltip: data.playtime == '—' ? 'Playtime is not tracked yet' : null,
-        compact: compact,
-      ),
+      if (data.playtime case final played?)
+        _StatCell(label: 'Played', value: played, compact: compact),
       _StatCell(
         label: 'Last played',
         value: lastPlayedLabel(data.game.lastPlayedMs),
@@ -1506,6 +1511,7 @@ class _ActionRow extends StatelessWidget {
             width: fromStart,
             height: height,
             fontSize: fontSize,
+            hint: fromStartHint,
             onPressed: () => data.actions.play(false),
           ),
         _ActionButton(
@@ -1544,6 +1550,7 @@ class _ActionButton extends StatefulWidget {
     this.height = 56,
     this.glyph,
     this.fontSize = 16,
+    this.hint,
   });
 
   final String label;
@@ -1554,6 +1561,10 @@ class _ActionButton extends StatefulWidget {
   final double height;
   final String? glyph;
   final double fontSize;
+
+  /// A note on what the button does beyond its name, read by screen readers
+  /// and shown on hover.
+  final String? hint;
 
   @override
   State<_ActionButton> createState() => _ActionButtonState();
@@ -1583,7 +1594,13 @@ class _ActionButtonState extends State<_ActionButton> {
       child: Semantics(
         button: true,
         label: widget.label,
-        child: Material(
+        // A note says what a button does beyond its name: starting over
+        // leaves the autosave where it is.
+        hint: widget.hint,
+        child: Tooltip(
+          message: widget.hint ?? '',
+          // An empty message shows no tooltip at all.
+          child: Material(
           color: Colors.transparent,
           child: InkWell(
             borderRadius: BorderRadius.circular(Tokens.radiusPrimary),
@@ -1648,6 +1665,7 @@ class _ActionButtonState extends State<_ActionButton> {
               ),
             ),
           ),
+        ),
         ),
       ),
     );
@@ -1960,7 +1978,16 @@ class _SnapshotCardState extends State<_SnapshotCard> {
         label: '${saveName(widget.slot.id)}, $when. Load snapshot',
         onLongPress: widget.onMenu,
         onTap: widget.onLoad,
-        child: GestureDetector(
+        // The options button on a keyboard is the menu key (or Shift+F10),
+        // the same pair every other menu in the app answers to.
+        child: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.contextMenu):
+                widget.onMenu,
+            const SingleActivator(LogicalKeyboardKey.f10, shift: true):
+                widget.onMenu,
+          },
+          child: GestureDetector(
           excludeFromSemantics: true,
           onLongPress: widget.onMenu,
           onSecondaryTap: widget.onMenu,
@@ -2075,11 +2102,11 @@ class _SnapshotCardState extends State<_SnapshotCard> {
             ),
           ),
         ),
+        ),
       ),
     );
   }
 }
-
 class _SnapshotStripes extends CustomPainter {
   _SnapshotStripes({required this.color, required this.period});
   final Color color;

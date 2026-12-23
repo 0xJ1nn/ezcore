@@ -572,8 +572,26 @@ class AppState extends ChangeNotifier {
     _persist();
   }
 
+  /// Settings key of one game's recorded play time, in milliseconds.
+  static String playtimeKey(String id) => 'playtime.$id';
+
+  /// Milliseconds [id] has been played, or 0 when nothing is recorded.
+  int playtimeFor(String id) {
+    final raw = _settings[playtimeKey(id)];
+    return raw is num ? raw.toInt() : 0;
+  }
+
+  /// Adds [ms] to [id]'s recorded play time. The value is written at once, so
+  /// a crash can lose at most what the caller has not handed over yet.
+  Future<void> addPlaytime(String id, int ms) async {
+    if (ms <= 0) return;
+    await setSetting(playtimeKey(id), playtimeFor(id) + ms);
+  }
+
   void removeGame(String id) {
     games = games.where((g) => g.id != id).toList();
+    // The game's saves stay in the vault, so its play time stays with them:
+    // Undo (or adding the game back) finds both again.
     notifyListeners();
     _persist();
   }

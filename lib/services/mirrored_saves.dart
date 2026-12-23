@@ -205,6 +205,29 @@ class MirroredSaveSyncProvider extends SaveSyncProvider {
   Future<void> putThumbnail(String gameId, String slot, Uint8List png) =>
       primary.putThumbnail(gameId, slot, png);
 
+  /// Locks belong to the local vault, like the stills.
+  @override
+  Future<Set<String>> locked(String gameId) => primary.locked(gameId);
+
+  @override
+  Future<void> setLocked(String gameId, String slot, bool locked) =>
+      primary.setLocked(gameId, slot, locked);
+
+  @override
+  Future<String?> rename(String gameId, String slot, String to) async {
+    final renamed = await primary.rename(gameId, slot, to);
+    // The mirror keeps its own copy under the old name; a rename that only
+    // half-lands would restore the slot under a name the player dropped.
+    if (renamed != null && renamed != slot) {
+      try {
+        await _tombstone(gameId, slot);
+      } catch (_) {
+        // The primary is authoritative; an unreadable mirror is reported.
+      }
+    }
+    return renamed;
+  }
+
   /// Copies every mirror-only save into the primary. Returns how many were
   /// copied. Tombstoned slots are skipped so a deliberate delete stays deleted.
   Future<int> restoreFromMirror() async {

@@ -18,6 +18,7 @@ import '../controls/retro_keys.dart';
 import '../controls/stage_backdrop.dart';
 import '../emu/core_session_backend.dart';
 import '../emu/player_controller.dart';
+import '../emu/play_clock.dart';
 import '../emu/turbo_pulse.dart';
 import '../emu/process_session_backend.dart';
 import '../models/game_entry.dart';
@@ -42,6 +43,7 @@ import '../theme/tokens.dart';
 import '../widgets/orbit_overlays.dart';
 import '../widgets/orbit_widgets.dart';
 import '../widgets/pad_navigator.dart';
+import '../widgets/snapshot_menu.dart';
 import '../widgets/tv_text.dart';
 import 'cheats_screen.dart';
 import 'memory_search_screen.dart';
@@ -128,6 +130,12 @@ class PlayerScreen extends StatefulWidget {
   /// leaves it null.
   static PlayerController Function()? debugPlayerFactory;
 
+  /// Test seam: builds the play clock with a controllable time source, so a
+  /// test can advance time without waiting for it. Production leaves it null
+  /// and the clock measures real elapsed time.
+  static PlayClock Function(Future<void> Function(int ms) sink)?
+  debugPlayClockFactory;
+
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
@@ -199,16 +207,49 @@ class _PlayerScreenState extends State<PlayerScreen>
   /// Bumped by each still load so a slower earlier read cannot paint over a
   /// newer one.
   int _stillLoad = 0;
+
+  /// Slots the player pinned, for this game. A pinned snapshot is never
+  /// overwritten by a save and its card shows a lock.
+  Set<String> _locked = const {};
+
   String? _launchToast;
   Timer? _toastTimer;
   Timer? _hudTimer;
   Timer? _flashTimer;
   bool _flash = false;
   bool _hudVisible = true;
-  late final DateTime _openedAt;
+
+  /// Counts the time the game really runs into its recorded play time: paused,
+  /// backgrounded or in the menu does not count, fast-forward counts real
+  /// time. It writes about once a minute, so a crash loses at most a minute.
+  late final _playClock =
+      PlayerScreen.debugPlayClockFactory?.call(_recordPlaytime) ??
+      PlayClock(sink: _recordPlaytime);
+
+  /// The app is in front. A game left in the background is not being played.
+  bool _inFront = true;
   String? launchError;
   bool leaving = false;
   late final Future<void> opening;
+
+  Future<void> _recordPlaytime(int ms) =>
+      widget.state.addPlaytime(widget.gameId, ms);
+
+  /// Starts or stops the play clock to match the session: it runs only while
+  /// the game does.
+  void _syncPlayClock() {
+    final live =
+        _inFront &&
+        player.running &&
+        !player.paused &&
+        !leaving &&
+        launchError == null;
+    if (live) {
+      _playClock.start();
+    } else {
+      unawaited(_playClock.stop());
+    }
+  }
 
   @override
   void initState() {
@@ -219,7 +260,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     // here, through the same exit path as the pause menu's Leave.
     player.onCoreShutdown = () => unawaited(_exit());
     WidgetsBinding.instance.addObserver(this);
-    _openedAt = DateTime.now();
     player.addListener(_refresh);
     // The game owns the controller while it runs; the menu navigator
     // gets it back while the pause menu or an editor is open.
@@ -267,6 +307,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _refresh() {
+    _syncPlayClock();
     if (mounted) setState(() {});
   }
 
@@ -285,7 +326,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
   }
 
-  Future<void> _loadSlots() async {
+  /// Reloads the snapshot list. [withStills] waits for the stills too, for a
+  /// caller that must show the saved picture before it answers the player.
+  Future<void> _loadSlots({bool withStills = false}) async {
     try {
       final slots = await widget.state.saves.list(widget.gameId);
       // Autosave, then the numbered slots newest-first, then recovered
@@ -303,9 +346,15 @@ class _PlayerScreenState extends State<PlayerScreen>
       });
       if (!mounted) return;
       setState(() => _slots = slots);
+      _locked = await widget.state.saves.locked(widget.gameId);
+      if (!mounted) return;
       // Stills decode on their own; the strip must paint from the listing
       // without waiting for a picture to arrive.
-      unawaited(_loadStills(slots));
+      if (withStills) {
+        await _loadStills(slots);
+      } else {
+        unawaited(_loadStills(slots));
+      }
     } catch (_) {
       // The strip is display metadata; a read failure must not block play.
     }
@@ -485,8 +534,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       player.muted = prefs['muted'] == true;
       player.volume =
           int.tryParse('${prefs['volume'] ?? '80'}')?.clamp(0, 100) ?? 80;
-      player.ffFrames =
+      player.fastSpeed =
           int.tryParse('${prefs['ffFrames'] ?? '4'}')?.clamp(1, 8) ?? 4;
+      _syncPlayClock();
       await _applyCheats();
       if (_keyboardFirst && mounted) {
         orbitToast(
@@ -566,6 +616,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   Future<void> _exit() async {
     if (leaving) return;
     leaving = true;
+    _syncPlayClock();
     await opening;
     if (widget.state.settings['autosave'] != false) {
       await _autoSave();
@@ -576,6 +627,8 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _inFront = state == AppLifecycleState.resumed;
+    _syncPlayClock();
     if (state != AppLifecycleState.resumed) {
       // The worker's pause path releases every button, so the poller's view
       // of what it has emitted is now stale: forget it here or a control
@@ -600,6 +653,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     _hudTimer?.cancel();
     _toastTimer?.cancel();
     _flashTimer?.cancel();
+    unawaited(_playClock.stop());
+    _playClock.dispose();
     for (final image in _stills.values) {
       image.dispose();
     }
@@ -632,10 +687,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         final game = widget.state.games.firstWhere(
           (g) => g.id == widget.gameId,
         );
-        final art = File('${data.path}/art/${game.id}.png');
-        await art.parent.create(recursive: true);
-        await file.copy(art.path);
-        invalidateCoverFile(game.id);
+        await pinCover(game.id, bytes.buffer.asUint8List());
       } catch (_) {
         // Cover pinning is best-effort; the screenshot itself is saved.
       }
@@ -649,13 +701,23 @@ class _PlayerScreenState extends State<PlayerScreen>
     final now = DateTime.now();
     final stamp =
         '${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}${now.second.toString().padLeft(2, '0')}';
+    // The numbered slot is the one the row names; the quick slot follows it.
+    // A pinned slot is never overwritten, so a locked quick slot is left
+    // alone and only the numbered snapshot is written.
+    final quickLocked = _locked.contains('slot0');
+    final overwritten = _slots.any((s) => s.id == 'slot0') && !quickLocked
+        ? await widget.state.saves.download(widget.gameId, 'slot0')
+        : null;
+    final before = _slots.map((s) => s.id).toSet();
     // One encode serves both slots the save writes. A still that cannot be
     // captured leaves the save itself untouched.
     final still = await _captureStill();
-    await player.save(widget.state.saves, widget.gameId, 'slot0');
+    if (!quickLocked) {
+      await player.save(widget.state.saves, widget.gameId, 'slot0');
+    }
     await player.save(widget.state.saves, widget.gameId, 'slot-$stamp');
     if (still != null) {
-      for (final slot in ['slot0', 'slot-$stamp']) {
+      for (final slot in [if (!quickLocked) 'slot0', 'slot-$stamp']) {
         try {
           await widget.state.saves.putThumbnail(widget.gameId, slot, still);
         } catch (_) {
@@ -664,8 +726,38 @@ class _PlayerScreenState extends State<PlayerScreen>
       }
     }
     await _refreshStateCount();
-    await _loadSlots();
+    await _loadSlots(withStills: true);
     _flashSaved();
+    if (!mounted) return;
+    // The answer, at once: the picture is in the row (the reload above decoded
+    // it) and the toast names the slot and the moment.
+    final slot =
+        _slots.where((s) => s.id == 'slot-$stamp').firstOrNull ??
+        _slots.where((s) => s.id == 'slot0').firstOrNull;
+    final label = slot == null ? 'your snapshot' : _slotLabel(slot).$1;
+    _announce(
+      'Saved to $label, just now',
+      // Only an overwritten slot can be put back: keep the bytes it had.
+      undo: overwritten != null ? () => _undoSave(overwritten, before) : null,
+    );
+  }
+
+  /// Puts an overwritten quick slot back the way it was, and removes the new
+  /// numbered snapshot the same save wrote.
+  Future<void> _undoSave(Uint8List previous, Set<String> before) async {
+    try {
+      await widget.state.saves.upload(widget.gameId, 'slot0', previous);
+      for (final slot in _slots.map((s) => s.id)) {
+        if (!before.contains(slot) && slot != 'slot0') {
+          await widget.state.saves.remove(widget.gameId, slot);
+        }
+      }
+      await _loadSlots();
+      await _refreshStateCount();
+      if (mounted) _announce('Save undone');
+    } catch (e) {
+      if (mounted) _announce('Could not undo the save: $e');
+    }
   }
 
   /// The current picture as PNG bytes. The frame is cloned before encoding
@@ -707,6 +799,24 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
   }
 
+  /// Shows an in-game answer at the bottom of the stage, with Undo when the
+  /// action can be taken back. It uses the Orbit toast so every answer looks
+  /// the same, and stays six seconds while Undo is offered.
+  void _announce(
+    String message, {
+    VoidCallback? undo,
+    String undoLabel = 'Undo',
+  }) {
+    if (!mounted) return;
+    showOrbitToast(
+      context,
+      message: message,
+      icon: Symbols.bookmarkAdded,
+      onUndo: undo,
+      undoLabel: undoLabel,
+    );
+  }
+
   Future<void> _autoSave() async {
     if (!_canSave ||
         !player.running ||
@@ -717,6 +827,22 @@ class _PlayerScreenState extends State<PlayerScreen>
     try {
       await player.save(widget.state.saves, widget.gameId, _autoSlot);
       await _refreshStateCount();
+      // The autosave keeps the picture the player leaves on, and the
+      // library's cover follows it: the cover they started from shows where
+      // they got to when they come back.
+      final still = await _captureStill();
+      if (still != null) {
+        try {
+          await widget.state.saves.putThumbnail(
+            widget.gameId,
+            _autoSlot,
+            still,
+          );
+        } catch (_) {
+          // A save without its still is the behaviour before stills existed.
+        }
+        await pinCover(widget.gameId, still);
+      }
     } catch (_) {
       // Autosave is best-effort; explicit saves still report errors.
     }
@@ -1139,6 +1265,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   /// its own boards, and on a phone for a core's board too, whose controls
   /// are moved onto the phone board there. A board the player saved, or one a
   /// core ships for a larger window, is used exactly as it is drawn.
+
   bool _placesItself(ControlLayout layout, OrbitLayout family) {
     if (_layouts.custom(layout.id) != null) return false;
     if (Layout.isPhone(family)) return true;
@@ -1464,6 +1591,16 @@ class _PlayerScreenState extends State<PlayerScreen>
                     ),
                   ),
                 ),
+              if (player.speed > 1 && !dimmed)
+                Positioned(
+                  top: family == OrbitLayout.phonePortrait ? 12 : 24,
+                  right: 28,
+                  child: _SpeedPill(
+                    speed: player.speed,
+                    reached: player.reachedSpeed,
+                    onTap: () => setState(() => player.fastForward = false),
+                  ),
+                ),
               if (t > 0)
                 _pauseLayer(
                   game,
@@ -1686,9 +1823,14 @@ class _PlayerScreenState extends State<PlayerScreen>
     return 'No core';
   }
 
+  /// Milliseconds this game has really been played: what was recorded before
+  /// this session plus what this session's play clock has counted but not yet
+  /// handed over.
+  int get _sessionMs =>
+      widget.state.playtimeFor(widget.gameId) + _playClock.pendingMs;
+
   int get _sessionMinutes =>
-      widget.preview?.sessionMinutes ??
-      DateTime.now().difference(_openedAt).inMinutes;
+      widget.preview?.sessionMinutes ?? _sessionMs ~/ 60000;
 
   List<_MenuEntry> _menuEntries(GameEntry game) {
     final on = widget.state.cheatsFor(game.id).where((c) => c.enabled).length;
@@ -1697,6 +1839,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     // in place (the menu keeps its shape) and say why, instead of failing
     // after a tap with a Dart error string.
     final saves = _canSave;
+    // The order follows how often a row is used: playing, keeping, restoring,
+    // then the rest.
     return [
       const _MenuEntry('resume', Symbols.playArrow, 'Resume', 'Resume'),
       _MenuEntry(
@@ -1716,6 +1860,16 @@ class _PlayerScreenState extends State<PlayerScreen>
         enabled: _running && saves && saved > 0,
       ),
       _MenuEntry(
+        'speed',
+        Symbols.fastForward,
+        'Speed',
+        'Speed',
+        // The 1x / 2x / 4x buttons beside the label already show the value,
+        // so the row carries no separate hint that could collide with them.
+        enabled: _running,
+        chooser: _speedChooser(),
+      ),
+      _MenuEntry(
         'cheats',
         Symbols.bolt,
         'Cheats',
@@ -1732,6 +1886,152 @@ class _PlayerScreenState extends State<PlayerScreen>
       ),
       const _MenuEntry('quit', Symbols.logout, 'Quit to library', 'Quit'),
     ];
+  }
+
+  /// The speed buttons beside the Speed row: 1x, 2x and 4x, side by side.
+  /// Left and right step between them, a tap picks one, and either way the
+  /// speed applies at once and the menu stays open.
+  Widget _speedChooser({double height = 48, bool fill = false}) {
+    // The chips share whatever width the row gives them, filling it exactly:
+    // each one gets its third, so "1x" / "2x" / "4x" stay on one line at any
+    // text size instead of wrapping or being pushed out of the button. In an
+    // unbounded row (the wide panel scrolls horizontally) they keep their own
+    // 48 px width instead: a flexible child cannot fill an endless row.
+    return LayoutBuilder(
+      builder: (context, c) {
+        final bounded = c.hasBoundedWidth && fill;
+        final chips = [
+          for (final speed in PlayerController.speeds) ...[
+            if (speed > PlayerController.speeds.first) const SizedBox(width: 2),
+            _SpeedChip(
+              speed: speed,
+              chosen: player.speed == speed,
+              height: height,
+              fill: bounded,
+              onTap: _running ? () => _chooseSpeed(speed) : null,
+              onStep: _running ? _stepSpeed : null,
+            ),
+          ],
+        ];
+        if (!bounded) {
+          return Row(mainAxisSize: MainAxisSize.min, children: chips);
+        }
+        // The chips divide the width the row really has: the gaps stay their
+        // own size and each chip takes an equal share of the rest. A chip is
+        // clipped to its share, so its contents can never push the row wider,
+        // whatever the text size.
+        return Row(
+          children: [
+            // The list alternates chip, gap, chip...: the chips take shares,
+            // the gaps keep their own width.
+            for (var i = 0; i < chips.length; i++)
+              i.isEven ? Expanded(child: ClipRect(child: chips[i])) : chips[i],
+          ],
+        );
+      },
+    );
+  }
+
+  /// The Speed row as a full-width strip, for the phone panels whose grid
+  /// cells are too narrow to hold three choices beside a label. Styled like
+  /// the row or tile it replaces.
+  Widget _speedStrip({
+    required bool sheet,
+    bool showLabel = true,
+    bool fill = false,
+  }) {
+    final enabled = _running;
+    final foreground = enabled
+        ? Tokens.text
+        : Tokens.muted.withValues(alpha: 0.5);
+    return Semantics(
+      label: 'Speed, ${player.speed} times',
+      child: Container(
+        key: const ValueKey('pause-row-speed'),
+        height: sheet ? 62 : 46,
+        padding: EdgeInsets.fromLTRB(sheet ? 14 : 14, 0, sheet ? 14 : 12, 0),
+        decoration: BoxDecoration(
+          color: const Color(0xFF192433),
+          borderRadius: BorderRadius.circular(sheet ? 10 : 12),
+          border: Border.all(
+            color: enabled ? const Color(0xFF35404E) : const Color(0x2235404E),
+          ),
+        ),
+        child: Row(
+          children: [
+            // A narrow strip is icon-less: the three labels need the width
+            // more than the icon, and "Speed" is read out by its semantics.
+            if (showLabel) ...[
+              Icon(
+                Symbols.fastForward,
+                size: sheet ? 18 : 20,
+                color: foreground,
+                fill: 1,
+              ),
+              SizedBox(width: sheet ? 10 : 16),
+            ],
+            // A narrow strip (the phone sheet, the landscape panel's half
+            // row) is icon and chips only: "Speed" is read out rather than
+            // drawn, because a word squeezed to an ellipsis says less than the
+            // row already does. The wide panel's full-width row keeps it.
+            if (showLabel)
+              Expanded(
+                flex: 2,
+                child: Text(
+                  'Speed',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Tokens.body(
+                    size: sheet ? 13 : 15,
+                    weight: FontWeight.w600,
+                    color: foreground,
+                    height: null,
+                  ),
+                ),
+              ),
+            const SizedBox(width: 6),
+            // The chips keep a 48 px height everywhere (and a 48 px width where
+            // the row is wide enough); on a narrow strip they are narrower.
+            // Align gives them the whole remaining width to divide, so the
+            // strip is exactly as wide as its row allows.
+            Expanded(
+              flex: 3,
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: _speedChooser(height: sheet ? 48 : 40, fill: fill),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Picks a speed. 1x is normal play; 2x and 4x turn fast-forward on at that
+  /// speed, and the choice is the one the hold/toggle bindings use later.
+  void _chooseSpeed(int speed) {
+    setState(() {
+      if (speed <= 1) {
+        player.fastForward = false;
+      } else {
+        player.fastSpeed = speed;
+        player.fastForward = true;
+      }
+    });
+    // The speed the hold/toggle bindings use is the last one chosen, and it is
+    // remembered for the next session.
+    if (player.speed > 1) {
+      unawaited(widget.state.setSetting('ffFrames', '${player.speed}'));
+    }
+  }
+
+  /// One step along the Speed row: right is faster, left slower, and the
+  /// choice wraps at either end.
+  void _stepSpeed(int step) {
+    final speeds = PlayerController.speeds;
+    final at = speeds.indexOf(player.speed);
+    final next = ((at < 0 ? 0 : at) + step) % speeds.length;
+    _chooseSpeed(speeds[next < 0 ? next + speeds.length : next]);
   }
 
   Widget _pauseLayer(
@@ -1780,6 +2080,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         _PauseKind.sheet => 12.0,
       },
       onLoad: _loadSlot,
+      onMenu: _snapshotMenu,
+      locked: _locked,
       enabled: _canSave,
     );
 
@@ -1798,6 +2100,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         entries: entries,
         onAction: _menuAction,
         resumeFocus: _resumeFocus,
+        speedStrip: _speedStrip(sheet: false, showLabel: false, fill: true),
       ),
       _PauseKind.sheet => _PauseSheet(
         title: game.title,
@@ -1806,6 +2109,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         onAction: _menuAction,
         resumeFocus: _resumeFocus,
         strip: strip.block(),
+        speedStrip: _speedStrip(sheet: true, showLabel: false, fill: true),
       ),
     };
 
@@ -1902,6 +2206,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (player.running && !_menuWasPaused) {
       await _action(() => player.setPaused(true));
     }
+    _syncPlayClock();
     await _loadSlots();
     if (!mounted) return;
     padNavigationEnabled.value = true;
@@ -1924,6 +2229,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (resume && player.running && !_menuWasPaused) {
       await _action(() => player.setPaused(false));
     }
+    _syncPlayClock();
     if (mounted) {
       _stageFocus.requestFocus();
       _restartHudTimer();
@@ -1953,6 +2259,10 @@ class _PlayerScreenState extends State<PlayerScreen>
           'Snapshot loaded',
         );
         await _closeMenu();
+      case 'speed':
+        // The row carries its own 1x / 2x / 4x buttons, so choosing the row
+        // itself does nothing; a left or right steps the speed.
+        setState(() {});
       case 'cheats':
         await Navigator.of(context).push(
           MaterialPageRoute(
@@ -1989,12 +2299,92 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Future<void> _loadSlot(SaveSlot slot) async {
-    await _action(
-      () => player.restore(widget.state.saves, widget.gameId, slot.id),
-      'Loaded ${_slotLabel(slot).$1}',
-    );
+    await _loadWithUndo(slot.id);
     await _closeMenu();
   }
+
+  /// The card's menu: Load, Rename, Lock, Delete -- the same rows the game
+  /// page and the Capsule offer for the same card.
+  Future<void> _snapshotMenu(SaveSlot slot) async {
+    final locked = _locked.contains(slot.id);
+    final action = await showSnapshotMenu(context, slot: slot, locked: locked);
+    if (!mounted || action == null) return;
+    switch (action) {
+      case SnapshotAction.load:
+        await _loadSlot(slot);
+      case SnapshotAction.rename:
+        final name = await askSnapshotName(context, slot);
+        if (name == null || !mounted) return;
+        final renamed = await widget.state.saves.rename(
+          widget.gameId,
+          slot.id,
+          name,
+        );
+        await _loadSlots();
+        if (mounted) {
+          orbitToast(
+            context,
+            renamed == null
+                ? 'That name is already used, or cannot be kept'
+                : 'Renamed to $renamed',
+          );
+        }
+      case SnapshotAction.lock:
+        await widget.state.saves.setLocked(widget.gameId, slot.id, !locked);
+        await _loadSlots();
+        if (mounted) {
+          orbitToast(context, locked ? 'Snapshot unlocked' : 'Snapshot locked');
+        }
+      case SnapshotAction.delete:
+        if (!await confirmSnapshotDelete(context, slot)) return;
+        await widget.state.saves.remove(widget.gameId, slot.id);
+        await _refreshStateCount();
+        await _loadSlots();
+    }
+  }
+
+  /// Loads [slot] and offers "Undo load" for six seconds: the state from the
+  /// moment before the load is kept, so the player can go back to it.
+  Future<void> _loadWithUndo(String slot) async {
+    final before = await _captureState();
+    try {
+      await player.restore(widget.state.saves, widget.gameId, slot);
+    } catch (e) {
+      if (mounted) orbitToast(context, e.toString());
+      return;
+    }
+    if (!mounted) return;
+    final label = _slotLabelOf(slot);
+    _announce(
+      'Loaded $label',
+      undo: before == null ? null : () => _undoLoad(before, label),
+      undoLabel: 'Undo load',
+    );
+  }
+
+  /// The running core's state, or null when it cannot be read (no state
+  /// support, or a backend that does not expose it).
+  Future<Uint8List?> _captureState() async {
+    try {
+      return await player.captureState();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Puts back the moment before a load.
+  Future<void> _undoLoad(Uint8List before, String label) async {
+    try {
+      await player.restoreState(before);
+      if (mounted) _announce('Back to the moment before loading $label');
+    } catch (e) {
+      if (mounted) _announce('Could not undo the load: $e');
+    }
+  }
+
+  /// One slot's design name, from its id alone.
+  String _slotLabelOf(String id) =>
+      _slotLabel(SaveSlot(id: id, modified: DateTime.now(), size: 0)).$1;
 
   /// Load, reset, controls and screenshot live behind the Controls row, so
   /// the pause menu itself stays exactly the design's seven rows.
@@ -2347,6 +2737,7 @@ class _MenuEntry {
     this.shortLabel, {
     this.hint,
     this.enabled = true,
+    this.chooser,
   });
 
   final String id;
@@ -2355,6 +2746,10 @@ class _MenuEntry {
   final String shortLabel;
   final String? hint;
   final bool enabled;
+
+  /// A row that carries its own choices instead of opening something: the
+  /// Speed row shows 1x / 2x / 4x side by side.
+  final Widget? chooser;
 }
 
 /// One pause row: 54 px on the wide panel, 46 on a phone.
@@ -2488,7 +2883,144 @@ class _MenuButtonState extends State<_MenuButton> {
                       height: null,
                     ),
                   ),
+                if (e.chooser != null) e.chooser!,
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One choice in the Speed row: a 1x / 2x / 4x segment. The chosen one is lit
+/// like a focused row; a tap applies it at once.
+///
+/// Left and right on the focused chip step the speed instead of moving the
+/// focus to the next chip: the three are one control, not three buttons. Up
+/// and down still leave the row.
+
+class _SpeedChip extends StatefulWidget {
+  const _SpeedChip({
+    required this.speed,
+    required this.chosen,
+    required this.onTap,
+    this.onStep,
+    this.height = 48,
+    this.fill = false,
+  });
+
+  final int speed;
+  final bool chosen;
+  final VoidCallback? onTap;
+  final double height;
+
+  /// Whether the chip fills the width it is given (see [_speedChooser]).
+  final bool fill;
+
+  /// Steps the speed by -1 or 1: left and right on a keys or pad focus.
+  final ValueChanged<int>? onStep;
+
+  @override
+  State<_SpeedChip> createState() => _SpeedChipState();
+}
+
+class _SpeedChipState extends State<_SpeedChip> {
+  bool _focus = false;
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = widget.chosen || _focus || _hover;
+    return Semantics(
+      button: true,
+      selected: widget.chosen,
+      label: '${widget.speed} times speed',
+      child: FocusableActionDetector(
+        enabled: widget.onTap != null,
+        mouseCursor: widget.onTap == null
+            ? SystemMouseCursors.basic
+            : SystemMouseCursors.click,
+        onFocusChange: (value) => setState(() => _focus = value),
+        onShowHoverHighlight: (value) => setState(() => _hover = value),
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap?.call();
+              return null;
+            },
+          ),
+          // One path for keys and pad: both ask to move the focus, and here
+          // left and right change the speed instead.
+          DirectionalFocusIntent: CallbackAction<DirectionalFocusIntent>(
+            onInvoke: (intent) {
+              final step = switch (intent.direction) {
+                TraversalDirection.left => -1,
+                TraversalDirection.right => 1,
+                _ => 0,
+              };
+              if (step == 0 || widget.onStep == null) {
+                final node = Focus.of(context);
+                node.focusInDirection(intent.direction);
+              } else {
+                widget.onStep!(step);
+              }
+              return null;
+            },
+          ),
+        },
+        child: GestureDetector(
+          onTap: widget.onTap,
+          behavior: HitTestBehavior.opaque,
+          child: SizedBox(
+            // In a row that shares its width the chip fills its share exactly;
+            // in an endless row (the wide panel scrolls) it keeps its own size.
+            width: widget.fill ? double.infinity : null,
+            height: widget.height,
+            child: AnimatedContainer(
+              key: ValueKey('speed-chip-${widget.speed}'),
+              duration: Tokens.fastDur,
+              curve: Tokens.ease,
+              // It fills its share of the row exactly; the label inside scales
+              // down to fit rather than widening the box.
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: widget.chosen
+                    ? const Color(0xFF2E3A4B)
+                    : active
+                    ? const Color(0xFF223042)
+                    : const Color(0xFF192433),
+                borderRadius: BorderRadius.circular(10),
+                // A one-pixel border even when chosen: a thicker one would take
+                // width the label needs on a narrow strip (the fill and the
+                // accent ring still mark the choice).
+                border: Border.all(
+                  color: widget.chosen
+                      ? Tokens.accent
+                      : const Color(0xFF35404E),
+                ),
+              ),
+              // One line, always: a wrapped "1x" is two lines tall and reads
+              // as a 1 over an x. The chip is its third of the row, so the
+              // label scales down rather than wrapping or overrunning it.
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  '${widget.speed}x',
+                  maxLines: 1,
+                  softWrap: false,
+                  style: Tokens.body(
+                    size: 14,
+                    weight: FontWeight.w600,
+                    color: widget.onTap == null
+                        ? Tokens.muted.withValues(alpha: 0.5)
+                        : widget.chosen
+                        ? Colors.white
+                        : Tokens.text,
+                    height: null,
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -2594,6 +3126,7 @@ class _PauseCompactPanel extends StatelessWidget {
     required this.entries,
     required this.onAction,
     required this.resumeFocus,
+    required this.speedStrip,
   });
 
   final double width;
@@ -2602,9 +3135,13 @@ class _PauseCompactPanel extends StatelessWidget {
   final ValueChanged<String> onAction;
   final FocusNode resumeFocus;
 
+  /// The Speed row, drawn full width under the grid: three choices do not
+  /// fit a grid cell at this size.
+  final Widget speedStrip;
+
   @override
   Widget build(BuildContext context) {
-    final grid = entries.where((e) => e.id != 'restart').toList();
+    final grid = entries.where((e) => e.id != 'speed').toList();
     Widget cell(_MenuEntry e, {bool autofocus = false}) => _MenuButton(
       entry: e,
       autofocus: autofocus,
@@ -2657,6 +3194,8 @@ class _PauseCompactPanel extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 10),
+                // Pairs, and the Speed strip fills the half left over by an
+                // odd last row (Quit), so no row is half empty.
                 for (var i = 0; i < grid.length; i += 2) ...[
                   if (i > 0) const SizedBox(height: 8),
                   Row(
@@ -2666,10 +3205,14 @@ class _PauseCompactPanel extends StatelessWidget {
                       Expanded(
                         child: i + 1 < grid.length
                             ? cell(grid[i + 1])
-                            : const SizedBox.shrink(),
+                            : speedStrip,
                       ),
                     ],
                   ),
+                ],
+                if (grid.length.isEven) ...[
+                  const SizedBox(height: 8),
+                  speedStrip,
                 ],
               ],
             ),
@@ -2689,6 +3232,7 @@ class _PauseSheet extends StatefulWidget {
     required this.onAction,
     required this.resumeFocus,
     required this.strip,
+    required this.speedStrip,
   });
 
   final String title;
@@ -2699,6 +3243,10 @@ class _PauseSheet extends StatefulWidget {
 
   /// Heading plus snapshot cards, laid out by the stage (it owns the slots).
   final Widget strip;
+
+  /// The Speed row, drawn beside the one row left over: three choices do not
+  /// fit one grid column.
+  final Widget speedStrip;
 
   @override
   State<_PauseSheet> createState() => _PauseSheetState();
@@ -2739,7 +3287,8 @@ class _PauseSheetState extends State<_PauseSheet> {
     final onAction = widget.onAction;
     final resumeFocus = widget.resumeFocus;
     final strip = widget.strip;
-    final grid = entries.where((e) => e.id != 'restart').toList();
+    final grid = entries.where((e) => e.id != 'speed').toList();
+    final speedStrip = widget.speedStrip;
     return Container(
       decoration: const BoxDecoration(
         gradient: LinearGradient(
@@ -2801,25 +3350,38 @@ class _PauseSheetState extends State<_PauseSheet> {
                       style: Tokens.body(size: 12, color: Tokens.muted),
                     ),
                     const SizedBox(height: 7),
+                    // Rows of three, and the Speed strip (two columns) shares
+                    // the last row with the one row left over -- Quit -- so
+                    // nothing stands alone and the snapshot cards keep their
+                    // room.
                     for (var i = 0; i < grid.length; i += 3) ...[
-                      if (i > 0) const SizedBox(height: 10),
+                      if (i > 0) const SizedBox(height: 8),
                       Row(
                         children: [
-                          for (var k = 0; k < 3; k++) ...[
-                            if (k > 0) const SizedBox(width: 12),
+                          // The last row is Quit in one column and the Speed
+                          // strip across the other two, so the strip's right
+                          // edge lines up with the row above it.
+                          if (i + 1 == grid.length) ...[
                             Expanded(
-                              child: i + k < grid.length
-                                  ? _SheetAction(
-                                      entry: grid[i + k],
-                                      autofocus: i + k == 0,
-                                      focusNode: i + k == 0
-                                          ? resumeFocus
-                                          : null,
-                                      onTap: () => onAction(grid[i + k].id),
-                                    )
-                                  : const SizedBox.shrink(),
+                              child: _SheetAction(
+                                entry: grid[i],
+                                onTap: () => onAction(grid[i].id),
+                              ),
                             ),
-                          ],
+                            const SizedBox(width: 12),
+                            Expanded(flex: 2, child: speedStrip),
+                          ] else
+                            for (var k = 0; k < 3; k++) ...[
+                              if (k > 0) const SizedBox(width: 12),
+                              Expanded(
+                                child: _SheetAction(
+                                  entry: grid[i + k],
+                                  autofocus: i + k == 0,
+                                  focusNode: i + k == 0 ? resumeFocus : null,
+                                  onTap: () => onAction(grid[i + k].id),
+                                ),
+                              ),
+                            ],
                         ],
                       ),
                     ],
@@ -2858,6 +3420,7 @@ class _PauseSheetState extends State<_PauseSheet> {
 }
 
 /// One big touch target in the phone sheet's grid.
+
 class _SheetAction extends StatefulWidget {
   const _SheetAction({
     required this.entry,
@@ -3000,6 +3563,8 @@ class _SnapshotStrip {
     required this.headingSize,
     required this.gap,
     required this.onLoad,
+    required this.onMenu,
+    required this.locked,
     required this.enabled,
   });
 
@@ -3014,6 +3579,12 @@ class _SnapshotStrip {
   final double headingSize;
   final double gap;
   final ValueChanged<SaveSlot> onLoad;
+
+  /// Opens the card's Load / Rename / Lock / Delete menu.
+  final ValueChanged<SaveSlot> onMenu;
+
+  /// Slots the player pinned; their cards show a lock.
+  final Set<String> locked;
 
   /// False for a core with no save states: there is nothing to show, and a
   /// "Snapshots" heading would promise something the core cannot do.
@@ -3036,7 +3607,7 @@ class _SnapshotStrip {
   Widget block() => enabled
       ? Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          children: [heading(), const SizedBox(height: 23), cards()],
+          children: [heading(), const SizedBox(height: 16), cards()],
         )
       : const SizedBox.shrink();
 
@@ -3049,12 +3620,15 @@ class _SnapshotStrip {
             itemCount: slots.length,
             separatorBuilder: (_, _) => SizedBox(width: gap),
             itemBuilder: (context, i) => _SnapshotCard(
+              key: ValueKey('snapshot-${slots[i].id}'),
               slot: slots[i],
               still: stills[slots[i].id],
               width: cardWidth,
               height: cardHeight,
               style: style,
+              locked: locked.contains(slots[i].id),
               onTap: () => onLoad(slots[i]),
+              onMenu: () => onMenu(slots[i]),
             ),
           ),
         )
@@ -3063,12 +3637,15 @@ class _SnapshotStrip {
 
 class _SnapshotCard extends StatefulWidget {
   const _SnapshotCard({
+    super.key,
     required this.slot,
     required this.still,
     required this.width,
     required this.height,
     required this.style,
+    required this.locked,
     required this.onTap,
+    required this.onMenu,
   });
 
   final SaveSlot slot;
@@ -3078,7 +3655,13 @@ class _SnapshotCard extends StatefulWidget {
   final double width;
   final double height;
   final _SnapStyle style;
+
+  /// Pinned: the card shows a lock and the menu offers Unlock.
+  final bool locked;
   final VoidCallback onTap;
+
+  /// Long press, right click or the options button: the card's menu.
+  final VoidCallback onMenu;
 
   @override
   State<_SnapshotCard> createState() => _SnapshotCardState();
@@ -3098,7 +3681,7 @@ class _SnapshotCardState extends State<_SnapshotCard> {
     final phone = widget.style != _SnapStyle.wide;
     return Semantics(
       button: true,
-      label: '$label, $when',
+      label: '${widget.locked ? 'Locked. ' : ''}$label, $when',
       child: FocusableActionDetector(
         mouseCursor: SystemMouseCursors.click,
         onFocusChange: (value) => setState(() => _focus = value),
@@ -3113,6 +3696,10 @@ class _SnapshotCardState extends State<_SnapshotCard> {
         },
         child: GestureDetector(
           onTap: widget.onTap,
+          // A long press or a right click opens the card's menu, and so does
+          // the options button the card grows while it is hovered or focused.
+          onLongPress: widget.onMenu,
+          onSecondaryTap: widget.onMenu,
           behavior: HitTestBehavior.opaque,
           child: SizedBox(
             width: widget.width,
@@ -3211,6 +3798,34 @@ class _SnapshotCardState extends State<_SnapshotCard> {
                               ),
                             ),
                           ),
+                        // A pinned snapshot says so on its picture, and the
+                        // options button appears only while the card is in use.
+                        if (widget.locked)
+                          Positioned(
+                            right: 8,
+                            top: 7,
+                            child: Semantics(
+                              label: 'Locked',
+                              child: Icon(
+                                Symbols.lock,
+                                key: ValueKey(
+                                  'snapshot-lock-${widget.slot.id}',
+                                ),
+                                size: 16,
+                                color: Tokens.text,
+                                fill: 1,
+                              ),
+                            ),
+                          ),
+                        if (active)
+                          Positioned(
+                            right: 4,
+                            bottom: 4,
+                            child: _CardOptionsButton(
+                              slot: widget.slot,
+                              onTap: widget.onMenu,
+                            ),
+                          ),
                       ],
                     ),
                   ),
@@ -3245,6 +3860,44 @@ class _SnapshotCardState extends State<_SnapshotCard> {
                   ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The small options button on a snapshot card: it appears while the card is
+/// hovered or focused and opens the same menu as a long press or right click.
+class _CardOptionsButton extends StatelessWidget {
+  const _CardOptionsButton({required this.slot, required this.onTap});
+
+  final SaveSlot slot;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'Snapshot options',
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          key: ValueKey('snapshot-options-${slot.id}'),
+          // A thumb-sized target even though the dot drawn is small.
+          width: 48,
+          height: 48,
+          alignment: Alignment.center,
+          child: Container(
+            width: 26,
+            height: 26,
+            decoration: BoxDecoration(
+              color: const Color(0xCC05151F),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: const Color(0x66DDE6F4)),
+            ),
+            child: const Icon(Symbols.moreHoriz, size: 16, color: Tokens.text),
           ),
         ),
       ),
@@ -3559,6 +4212,73 @@ class _CoverPicturePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_CoverPicturePainter old) => old.image != image;
+}
+
+/// The speed shown while playing: a small glass pill in the stage's own style,
+/// reading "2x" or, when the core cannot keep the chosen speed, "4x · 2.4x
+/// reached". A tap returns to normal speed.
+class _SpeedPill extends StatelessWidget {
+  const _SpeedPill({
+    required this.speed,
+    required this.reached,
+    required this.onTap,
+  });
+
+  final int speed;
+
+  /// What the core actually reached, when it was measured.
+  final double? reached;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final short = reached != null && reached! < speed - 0.15;
+    final text = short
+        ? '$speed× · ${reached!.toStringAsFixed(1)}× reached'
+        : '$speed×';
+    return Semantics(
+      button: true,
+      label: short
+          ? '$speed times speed asked, ${reached!.toStringAsFixed(1)} reached. Return to normal speed'
+          : '$speed times speed. Return to normal speed',
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          key: const Key('speed-pill'),
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: const Color(0xFF0F2029),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFF26343D)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Symbols.fastForward,
+                size: 16,
+                color: Tokens.text,
+                fill: 1,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                text,
+                style: Tokens.body(
+                  size: 13,
+                  weight: FontWeight.w600,
+                  color: Colors.white,
+                  height: null,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// The launch notice: a 52 px pill that sits under the top edge, not the

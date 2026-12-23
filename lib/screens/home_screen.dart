@@ -317,13 +317,20 @@ class _HomeScreenState extends State<HomeScreen> {
     ),
   );
 
-  void _play(GameEntry g) => launchGame(
-    context,
-    state,
-    g,
-    resume: g.lastPlayedMs > 0,
-    onOpenSystems: widget.onOpenCores,
-  );
+  Future<void> _play(GameEntry g) async {
+    // Coming back from a game lands on the cover it was started from, with
+    // its updated picture and play time -- not on whatever was selected
+    // before.
+    setState(() => _selectedId = g.id);
+    await launchGame(
+      context,
+      state,
+      g,
+      resume: g.lastPlayedMs > 0,
+      onOpenSystems: widget.onOpenCores,
+    );
+    if (mounted) setState(() {});
+  }
 
   List<GameEntry> _visible() {
     final q = _search.text.trim().toLowerCase();
@@ -832,7 +839,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// the one-line docks use. The desktop dock's own line stays unchanged.
   String _foldMeta(GameEntry game) {
     final playtime = playtimeLabel(state, game.id);
-    final when = playtime != '—'
+    final when = playtime != null
         ? '$playtime played'
         : game.lastPlayedMs > 0
         ? lastPlayedLabel(game.lastPlayedMs)
