@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/content_importer.dart';
+import '../services/game_titles.dart';
 import '../services/hash_verifier.dart';
 import '../services/scoped_files.dart';
 import '../services/system_labels.dart';
@@ -315,6 +316,12 @@ class _ImportScreenState extends State<ImportScreen>
     final importer = ContentImporter(const PlatformHashVerifier());
     final catalog = {for (final m in state.registry.catalog) m.id: m};
     final known = state.games.map((g) => g.sha1).toSet();
+    // The library's own names, so a file it already knows is shown under
+    // the title the player gave it, not under its dump name.
+    final knownTitles = {
+      for (final g in state.games)
+        if (g.sha1.isNotEmpty && g.title.trim().isNotEmpty) g.sha1: g.title,
+    };
     final scanned = <ImportResult>[];
     // When the managed folder exists, copy picked files into it so every
     // game lands in one place. Directories and missing paths pass through
@@ -336,6 +343,7 @@ class _ImportScreenState extends State<ImportScreen>
           File(input).absolute.path,
           knownShas: known,
           catalog: catalog,
+          knownTitles: knownTitles,
         );
         scanned.add(one);
         live(one);
@@ -344,6 +352,7 @@ class _ImportScreenState extends State<ImportScreen>
           Directory(input).absolute.path,
           knownShas: known,
           catalog: catalog,
+          knownTitles: knownTitles,
           onResult: live,
         );
         if (scan.manifestError != null) throw StateError(scan.manifestError!);
@@ -683,6 +692,23 @@ class _ImportScreenState extends State<ImportScreen>
     } catch (_) {
       return game?.fileSize ?? 0;
     }
+  }
+
+  /// The name a row shows: the library's own title for the same game (by
+  /// content hash, or by file when the hash is not known), else the cleaned
+  /// file name, and the cartridge header only when the file name says
+  /// nothing. The same order the importer uses when it stores a title.
+  String _titleOf(ImportResult r) {
+    final path = r.filePath;
+    final sha = r.game?.sha1 ?? '';
+    for (final g in state.games) {
+      if (sha.isNotEmpty && g.sha1 == sha) return g.title;
+      if (g.filePath == path) return g.title;
+    }
+    return gameTitle(
+      filePath: path,
+      headerTitle: r.game?.headerTitle ?? '',
+    );
   }
 
   // ---------------------------------------------------------------------
@@ -1222,6 +1248,7 @@ class _ImportScreenState extends State<ImportScreen>
       kindOf: _kindOf,
       systemOf: _systemOf,
       sizeOf: _sizeOf,
+      titleOf: _titleOf,
       phone: phone,
     );
     final summary = _ReviewSummary(
@@ -1253,26 +1280,30 @@ class _ImportScreenState extends State<ImportScreen>
     // the right edge of the same content width. The list keeps 24 px clear
     // of the summary; a narrower window falls back to the stacked layout
     // above instead of squeezing the list under the panel.
+    //
+    // A Row, not a Stack: the summary is usually taller than the rows (one
+    // game, four actions), and a Stack does not hit-test a child that hangs
+    // outside its box, so its buttons would paint but not press.
     final listWidth = math.min(820.0, width - 464);
-    return SizedBox(
-      height: math.max(92.0, _reviewable.length * 92.0),
-      child: Stack(
-        children: [
-          Positioned(
-            left: 0,
-            top: 0,
-            width: listWidth,
-            child: KeyedSubtree(key: const Key('import-review-list'), child: list),
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: listWidth,
+          child: KeyedSubtree(key: const Key('import-review-list'), child: list),
+        ),
+        const SizedBox(width: 24),
+        Expanded(
+          child: Align(
+            alignment: Alignment.topRight,
+            child: SizedBox(
+              width: 440,
+              child: KeyedSubtree(
+                  key: const Key('import-review-summary'), child: summary),
+            ),
           ),
-          Positioned(
-            right: 0,
-            top: 0,
-            width: 440,
-            child: KeyedSubtree(
-                key: const Key('import-review-summary'), child: summary),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -2069,6 +2100,7 @@ class _ReviewList extends StatelessWidget {
     required this.kindOf,
     required this.systemOf,
     required this.sizeOf,
+    required this.titleOf,
     required this.phone,
   });
 
@@ -2076,6 +2108,7 @@ class _ReviewList extends StatelessWidget {
   final _FileKind Function(ImportResult) kindOf;
   final String Function(ImportResult) systemOf;
   final int Function(ImportResult) sizeOf;
+  final String Function(ImportResult) titleOf;
   final bool phone;
 
   @override
@@ -2094,6 +2127,7 @@ class _ReviewList extends StatelessWidget {
               _ReviewRow(
                 result: results[i],
                 kind: kindOf(results[i]),
+                title: titleOf(results[i]),
                 system: systemOf(results[i]),
                 bytes: sizeOf(results[i]),
                 phone: phone,
@@ -2110,6 +2144,7 @@ class _ReviewRow extends StatelessWidget {
   const _ReviewRow({
     required this.result,
     required this.kind,
+    required this.title,
     required this.system,
     required this.bytes,
     required this.phone,
@@ -2118,6 +2153,7 @@ class _ReviewRow extends StatelessWidget {
 
   final ImportResult result;
   final _FileKind kind;
+  final String title;
   final String system;
   final int bytes;
   final bool phone;
@@ -2125,9 +2161,6 @@ class _ReviewRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final title = kind == _FileKind.noCore || kind == _FileKind.notGame
-        ? _fileName(result.filePath)
-        : _prettyName(result.filePath);
     final subtitle = switch (kind) {
       _FileKind.ready => '${systemLabel(system)} · ${_size(bytes)}',
       _FileKind.duplicate =>
@@ -2639,31 +2672,6 @@ class _SmallAction extends StatelessWidget {
 // ---------------------------------------------------------------------------
 // Small formatting helpers
 // ---------------------------------------------------------------------------
-
-/// "ember-circuit.gba" -> "Ember Circuit" for the review row.
-String _prettyName(String filePath) {
-  final name = filePath.split(RegExp(r'[\\/]')).last;
-  final dot = name.lastIndexOf('.');
-  var stem = dot > 0 ? name.substring(0, dot) : name;
-  // A region or revision tag is metadata, not part of the title.
-  stem = stem.replaceAll(
-    RegExp(r'\s*\((usa|europe|japan|world|rev [^)]*)\)',
-        caseSensitive: false),
-    '',
-  );
-  final words = stem
-      .replaceAll(RegExp(r'[_-]+'), ' ')
-      .split(' ')
-      .where((w) => w.isNotEmpty);
-  return words
-      .map((w) => w.length == 1
-          ? w.toUpperCase()
-          : '${w[0].toUpperCase()}${w.substring(1)}')
-      .join(' ');
-}
-
-/// The raw file name, for rows whose content is not a game.
-String _fileName(String filePath) => filePath.split(RegExp(r'[\\/]')).last;
 
 String _size(int bytes) {
   if (bytes <= 0) return 'unknown size';

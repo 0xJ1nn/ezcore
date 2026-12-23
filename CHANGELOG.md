@@ -7,6 +7,8 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- Add games Review and the stored library title both use the same clean name: what the library already has for a game wins, then the file name without its extension, underscores, region and revision tags, dump flags or version tags, and a cartridge's own header title only when the file name is no title at all (no letters, or just a code) because a header reads worse than a good file name. [ios, android, macos, linux, windows]
+- The Review summary's buttons are pressable again when the list is short: the panel and the list share a row instead of the panel hanging outside a fixed-height stack. [ios, android, macos, linux, windows]
 - Add games shows a back control on every step. It answers a mouse or a finger, a keyboard (focus it and press Enter) and a controller (d-pad to it, A), and during a scan it stops the scan instead of leaving. [ios, android, macos, linux, windows]
 - Add games keeps one focus owner on its source cards: hovering a card moves the single focus glow to it instead of lighting a second one, and the Removable drive card is disabled when no drive is connected. The copy only mentions a controller when one is connected. [ios, android, macos, linux, windows]
 - Add games can take files dropped onto its window on macOS, Windows and Linux: dropping one file, several files or a folder starts one scan of everything dropped, with a ring drawn over the page while the drag is over it. The drop support comes from `desktop_drop` (Apache-2.0), which is listed with its dependencies in `THIRD_PARTY_NOTICES.md`. [macos, linux, windows]

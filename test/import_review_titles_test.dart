@@ -13,8 +13,8 @@ import 'package:ezcore/state/app_state.dart';
 import 'font_loading.dart';
 
 /// Review names a game, not a file: no extension, no underscores, no region
-/// or version tags, and the title the header or the library already knows
-/// wins over the file name.
+/// or version tags. What the library already has wins, then the cleaned file
+/// name, and the cartridge header only when the file name is no title.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
@@ -35,24 +35,29 @@ void main() {
     }
   }
 
-  GameEntry game(String path) => GameEntry(
+  GameEntry game(String path, {String sha1 = '', String headerTitle = ''}) =>
+      GameEntry(
         id: 'test-$path',
         title: path,
         system: 'gba',
         filePath: path,
         extension: 'gba',
         coreId: 'advancebit',
+        sha1: sha1,
+        headerTitle: headerTitle,
       );
 
   /// A library entry for a file that was imported earlier, under the name
   /// the player sees.
-  GameEntry libraryGame(String path, String title) => GameEntry(
+  GameEntry libraryGame(String path, String title, {String sha1 = ''}) =>
+      GameEntry(
         id: 'lib-$path',
         title: title,
         system: 'gba',
         filePath: path,
         extension: 'gba',
         coreId: 'advancebit',
+        sha1: sha1,
       );
 
   /// Opens the flow with [library] already in the collection.
@@ -107,9 +112,6 @@ void main() {
   testWidgets('the file name noise is gone from a review title', (tester) async {
     await open(
       tester,
-      library: [
-        libraryGame('Games/GBA/invented_title_v1.2.gba', 'Invented Title'),
-      ],
       scanFixture: ImportScanFixture(
         root: '~/Games',
         results: [
@@ -142,13 +144,15 @@ void main() {
       (tester) async {
     await open(
       tester,
-      library: [libraryGame('Games/GBA/invented_code.gba', 'Paper Lunar')],
+      library: [
+        libraryGame('Games/GBA/invented_code.gba', 'Paper Lunar', sha1: 'abc'),
+      ],
       scanFixture: ImportScanFixture(
         root: '~/Games',
         results: [
           ImportResult(
             filePath: 'Games/GBA/invented_code.gba',
-            game: game('Games/GBA/invented_code.gba'),
+            game: game('Games/GBA/invented_code.gba', sha1: 'abc'),
           ),
         ],
       ),
@@ -156,6 +160,51 @@ void main() {
     await scan(tester);
     expect(find.text('Paper Lunar'), findsOneWidget);
     expect(find.text('Invented Code'), findsNothing);
+  });
+
+  testWidgets('a cleaned file name wins over the cartridge header',
+      (tester) async {
+    await open(
+      tester,
+      scanFixture: ImportScanFixture(
+        root: '~/Games',
+        results: [
+          ImportResult(
+            filePath: 'Games/GBA/invented_quest.gba',
+            game: game('Games/GBA/invented_quest.gba',
+                headerTitle: 'INVENTEDQUEST'),
+          ),
+        ],
+      ),
+    );
+    await scan(tester);
+    // Twelve capitals without spaces read worse than a good file name.
+    expect(find.text('Invented Quest'), findsOneWidget);
+    expect(find.text('Inventedquest'), findsNothing);
+  });
+
+  testWidgets('the header title is used when the file name is only a code',
+      (tester) async {
+    await open(
+      tester,
+      scanFixture: ImportScanFixture(
+        root: '~/Games',
+        results: [
+          ImportResult(
+            filePath: 'Games/GBA/AE7J.gba',
+            game: game('Games/GBA/AE7J.gba', headerTitle: 'EMBER RUN'),
+          ),
+          ImportResult(
+            filePath: 'Games/GBA/0042.gba',
+            game: game('Games/GBA/0042.gba', headerTitle: 'NIGHT SHIFT'),
+          ),
+        ],
+      ),
+    );
+    await scan(tester);
+    expect(find.text('Ember Run'), findsOneWidget);
+    expect(find.text('Night Shift'), findsOneWidget);
+    expect(find.text('Ae7j'), findsNothing);
   });
 
   testWidgets('the header title is used when the file carries one',
@@ -175,25 +224,76 @@ void main() {
       for (var i = 0; i < title.length; i++) {
         bytes[0xA0 + i] = title.codeUnitAt(i);
       }
-      path = '${folder.path}${Platform.pathSeparator}invented_noise_v1.gba';
+      path = '${folder.path}${Platform.pathSeparator}AE7J.gba';
       await File(path).writeAsBytes(bytes);
     });
     addTearDown(() => folder.delete(recursive: true));
     // No scripted scan: the real importer reads the header.
     await open(tester);
+    bool shown() => find.text('Ember Run').evaluate().isNotEmpty;
     await tester.runAsync(() async {
       // The watched folder is the one holding the fixture.
-      final state = tester
+      final screen = tester
           .widget<MaterialApp>(find.byType(MaterialApp))
           .home as ImportScreen;
-      await state.state.removeRomFolder('/Games');
-      await state.state.addRomFolder(folder.path);
+      await screen.state.removeRomFolder('/Games');
+      await screen.state.addRomFolder(folder.path);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('import-source-watched')));
+      // A real scan of a real folder: wait for it instead of assuming a
+      // fixed number of frames is enough on every host.
+      for (var i = 0; i < 250 && !shown(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
     });
-    await tester.pump();
-    await scan(tester);
+    await tester.pumpAndSettle();
     // The header says it in capitals; the row reads it as a title.
     expect(find.text('Ember Run'), findsOneWidget);
-    expect(find.text('Invented Noise'), findsNothing);
+  });
+
+  testWidgets('the clean name is the title the game is stored with',
+      (tester) async {
+    late Directory folder;
+    late String path;
+    await tester.runAsync(() async {
+      folder = await Directory.systemTemp.createTemp('ezcore_review_store');
+      final bytes = List<int>.filled(4096, 0xFF);
+      const magic = [0x24, 0xFF, 0xAE, 0x51, 0x69, 0x9A, 0xA2, 0x21];
+      for (var i = 0; i < magic.length; i++) {
+        bytes[0x04 + i] = magic[i];
+      }
+      path = '${folder.path}${Platform.pathSeparator}'
+          'invented_title_v1.2_(Europe).gba';
+      await File(path).writeAsBytes(bytes);
+    });
+    addTearDown(() => folder.delete(recursive: true));
+    final state = await open(tester);
+    bool listed() => find.text('Invented Title').evaluate().isNotEmpty;
+    await tester.runAsync(() async {
+      await state.removeRomFolder('/Games');
+      await state.addRomFolder(folder.path);
+      // The managed-folder copy would bring the file in under the same name;
+      // scan this folder in place so the fixture is read where it was made.
+      await state.declineEzcoreRomsFolder();
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('import-source-watched')));
+      for (var i = 0; i < 250 && !listed(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Invented Title'), findsOneWidget);
+    final add = find.byKey(const Key('import-add-games'));
+    await tester.ensureVisible(add);
+    await tester.pumpAndSettle();
+    await tester.tap(add);
+    for (var i = 0; i < 100 && state.games.isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await tester.pumpAndSettle();
+    expect(state.games.single.title, 'Invented Title');
   });
 
   testWidgets('no text runs under the summary panel at 1266 px or on a phone',

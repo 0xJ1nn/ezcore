@@ -255,7 +255,7 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(result.game, isNotNull);
       expect(result.game!.id, 'imp-$hash');
-      expect(result.game!.title, 'mygame.gba');
+      expect(result.game!.title, 'Mygame');
       expect(result.game!.system, 'gba');
       expect(result.game!.extension, 'gba');
       expect(result.game!.filePath, file.path);
