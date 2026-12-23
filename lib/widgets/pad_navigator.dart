@@ -205,6 +205,54 @@ class FocusOwner extends ChangeNotifier {
   FocusNode? get selectedCover => _selectedCover;
   FocusNode? get opener => _opener;
 
+  final List<MainControlState> _mains = <MainControlState>[];
+
+  /// Whether [node] is on the page in front. The library's bar and cover stay
+  /// alive under an opened page, where focus would be out of sight.
+  bool _inFront(FocusNode? node) {
+    final context = node?.context;
+    if (context == null || !context.mounted) return false;
+    return ModalRoute.of(context)?.isCurrent ?? true;
+  }
+
+  /// Whether no control has the focus: a page holds it, or nothing does.
+  bool get _idle {
+    final focus = FocusManager.instance.primaryFocus;
+    return focus == null || focus is FocusScopeNode || focus.skipTraversal;
+  }
+
+  FocusNode? get _main {
+    final here = _mains.where((m) => m._onTop);
+    final best = here.where((m) => m.widget.preferred).lastOrNull;
+    return (best ?? here.firstOrNull)?._target;
+  }
+
+  /// Selects the page's [MainControl]. False when the page has none.
+  bool focusMain() {
+    final node = _main;
+    if (node == null) return false;
+    _focus(node);
+    Scrollable.ensureVisible(node.context!, alignment: 0.5);
+    return true;
+  }
+
+  /// Enter or A while nothing is selected uses the page's main control.
+  bool activateMain() {
+    if (!_idle) return false;
+    final node = _main;
+    if (node == null) return false;
+    _focus(node);
+    Actions.maybeInvoke(node.context!, const ActivateIntent());
+    return true;
+  }
+
+  /// A page opened with keys or a pad shows its selection from the start. A
+  /// pointer or a finger has no selection to show.
+  void _offerMain() {
+    if (InputMode.shared.lastSource == OrbitInputSource.pointer) return;
+    if (_idle && !modalOpen) focusMain();
+  }
+
   void _focus(FocusNode node) {
     if (node.context?.mounted ?? false) node.requestFocus();
   }
@@ -294,6 +342,8 @@ class FocusOwner extends ChangeNotifier {
       return true;
     }
 
+    if (from == null && _idle && focusMain()) return true;
+
     // The bar is a row of stops: left/right walk it, and the direction that
     // points away from the edge it stands on returns to the page.
     if (_bar.contains(focus)) {
@@ -313,11 +363,18 @@ class FocusOwner extends ChangeNotifier {
         OrbitFocusEdge.side => TraversalDirection.right,
       };
       if (dir == leave) {
-        final back = _returnFromBar ?? _focusByScreen[_screen];
+        // What had the focus before may be gone: another page, a filtered game.
+        final back = [
+          _returnFromBar,
+          _focusByScreen[_screen],
+        ].where((n) => n?.context?.mounted ?? false).firstOrNull;
         if (back != null) {
           _focus(back);
           return true;
         }
+      }
+      if (dir == leave && (focusMain() || focus.focusInDirection(dir))) {
+        return true;
       }
       _bump(dir, focus);
       return false;
@@ -360,7 +417,7 @@ class FocusOwner extends ChangeNotifier {
     // Nothing in the page takes that direction: hand focus to the bar when
     // it points at it (left on the side bar, up on a top bar, down on a
     // floating one), remembering exactly where it came from.
-    final enter = _bar.isNotEmpty
+    final enter = _bar.isNotEmpty && _inFront(_bar.first)
         ? switch (_barEdge) {
             OrbitFocusEdge.top => TraversalDirection.up,
             OrbitFocusEdge.bottom => TraversalDirection.down,
@@ -375,14 +432,13 @@ class FocusOwner extends ChangeNotifier {
     // With the bar at the top or the bottom, left at the first column just
     // bumps the row end; only the side bar takes it (the old rail behaviour).
     if (dir == TraversalDirection.left &&
-        _rail != null &&
+        _inFront(_rail) &&
         (_bar.isEmpty || _barEdge == OrbitFocusEdge.side)) {
       _focus(_rail!);
       return true;
     }
     if (dir == TraversalDirection.up &&
-        _selectedCover != null &&
-        (_selectedCover!.context?.mounted ?? false)) {
+        _inFront(_selectedCover)) {
       // Coming up from the dock lands on the selected cover, not the first.
       // A different look can leave the shelf unmounted; then there is nothing
       // to return to and the row-end bump below is the honest answer.
@@ -438,6 +494,10 @@ class FocusOwner extends ChangeNotifier {
         if (_heldKeys.add(event.logicalKey)) startRepeat(dir, from: from);
         return KeyEventResult.handled;
       }
+      final enter =
+          event.logicalKey == LogicalKeyboardKey.enter ||
+          event.logicalKey == LogicalKeyboardKey.numpadEnter;
+      if (enter && activateMain()) return KeyEventResult.handled;
     } else if (event is KeyUpEvent) {
       _heldKeys.remove(event.logicalKey);
       stopRepeat();
@@ -500,6 +560,53 @@ class FocusRouteObserver extends NavigatorObserver {
 }
 
 final FocusRouteObserver focusRouteObserver = FocusRouteObserver();
+
+/// Marks the control a page is for: Play on a game's page, Add games on an
+/// empty shelf, the selected game in the library.
+///
+/// Arrows, Enter and a pad start here when nothing is selected yet. Of
+/// several, the [preferred] one is used, else the first.
+class MainControl extends StatefulWidget {
+  const MainControl({super.key, required this.child, this.preferred = true});
+
+  final Widget child;
+  final bool preferred;
+
+  @override
+  State<MainControl> createState() => MainControlState();
+}
+
+class MainControlState extends State<MainControl> {
+  final FocusNode _node = FocusNode(
+    debugLabel: 'main control',
+    canRequestFocus: false,
+    skipTraversal: true,
+  );
+
+  bool get _onTop => mounted && (ModalRoute.of(context)?.isCurrent ?? true);
+  FocusNode? get _target => _node.traversalDescendants.firstOrNull;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusOwner.shared._mains.add(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) FocusOwner.shared._offerMain();
+    });
+  }
+
+  @override
+  void dispose() {
+    FocusOwner.shared._mains.remove(this);
+    _node.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      Focus(focusNode: _node, child: widget.child);
+}
+
 
 /// Lets a controller drive every menu: d-pad moves the single focus, A
 /// activates it, B goes back. Works with any widget Flutter can focus and
@@ -580,6 +687,7 @@ class _PadNavigatorState extends State<PadNavigator> {
     switch (e.code) {
       case 'a':
       case 'start':
+        if (FocusOwner.shared.activateMain()) return;
         final ctx = FocusManager.instance.primaryFocus?.context;
         if (ctx != null) Actions.maybeInvoke(ctx, const ActivateIntent());
       case 'b':

@@ -8,6 +8,9 @@ All notable changes to ezCORE are documented here. The format follows
 
 ### Fixed
 - Games for home consoles no longer vanish from the library. On a tablet held sideways, and in a desktop window as low as a common laptop screen, NES, Master System and Atari 2600 games were counted but not shown. [ios, android, macos, linux, windows]
+- The library, the empty shelf and a game's page work with only a keyboard or a controller. The first arrow selects the main button or the selected game, Enter uses it, and the bar at the bottom names the outlined game. Focus no longer slips onto controls hidden behind an opened page or the pause menu, and it returns to the game you left. [ios, android, macos, linux, windows]
+- Escape in the library's search field clears it and goes back to the games. [macos, linux, windows]
+- A version number in a file name keeps its dot: "Vell Run 2.5", not "Vell Run 2 5". [ios, android, macos, linux, windows]
 - System cards show the system's short name instead of the name of a picture file. [ios, android, macos, linux, windows]
 - Zipped games work. A zip that holds one cartridge game is added and started like the game itself, and a zipped and an unzipped copy count as one game with the same saves. Before, a zip was refused, and no system could open one. The zip stays as it is; ezCORE unpacks the game into its own folder when it starts. A zip that is damaged, locked with a password or holds several games is refused with the reason. [ios, android, macos, linux, windows]
 - Atari 2600 and Master System games that end in `.bin` can be added again. They were refused because a system that cannot be played yet uses the same ending. [android, macos, linux, windows]

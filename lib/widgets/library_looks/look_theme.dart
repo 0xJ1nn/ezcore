@@ -5,8 +5,10 @@ import 'package:flutter/material.dart';
 import '../../models/game_entry.dart';
 import '../../services/human_time.dart';
 import '../../state/app_state.dart';
+import '../../state/input_mode.dart';
 import '../../theme/symbols.dart';
 import '../../theme/tokens.dart';
+import '../pad_navigator.dart' show MainControl;
 
 /// Values shared by the four library looks (design §8.1).
 ///
@@ -129,6 +131,8 @@ class LookActions {
     required this.selectedId,
     required this.state,
     required this.onTap,
+    this.dockId,
+    this.onFocus,
   });
 
   final List<GameEntry> games;
@@ -137,6 +141,18 @@ class LookActions {
 
   /// Selecting an unselected cover; tapping the selected one resumes it.
   final ValueChanged<GameEntry> onTap;
+
+  /// The game the dock below names, which is where arrows start.
+  final String? dockId;
+
+  /// Arrows or a pad moved to a cover, so the dock should name that game.
+  final ValueChanged<GameEntry>? onFocus;
+
+  Widget focusable(GameEntry game, Widget tile) => GameFocus(
+    preferred: game.id == dockId,
+    onFocus: () => onFocus?.call(game),
+    child: tile,
+  );
 
   bool selected(GameEntry game) => game.id == selectedId;
 
@@ -202,3 +218,35 @@ String sizeLabel(GameEntry game) => fileSizeLabel(game.fileSize);
 /// Glyph for a favourite in a list row: a filled heart after the title.
 Widget favoriteGlyph() =>
     const Icon(Symbols.favorite, size: 16, color: Tokens.iconBlue, fill: 1);
+
+/// A cover in the library. Moving to it with keys or a pad selects its game,
+/// so the outline and the dock never name two different games. A pointer
+/// passing over a cover selects nothing.
+class GameFocus extends StatelessWidget {
+  const GameFocus({
+    super.key,
+    required this.preferred,
+    required this.onFocus,
+    required this.child,
+  });
+
+  final bool preferred;
+  final VoidCallback onFocus;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => MainControl(
+    preferred: preferred,
+    child: Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (focused) {
+        if (focused &&
+            InputMode.shared.lastSource != OrbitInputSource.pointer) {
+          onFocus();
+        }
+      },
+      child: child,
+    ),
+  );
+}

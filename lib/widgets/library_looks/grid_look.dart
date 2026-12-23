@@ -53,7 +53,7 @@ class GridLook extends StatelessWidget {
           itemBuilder: (context, i) {
             final game = games[i];
             final badge = lookBadge(game, actions.state);
-            return LookTile(
+            return actions.focusable(game, LookTile(
               onTap: () => actions.onTap(game),
               radius: Tokens.radiusCover,
               lift: 1.02,
@@ -78,7 +78,7 @@ class GridLook extends StatelessWidget {
                   actions.state.romFolders,
                 ),
               ),
-            );
+            ),);
           },
         );
       },

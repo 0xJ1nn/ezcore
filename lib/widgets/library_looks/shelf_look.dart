@@ -110,7 +110,7 @@ class _ShelfRow extends StatelessWidget {
           final game = games[i];
           final selected = actions.selected(game);
           final badge = lookBadge(game, actions.state);
-          return LookTile(
+          return actions.focusable(game, LookTile(
             onTap: () => actions.onTap(game),
             radius: 8,
             lift: 1.02,
@@ -133,7 +133,7 @@ class _ShelfRow extends StatelessWidget {
                 actions.state.romFolders,
               ),
             ),
-          );
+          ),);
         },
       ),
     );

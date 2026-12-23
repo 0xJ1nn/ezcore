@@ -165,7 +165,10 @@ String cleanFileName(String filePath) {
   });
   rest = rest.replaceAll(_version, ' ');
   rest = rest.replaceAll(RegExp(r'\s+'), ' ').trim();
-  if (!written) rest = rest.replaceAll(RegExp(r'[_\-.]+'), ' ');
+  // A dot between two digits is part of a number: `Game_2.5`.
+  if (!written) {
+    rest = rest.replaceAll(RegExp(r'[_\-]+|\.(?!\d)|(?<!\d)\.'), ' ');
+  }
   rest = rest.replaceAll(RegExp(r'\s+'), ' ').trim();
   // Nothing left once the tags are gone: the tag was the whole name.
   if (rest.isEmpty) return stem.trim();

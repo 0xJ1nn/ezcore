@@ -121,7 +121,7 @@ class _ListRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final selected = actions.selected(game);
     final badge = lookBadge(game, actions.state);
-    return LookTile(
+    return actions.focusable(game, LookTile(
       onTap: () => actions.onTap(game),
       radius: 12,
       lift: 1,
@@ -193,7 +193,7 @@ class _ListRow extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ),);
   }
 }
 
@@ -225,7 +225,7 @@ class _PhoneList extends StatelessWidget {
       itemBuilder: (context, i) {
         final game = actions.games[i];
         final selected = actions.selected(game);
-        return LookTile(
+        return actions.focusable(game, LookTile(
           onTap: () => actions.onTap(game),
           radius: 10,
           lift: 1,
@@ -302,7 +302,7 @@ class _PhoneList extends StatelessWidget {
               ],
             ),
           ),
-        );
+        ),);
       },
     );
   }

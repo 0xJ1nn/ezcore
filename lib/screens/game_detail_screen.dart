@@ -24,6 +24,7 @@ import '../widgets/orbit_dialog.dart';
 import '../widgets/orbit_sheet.dart';
 import '../widgets/snapshot_menu.dart';
 import '../widgets/orbit_widgets.dart';
+import '../widgets/pad_navigator.dart' show MainControl;
 import 'cheats_screen.dart';
 import 'launch.dart';
 
@@ -1572,6 +1573,7 @@ class _ActionButton extends StatefulWidget {
 
 class _ActionButtonState extends State<_ActionButton> {
   bool _hover = false;
+  bool _focus = false;
 
   @override
   Widget build(BuildContext context) {
@@ -1588,7 +1590,7 @@ class _ActionButtonState extends State<_ActionButton> {
         ? 17.0
         : (widget.width != null ? math.min(18.0, widget.width! * 0.10) : 22.0);
     final gap = widget.fontSize >= 16 ? 9.0 : 8.0;
-    return MouseRegion(
+    final button = MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: Semantics(
@@ -1605,6 +1607,7 @@ class _ActionButtonState extends State<_ActionButton> {
           child: InkWell(
             borderRadius: BorderRadius.circular(Tokens.radiusPrimary),
             onTap: widget.onPressed,
+            onFocusChange: (focus) => setState(() => _focus = focus),
             child: AnimatedContainer(
               duration: Tokens.fastDur,
               curve: Tokens.ease,
@@ -1616,6 +1619,15 @@ class _ActionButtonState extends State<_ActionButton> {
               ),
               padding: EdgeInsets.symmetric(horizontal: actionPad),
               decoration: decoration,
+              foregroundDecoration: _focus
+                  ? BoxDecoration(
+                      borderRadius: BorderRadius.circular(Tokens.radiusPrimary),
+                      border: Border.all(
+                        color: widget.primary ? Colors.white : Tokens.accentHi,
+                        width: 2,
+                      ),
+                    )
+                  : null,
               child: Row(
                 mainAxisSize: widget.width == null
                     ? MainAxisSize.max
@@ -1669,6 +1681,7 @@ class _ActionButtonState extends State<_ActionButton> {
         ),
       ),
     );
+    return widget.primary ? MainControl(child: button) : button;
   }
 }
 

@@ -44,6 +44,9 @@ class WallLook extends StatelessWidget {
           final col = compact ? i : i % _columns;
           children.add(
             _WallCard(
+              // The order changes with the selection; the focus stays with
+              // the game.
+              key: ValueKey(games[i].id),
               game: games[i],
               actions: actions,
               size: size,
@@ -79,6 +82,7 @@ class WallLook extends StatelessWidget {
 
 class _WallCard extends StatelessWidget {
   const _WallCard({
+    super.key,
     required this.game,
     required this.actions,
     required this.size,
@@ -113,7 +117,7 @@ class _WallCard extends StatelessWidget {
         child: Transform(
           transform: matrix,
           alignment: Alignment.center,
-          child: LookTile(
+          child: actions.focusable(game, LookTile(
             onTap: () => actions.onTap(game),
             radius: 7,
             lift: 1,
@@ -139,7 +143,7 @@ class _WallCard extends StatelessWidget {
                 ),
               ),
             ),
-          ),
+          ),),
         ),
       ),
     );
