@@ -819,10 +819,14 @@ class _CoreRowState extends State<_CoreRow> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
                               widget.title,
-                              maxLines: 2,
+                              // A core covering many systems lists them all;
+                              // the row grows with the text rather than
+                              // ending the list in "Game ...".
+                              maxLines: 4,
                               overflow: TextOverflow.ellipsis,
                               style: Tokens.body(
                                 size: 17,
