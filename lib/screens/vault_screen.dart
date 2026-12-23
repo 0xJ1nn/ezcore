@@ -1127,12 +1127,15 @@ class _VerticalRow extends StatelessWidget {
     );
     const restFill = Color(0x09DDE6F4);
 
-    return SizedBox(
-      height: rowHeight,
+    // A minimum, not a fixed height: a wrapped title or time makes the card
+    // taller and the row grows with it, so nothing is squeezed out.
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: rowHeight),
       child: Row(
         children: [
           SizedBox(
             width: _gutter,
+            height: rowHeight,
             child: Stack(
               clipBehavior: Clip.none,
               children: [
