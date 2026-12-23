@@ -99,7 +99,7 @@ void main() {
 
     expect(inOverlay(find.text('FIND A GAME')), findsOneWidget);
     expect(find.byKey(const Key('search-overlay-field')), findsOneWidget);
-    expect(inOverlay(find.text('Search')), findsOneWidget);
+    expect(inOverlay(find.text('Type a title or a system')), findsOneWidget);
     expect(inOverlay(find.text('RECENTLY PLAYED')), findsOneWidget);
     expect(resultTitle('lanterns'), findsOneWidget);
     expect(resultTitle('cinder'), findsOneWidget);

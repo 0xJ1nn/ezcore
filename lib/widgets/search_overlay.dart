@@ -312,8 +312,17 @@ class _SearchOverlayState extends State<SearchOverlay>
   Widget _field({required bool wide}) {
     final radius = BorderRadius.circular(wide ? 16 : 23);
     final query = _controller.text;
+    final textStyle = Tokens.display(
+      size: wide ? 32 : 17,
+      weight: FontWeight.w600,
+      color: Colors.white,
+      ls: 0,
+      height: null,
+    );
     // A field is one target: the whole box is the text field, and the clear
-    // glyph is a button beside it, not a floating icon inside it.
+    // glyph is a button beside it, not a floating icon inside it. The field
+    // fills the box, so its touch area is the whole pill, and its text and
+    // icon are centred on it.
     return Stack(
       children: [
         Positioned.fill(
@@ -331,13 +340,11 @@ class _SearchOverlayState extends State<SearchOverlay>
               focusNode: _focus,
               autofocus: true,
               onChanged: _setQuery,
-              style: Tokens.display(
-                size: wide ? 32 : 17,
-                weight: FontWeight.w600,
-                color: Colors.white,
-                ls: 0,
-                height: null,
-              ),
+              style: textStyle,
+              expands: true,
+              maxLines: null,
+              minLines: null,
+              textAlignVertical: TextAlignVertical.center,
               cursorWidth: 0,
               showCursor: false,
               decoration: InputDecoration(
@@ -354,51 +361,67 @@ class _SearchOverlayState extends State<SearchOverlay>
             ),
           ),
         ),
-        Positioned(
-          left: wide ? 32 : 16,
-          child: Icon(
-            Symbols.search,
-            size: wide ? 20 : 18,
-            color: _SearchColors.eyebrow,
+        Positioned.fill(
+          child: IgnorePointer(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: EdgeInsets.only(left: wide ? 32 : 16),
+                child: Icon(
+                  Symbols.search,
+                  size: wide ? 20 : 18,
+                  color: _SearchColors.eyebrow,
+                ),
+              ),
+            ),
           ),
         ),
         // The visible glyphs are drawn above the transparent-caret field so
         // the caret can sit directly after the text, as in the reference.
-        Positioned(
-          left: wide ? 72 : 56,
-          right: wide ? 24 : 56,
+        Positioned.fill(
           child: IgnorePointer(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(
-                  child: Text(
-                    query.isEmpty ? 'Search' : query,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Tokens.display(
-                      size: wide ? 32 : 17,
-                      weight: query.isEmpty ? FontWeight.w400 : FontWeight.w600,
-                      ls: 0,
-                      color: query.isEmpty
-                          ? _SearchColors.eyebrow
-                          : Colors.white,
-                      height: null,
+            child: Padding(
+              padding: EdgeInsets.only(
+                left: wide ? 72 : 56,
+                right: wide ? 24 : 56,
+              ),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        query.isEmpty ? 'Type a title or a system' : query,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Tokens.display(
+                          size: wide ? 32 : 17,
+                          weight: query.isEmpty
+                              ? FontWeight.w400
+                              : FontWeight.w600,
+                          ls: 0,
+                          color: query.isEmpty
+                              ? _SearchColors.eyebrow
+                              : Colors.white,
+                          height: null,
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 2),
+                    AnimatedBuilder(
+                      animation: _caret,
+                      builder: (context, _) => Container(
+                        width: wide ? 2 : 1.5,
+                        height: wide ? 36 : 22,
+                        color: _caret.value < 0.85
+                            ? _SearchColors.caret
+                            : Colors.transparent,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 2),
-                AnimatedBuilder(
-                  animation: _caret,
-                  builder: (context, _) => Container(
-                    width: wide ? 2 : 1.5,
-                    height: wide ? 36 : 22,
-                    color: _caret.value < 0.85
-                        ? _SearchColors.caret
-                        : Colors.transparent,
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
