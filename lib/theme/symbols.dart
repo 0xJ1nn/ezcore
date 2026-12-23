@@ -84,7 +84,6 @@ abstract final class Symbols {
   static const IconData key = IconData(0xe73c, fontFamily: _family);
   static const IconData keyboard = IconData(0xe312, fontFamily: _family);
   static const IconData lock = IconData(0xe899, fontFamily: _family);
-  static const IconData lockOpen = IconData(0xe89a, fontFamily: _family);
   static const IconData logout = IconData(0xe9ba, fontFamily: _family);
   static const IconData memory = IconData(0xe322, fontFamily: _family);
   static const IconData moreHoriz = IconData(0xe5d3, fontFamily: _family);
@@ -210,7 +209,6 @@ abstract final class Symbols {
     key,
     keyboard,
     lock,
-    lockOpen,
     logout,
     memory,
     moreHoriz,

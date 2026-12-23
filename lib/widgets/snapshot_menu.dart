@@ -40,7 +40,7 @@ Future<SnapshotAction?> showSnapshotMenu(
       ),
       OrbitSheetItem(
         label: locked ? 'Unlock' : 'Lock',
-        icon: locked ? Symbols.lockOpen : Symbols.lock,
+        icon: Symbols.lock,
         value: SnapshotAction.lock,
       ),
       const OrbitSheetItem(
