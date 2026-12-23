@@ -283,9 +283,7 @@ void main() {
       final s = AppState.ephemeral()..loaded = true;
       s.games = games();
       final shell = Shell(state: s);
-      await t.pumpWidget(
-        MaterialApp(theme: Tokens.theme(), home: shell),
-      );
+      await t.pumpWidget(MaterialApp(theme: Tokens.theme(), home: shell));
       // The ambient backdrop animates forever, so settle with one timed pump.
       await t.pump(const Duration(milliseconds: 1500));
       return shell;
@@ -301,10 +299,12 @@ void main() {
         MaterialApp(
           theme: Tokens.theme(),
           home: InputAwareViewport(
-            child: Builder(builder: (context) {
-              seen = Layout.modifierOf(context);
-              return const SizedBox.shrink();
-            }),
+            child: Builder(
+              builder: (context) {
+                seen = Layout.modifierOf(context);
+                return const SizedBox.shrink();
+              },
+            ),
           ),
         ),
       );
@@ -383,8 +383,7 @@ void main() {
       final nds = c('dualscreen', 'nds');
       final nes = c('nesbyte', 'nes');
       s.registry.loadCatalog({
-        for (final core in [nds, nes])
-          core.id: jsonEncode(core.toJson()),
+        for (final core in [nds, nes]) core.id: jsonEncode(core.toJson()),
       });
       s.registry.install(nds, expectedSha256: 'pin');
       s.registry.install(nes, expectedSha256: 'pin');
