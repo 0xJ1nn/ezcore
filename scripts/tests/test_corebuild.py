@@ -172,7 +172,7 @@ class CoverageTest(unittest.TestCase):
 
     def test_every_shippable_core_has_one_recipe_and_one_lock_entry(self):
         shippable = {cid for cid, m in self.catalog.items() if cb.is_shippable(m)}
-        self.assertEqual(len(shippable), 18)
+        self.assertEqual(len(shippable), 19)
         self.assertEqual(set(self.recipes), shippable)
         self.assertEqual(set(self.lock["cores"]), shippable)
         self.assertEqual(self.recipes.keys() & {"citra_hold", "switch_hold"}, set())
@@ -376,7 +376,7 @@ class DriverArgumentTest(unittest.TestCase):
         rc, text = self.quiet(["--platform", "linux", "--all", "--dry-run",
                                "--out", str(out_dir)])
         self.assertEqual(rc, 0, text)
-        self.assertIn("18 core(s)", text)
+        self.assertIn("19 core(s)", text)
         self.assertIn("potator", text)
         self.assertIn("227c5f6f3ce74d32e9002ce24c1420288559a860", text)
         self.assertFalse(out_dir.exists())
