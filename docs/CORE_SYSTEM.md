@@ -156,7 +156,7 @@ Cores run **in-process** (a libretro requirement) with these boundaries:
 The authoritative per-system × platform status is
 [`docs/MATRIX.md`](MATRIX.md). Summary of the desktop set:
 
-GB/GBC · GBA · NES/FDS · SNES · Genesis/SMS/GG/SG-1000 · Atari 2600 · DOS ·
+GB/GBC · GBA · NES/FDS · SNES · Genesis/SMS/GG · Atari 2600 · DOS ·
 PC Engine/TG-16 · PS1 · N64 · DS · PSP · Dreamcast · GameCube/Wii (desktop) ·
 Saturn · Arcade/Neo Geo (gated) · ScummVM (pending macOS build).
 
@@ -183,7 +183,7 @@ credited by name wherever the core appears (repo description, core README,
 | PowerCube | GameCube / Wii | Dolphin (libretro/dolphin) | GPL-2.0-or-later |
 | RealMode | DOS | DOSBox Pure (libretro/dosbox-pure) | GPL-2.0-or-later |
 | PointClick | SCUMM / adventure | ScummVM (scummvm/scummvm) | GPL-3.0-or-later |
-| ZigZag | Master System / Game Gear / SG-1000 | Gearsystem (drhelius/Gearsystem) | GPL-3.0-only |
+| ZigZag | Master System / Game Gear | Gearsystem (drhelius/Gearsystem) | GPL-3.0-only |
 
 Cores with a non-commercial upstream licence are not part of ezCORE and are
 never distributed as binaries.

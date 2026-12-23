@@ -738,33 +738,6 @@ build_nesbyte() {
   stage nesbyte "$SRC_DIR/Mesen/Libretro/$out"
 }
 
-# Genesis-family cores. Master System, Game Gear and SG-1000 come from
-# Gearsystem, whose libretro makefile builds on every platform (platform=unix
-# for Linux and Android, windows for Windows, ios-arm64 for iOS). Product names
-# are ezCORE's own; the upstream name appears only in provenance.
-GEARSYSTEM_SHA=68274737200a1a1af361c74a433731edc3bd6dad
-build_zigzag() {
-  clone https://github.com/drhelius/Gearsystem.git "$SRC_DIR/Gearsystem"
-  core_reset "$SRC_DIR/Gearsystem"
-  git -C "$SRC_DIR/Gearsystem" cat-file -e "$GEARSYSTEM_SHA^{commit}" 2>/dev/null \
-    || git -C "$SRC_DIR/Gearsystem" fetch --depth 1 origin "$GEARSYSTEM_SHA"
-  git -C "$SRC_DIR/Gearsystem" checkout -q --detach "$GEARSYSTEM_SHA"
-  # Android ships no C++ runtime of its own: link it statically so the core
-  # does not depend on libc++_shared.so, which nothing provides there.
-  local extra=()
-  if [ "$PLATFORM" = android ]; then
-    local -x LDFLAGS="${LDFLAGS:-} -static-libstdc++"
-    extra=(LDFLAGS="$LDFLAGS")
-  fi
-  # GIT_VERSION is embedded in the build id; the pin is passed so the artifact
-  # describes the source instead of the checkout's HEAD.
-  core_make "$SRC_DIR/Gearsystem/platforms/libretro" \
-    GIT_VERSION="\"$GEARSYSTEM_SHA\"" ${extra[@]+"${extra[@]}"}
-  out="gearsystem_libretro.$LIB_SUFFIX"
-  [ "$PLATFORM" = ios ] && out="gearsystem_libretro_ios.dylib"
-  stage zigzag "$SRC_DIR/Gearsystem/platforms/libretro/$out"
-}
-
 # The libretro melonDS source is mirrored under several retired names; this
 # repository builds from the live upstream and checks out the exact revision
 # the shipped core was built from.
@@ -1463,12 +1436,12 @@ TIER1="pocketbit advancebit realmode"
 
 # Platform tiers (docs/MATRIX.md records per-core results).
 # Android: dynarec allowed; software + JIT-capable make/cmake cores.
-TIER_ANDROID="pocketbit advancebit nesbyte joystick cardcon realmode pointclick"
+TIER_ANDROID="pocketbit advancebit nesbyte joystick cardcon realmode pointclick zigzag"
 # iOS: pure-interpreter make cores only. mgba/melonds/JIT-default cores stay
 # out until an explicit interpreter flag is verified (manifest rule).
 TIER_IOS="pocketbit nesbyte joystick cardcon realmode pointclick"
 # Desktop (linux/windows native): everything shippable.
-TIER_DESKTOP="pocketbit advancebit nesbyte joystick cardcon twinsh pointclick realmode geometry1 rcp64 dualscreen portcomp dreamarc powercube"
+TIER_DESKTOP="pocketbit advancebit nesbyte joystick cardcon twinsh pointclick realmode geometry1 rcp64 dualscreen portcomp dreamarc powercube zigzag"
 
 trap '[ -z "$WIN_TMP" ] || rm -rf "$WIN_TMP"' EXIT
 
