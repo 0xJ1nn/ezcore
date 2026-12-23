@@ -12,6 +12,10 @@ import 'package:flutter/widgets.dart';
 ///    puts it at the left edge, icons only.
 enum OrbitNavPlacement { top, bottom, side }
 
+/// Which edge the bar stands on, for the focus owner: the direction that
+/// leaves the page for it is the one pointing at that edge.
+enum OrbitFocusEdge { top, bottom, side }
+
 /// The navigation bar's own tokens, shared by the bar and the screens that
 /// must leave room for it. No screen hard-codes these numbers.
 abstract final class OrbitNavMetrics {

@@ -575,6 +575,15 @@ class _OrbitNavState extends State<OrbitNav> {
         ? OrbitNavMetrics.phoneBarHeight
         : OrbitNavMetrics.barHeight;
     final side = widget.placement == OrbitNavPlacement.side;
+    // A bar that scrolls away slims to 58 px; the stops stay, the names fold.
+    if (widget.slim && !side && widget.placement != OrbitNavPlacement.top) {
+      return Padding(
+        padding: EdgeInsets.only(
+          bottom: OrbitNavMetrics.phoneBarHeight - OrbitNavMetrics.slimBarHeight,
+        ),
+        child: _horizontalBar(context, OrbitNavMetrics.slimBarHeight),
+      );
+    }
     return side ? _sideBar(context) : _horizontalBar(context, height);
   }
 
@@ -680,6 +689,7 @@ class _OrbitNavState extends State<OrbitNav> {
 
   Widget _stop(BuildContext context, int i, {required bool horizontal}) {
     final stop = orbitNavStops[i];
+    final slim = widget.slim && !horizontal;
     // An upright phone stacks icon over name; the wide bar and a tablet keep
     // them side by side.
     final phone =
@@ -691,6 +701,7 @@ class _OrbitNavState extends State<OrbitNav> {
       selected: widget.page == stop.id,
       focusNode: widget.focusNodes?[i],
       stack: phone,
+      showLabel: !slim,
       badge: stop.id == 'cores' && widget.badge,
       badgeLabel: _spokenBadge,
       onPressed: () => widget.onGo(stop.id),

@@ -287,7 +287,46 @@ class _ShellState extends State<Shell> {
   String get _pageId => page;
 
   final _libraryFilter = ValueNotifier<String?>(null);
-  final _railFocus = FocusNode(debugLabel: 'command rail');
+
+  /// One node per bar stop (the four spaces, then Add games), so the bar is a
+  /// row of real focus stops and the owner can hand focus between it and the
+  /// page.
+  final _barFocus = List.generate(
+    orbitNavStops.length + 1,
+    (i) => FocusNode(
+      debugLabel: i < orbitNavStops.length
+          ? 'bar ${orbitNavStops[i].label}'
+          : 'bar Add games',
+    ),
+  );
+  OrbitNavPlacement _barEdge = OrbitNavPlacement.top;
+
+  /// The last scroll position seen per page, so a list scrolling up by any
+  /// amount brings the bar back.
+  double? _lastScroll;
+
+  /// True while a list on an upright phone has scrolled down more than 24 px:
+  /// the bar then slims to 58 px. A scroll up, the top, or a page change
+  /// clears it.
+  bool _slim = false;
+
+  bool _onScroll(ScrollNotification n) {
+    if (n.depth != 0) return false;
+    // A screen reader needs every name at every moment: no slimming then.
+    if (MediaQuery.maybeAccessibleNavigationOf(context) ?? false) return false;
+    if (n is ScrollStartNotification) _lastScroll = n.metrics.pixels;
+    if (n is ScrollUpdateNotification &&
+        n.metrics.axis == Axis.vertical &&
+        n.metrics.hasContentDimensions) {
+      final last = _lastScroll ?? n.metrics.pixels;
+      _lastScroll = n.metrics.pixels;
+      final down = n.metrics.pixels > last + 0.5;
+      final up = n.metrics.pixels < last - 0.5;
+      final next = n.metrics.pixels > 24 && !up ? (_slim || down) : false;
+      if (next != _slim) setState(() => _slim = next);
+    }
+    return false;
+  }
 
   /// Systems in the library that need a system file this device lacks: the
   /// amber dot on the bar. Zero means no dot.
@@ -296,7 +335,7 @@ class _ShellState extends State<Shell> {
   @override
   void initState() {
     super.initState();
-    FocusOwner.shared.attachRail(_railFocus);
+    _attachBar(OrbitNavPlacement.top);
     widget.state.addListener(_checkSystemFiles);
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkSystemFiles());
   }
@@ -317,7 +356,13 @@ class _ShellState extends State<Shell> {
   /// Changing destination restores that destination's remembered focus on
   /// the frame after the new page is on screen.
   void _go(String p) {
-    setState(() => page = p);
+    setState(() {
+      page = p;
+      _slim = false;
+      _lastScroll = null;
+    });
+    final index = orbitNavStops.indexWhere((s) => s.id == p);
+    FocusOwner.shared.selectBarStop(index < 0 ? 0 : index);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) FocusOwner.shared.setScreen(p);
     });
@@ -348,11 +393,28 @@ class _ShellState extends State<Shell> {
     _go('library');
   }
 
+  /// Tells the focus owner where the bar stands and which stop is current.
+  void _attachBar(OrbitNavPlacement placement) {
+    _barEdge = placement;
+    final selected = orbitNavStops.indexWhere((s) => s.id == page);
+    FocusOwner.shared.attachBar(
+      _barFocus,
+      edge: switch (placement) {
+        OrbitNavPlacement.top => OrbitFocusEdge.top,
+        OrbitNavPlacement.bottom => OrbitFocusEdge.bottom,
+        OrbitNavPlacement.side => OrbitFocusEdge.side,
+      },
+      selected: selected < 0 ? 0 : selected,
+    );
+  }
+
   @override
   void dispose() {
     widget.state.removeListener(_checkSystemFiles);
-    FocusOwner.shared.detachRail(_railFocus);
-    _railFocus.dispose();
+    FocusOwner.shared.detachRail(_barFocus.first);
+    for (final node in _barFocus) {
+      node.dispose();
+    }
     _libraryFilter.dispose();
     super.dispose();
   }
@@ -369,6 +431,13 @@ class _ShellState extends State<Shell> {
       bpCompact: Tokens.bpCompact,
       bpShortHeight: Tokens.bpShortHeight,
     );
+    if (placement != _barEdge) {
+      // A resized or rotated window moves the bar; the page, its focus and
+      // its scroll position stay (the same widgets, a new place).
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _attachBar(placement);
+      });
+    }
     // The bar's own band: the row it stands in at the top, the floating strip
     // at the bottom, the column at the left edge. The page gets the rest.
     final barBand = switch (placement) {
@@ -381,7 +450,11 @@ class _ShellState extends State<Shell> {
         ? OrbitNavMetrics.sideWidth
         : 0.0;
 
-    Widget page = _page();
+    // A scroll on the page slims the bar only where it floats at the bottom.
+    Widget page = NotificationListener<ScrollNotification>(
+      onNotification: _onScroll,
+      child: _page(),
+    );
     // Pages must not hide behind the bar: the room it takes is passed on as
     // the MediaQuery's bottom (or left) padding, so every list ends above it.
     page = MediaQuery(
@@ -564,6 +637,8 @@ class _ShellState extends State<Shell> {
     badge: _biosNeeded > 0,
     badgeCount: _biosNeeded,
     highContrast: MediaQuery.highContrastOf(context),
+    focusNodes: _barFocus,
+    slim: _slim,
   );
 
   Widget _page() {

@@ -9,6 +9,7 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:ezcore/state/input_mode.dart';
 import 'package:ezcore/theme/tokens.dart';
 import 'package:ezcore/widgets/focus_glow.dart';
+import 'package:ezcore/widgets/nav_slot.dart';
 import 'package:ezcore/widgets/orbit_dialog.dart';
 import 'package:ezcore/widgets/pad_navigator.dart';
 import 'package:ezcore/services/gamepad.dart';
@@ -193,6 +194,146 @@ void main() {
       await t.pump();
       expect(FocusManager.instance.primaryFocus, same(second));
       owner.detachRail(rail);
+    });
+
+    testWidgets('up from the page reaches the bar; down returns to it', (
+      t,
+    ) async {
+      final stops = List.generate(2, (i) => FocusNode(debugLabel: 'bar $i'));
+      final first = FocusNode(debugLabel: 'first row');
+      final second = FocusNode(debugLabel: 'second row');
+      await t.pumpWidget(
+        MaterialApp(
+          theme: Tokens.theme(),
+          home: Scaffold(
+            body: Column(
+              children: [
+                // Offstage to directional traversal: the only way to the bar
+                // is the owner's explicit hand-off.
+                Row(
+                  children: [
+                    for (final n in stops)
+                      Focus(
+                        focusNode: n,
+                        skipTraversal: true,
+                        child: const SizedBox(width: 80, height: 48),
+                      ),
+                  ],
+                ),
+                region(first, 'A'),
+                region(second, 'B'),
+              ],
+            ),
+          ),
+        ),
+      );
+      owner.attachBar(stops, edge: OrbitFocusEdge.top, selected: 1);
+      first.requestFocus();
+      await t.pump();
+
+      // Up from the page goes to the bar, on the selected stop.
+      expect(owner.move(TraversalDirection.up), isTrue);
+      await t.pump();
+      expect(FocusManager.instance.primaryFocus, same(stops[1]));
+
+      // Left and right walk the bar.
+      expect(owner.move(TraversalDirection.left), isTrue);
+      await t.pump();
+      expect(FocusManager.instance.primaryFocus, same(stops[0]));
+
+      // Down returns to exactly the element it came from.
+      expect(owner.move(TraversalDirection.down), isTrue);
+      await t.pump();
+      expect(FocusManager.instance.primaryFocus, same(first));
+      for (final n in stops) {
+        n.dispose();
+      }
+    });
+
+    testWidgets('a bottom bar is left downwards and entered upwards', (
+      t,
+    ) async {
+      final stops = List.generate(2, (i) => FocusNode(debugLabel: 'bar $i'));
+      final only = FocusNode(debugLabel: 'only row');
+      await t.pumpWidget(
+        MaterialApp(
+          theme: Tokens.theme(),
+          home: Scaffold(
+            body: Column(
+              children: [
+                region(only, 'A'),
+                Row(
+                  children: [
+                    for (final n in stops)
+                      Focus(
+                        focusNode: n,
+                        skipTraversal: true,
+                        child: const SizedBox(width: 80, height: 48),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      owner.attachBar(stops, edge: OrbitFocusEdge.bottom);
+      only.requestFocus();
+      await t.pump();
+      expect(owner.move(TraversalDirection.down), isTrue);
+      await t.pump();
+      expect(FocusManager.instance.primaryFocus, same(stops[0]));
+      // Up from the bar is back into the page.
+      expect(owner.move(TraversalDirection.up), isTrue);
+      await t.pump();
+      expect(FocusManager.instance.primaryFocus, same(only));
+      for (final n in stops) {
+        n.dispose();
+      }
+    });
+
+    testWidgets('B on a page with nothing to close goes to the bar', (
+      t,
+    ) async {
+      final stops = List.generate(2, (i) => FocusNode(debugLabel: 'bar $i'));
+      final only = FocusNode(debugLabel: 'only row');
+      final navKey = GlobalKey<NavigatorState>();
+      await t.pumpWidget(
+        MaterialApp(
+          navigatorKey: navKey,
+          theme: Tokens.theme(),
+          home: Scaffold(
+            body: Column(
+              children: [
+                region(only, 'A'),
+                Row(
+                  children: [
+                    for (final n in stops)
+                      Focus(
+                        focusNode: n,
+                        skipTraversal: true,
+                        child: const SizedBox(width: 80, height: 48),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      owner.attachBar(stops, edge: OrbitFocusEdge.top);
+      only.requestFocus();
+      await t.pump();
+      // On a page with nothing to close, B (the back cue) hands focus to the
+      // bar; from there it goes nowhere further.
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pump();
+      owner.focusBar();
+      await t.pump();
+      expect(FocusManager.instance.primaryFocus, same(stops[0]));
+      for (final n in stops) {
+        n.dispose();
+      }
     });
 
     testWidgets('down to the dock and back lands on the selected cover', (

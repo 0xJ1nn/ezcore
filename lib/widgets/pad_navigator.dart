@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 
 import '../services/gamepad.dart';
 import '../state/input_mode.dart';
+import 'nav_slot.dart';
 
 /// Whether a controller drives the menus. The player turns this off while a
 /// game has the controller and back on while its pause menu or an editor is
@@ -96,6 +97,13 @@ class FocusOwner extends ChangeNotifier {
 
   FocusNode? _rail;
   FocusNode? _returnFromRail;
+
+  /// The bar's stops, where it sits, the stop it last had focused and the
+  /// element focus came from: the bar is a row of real stops now, not one.
+  List<FocusNode> _bar = const [];
+  OrbitFocusEdge _barEdge = OrbitFocusEdge.side;
+  int _barIndex = 0;
+  FocusNode? _returnFromBar;
   FocusNode? _selectedCover;
 
   FocusNode? _opener;
@@ -145,6 +153,42 @@ class FocusOwner extends ChangeNotifier {
   void attachRail(FocusNode node) {
     _rail = node;
     register('__rail', node);
+  }
+
+  /// Attaches the bar's stops and the edge it stands on. Up (top), down
+  /// (bottom) or left (side) leaves the page for the bar; the opposite
+  /// direction, or the way along it, brings focus back.
+  void attachBar(
+    List<FocusNode> stops, {
+    required OrbitFocusEdge edge,
+    int selected = 0,
+  }) {
+    _bar = stops;
+    _barEdge = edge;
+    _barIndex = stops.isEmpty
+        ? 0
+        : selected.clamp(0, stops.length - 1);
+    _rail = stops.isEmpty ? null : stops[_barIndex];
+    if (_rail != null) register('__rail', _rail!);
+  }
+
+  /// The bar's stops, for the shell to give each its own focus.
+  List<FocusNode> get bar => _bar;
+
+  /// Focuses the bar on its selected stop (Esc/B on a page with nothing to
+  /// close).
+  void focusBar() {
+    if (_bar.isEmpty) return;
+    _returnFromBar = _focusByScreen[_screen] ?? _returnFromBar;
+    _focus(_bar[_barIndex]);
+  }
+
+  /// The page changed while the bar was focused: the bar's selected stop
+  /// follows it, without pulling focus out of the page.
+  void selectBarStop(int index) {
+    if (_bar.isEmpty) return;
+    _barIndex = index.clamp(0, _bar.length - 1);
+    _rail = _bar[_barIndex];
   }
 
   void detachRail(FocusNode node) {
@@ -250,6 +294,35 @@ class FocusOwner extends ChangeNotifier {
       return true;
     }
 
+    // The bar is a row of stops: left/right walk it, and the direction that
+    // points away from the edge it stands on returns to the page.
+    if (_bar.contains(focus)) {
+      if (dir == TraversalDirection.left || dir == TraversalDirection.right) {
+        final next = _barIndex + (dir == TraversalDirection.right ? 1 : -1);
+        if (next >= 0 && next < _bar.length) {
+          _barIndex = next;
+          _focus(_bar[next]);
+          return true;
+        }
+        _bump(dir, focus);
+        return false;
+      }
+      final leave = switch (_barEdge) {
+        OrbitFocusEdge.top => TraversalDirection.down,
+        OrbitFocusEdge.bottom => TraversalDirection.up,
+        OrbitFocusEdge.side => TraversalDirection.right,
+      };
+      if (dir == leave) {
+        final back = _returnFromBar ?? _focusByScreen[_screen];
+        if (back != null) {
+          _focus(back);
+          return true;
+        }
+      }
+      _bump(dir, focus);
+      return false;
+    }
+
     // Left at the first column leaves the screen for the rail; right on the
     // rail comes back to wherever the screen was.
     if (identical(focus, _rail)) {
@@ -284,7 +357,26 @@ class FocusOwner extends ChangeNotifier {
       return true;
     }
 
-    if (dir == TraversalDirection.left && _rail != null) {
+    // Nothing in the page takes that direction: hand focus to the bar when
+    // it points at it (left on the side bar, up on a top bar, down on a
+    // floating one), remembering exactly where it came from.
+    final enter = _bar.isNotEmpty
+        ? switch (_barEdge) {
+            OrbitFocusEdge.top => TraversalDirection.up,
+            OrbitFocusEdge.bottom => TraversalDirection.down,
+            OrbitFocusEdge.side => TraversalDirection.left,
+          }
+        : null;
+    if (enter != null && dir == enter) {
+      _returnFromBar = focus;
+      _focus(_bar[_barIndex]);
+      return true;
+    }
+    // With the bar at the top or the bottom, left at the first column just
+    // bumps the row end; only the side bar takes it (the old rail behaviour).
+    if (dir == TraversalDirection.left &&
+        _rail != null &&
+        (_bar.isEmpty || _barEdge == OrbitFocusEdge.side)) {
       _focus(_rail!);
       return true;
     }
@@ -362,6 +454,10 @@ class FocusOwner extends ChangeNotifier {
     _screen = 'library';
     _rail = null;
     _returnFromRail = null;
+    _bar = const [];
+    _barEdge = OrbitFocusEdge.side;
+    _barIndex = 0;
+    _returnFromBar = null;
     _selectedCover = null;
     _opener = null;
     _modalFocus = null;
@@ -487,7 +583,12 @@ class _PadNavigatorState extends State<PadNavigator> {
         final ctx = FocusManager.instance.primaryFocus?.context;
         if (ctx != null) Actions.maybeInvoke(ctx, const ActivateIntent());
       case 'b':
-        widget.navigatorKey.currentState?.maybePop();
+        final nav = widget.navigatorKey.currentState;
+        if (nav != null && nav.canPop()) {
+          nav.maybePop();
+        } else {
+          FocusOwner.shared.focusBar();
+        }
     }
   }
 
