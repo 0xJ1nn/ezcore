@@ -2729,7 +2729,7 @@ class _PauseCompactPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final grid = entries.where((e) => e.id != 'restart' && e.id != 'speed').toList();
+    final grid = entries.where((e) => e.id != 'speed').toList();
     Widget cell(_MenuEntry e, {bool autofocus = false}) => _MenuButton(
       entry: e,
       autofocus: autofocus,
@@ -2834,7 +2834,7 @@ class _PauseSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final grid = entries.where((e) => e.id != 'restart' && e.id != 'speed').toList();
+    final grid = entries.where((e) => e.id != 'speed').toList();
     return Container(
       decoration: const BoxDecoration(
         gradient: LinearGradient(

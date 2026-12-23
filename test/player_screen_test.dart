@@ -605,8 +605,8 @@ void main() {
       final auto = tester.widget<Text>(find.text('Auto'));
       expect(auto.style?.fontSize, 11);
       expect(auto.style?.fontWeight, FontWeight.w600);
-      // Restart moves into Controls on the phone board.
-      expect(find.text('Restart game'), findsNothing);
+      // Restart is in the phone sheet's own grid, not only behind Controls.
+      expect(find.byKey(const ValueKey('pause-sheet-restart')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('pause-sheet-controls')));
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('Restart game'), findsOneWidget);
@@ -651,7 +651,7 @@ void main() {
     ]) {
       expect(find.byKey(ValueKey('pause-row-$id')), findsOneWidget);
     }
-    expect(find.byKey(const ValueKey('pause-row-restart')), findsNothing);
+    expect(find.byKey(const ValueKey('pause-row-restart')), findsOneWidget);
     expect(find.text('3 saved'), findsNothing);
     expect(find.text('Snapshots'), findsNothing);
     final auto = tester.widget<Text>(find.text('Auto'));
