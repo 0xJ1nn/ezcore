@@ -1454,7 +1454,12 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         );
-        if (shape != _LibraryShape.phonePortrait) return flow;
+        if (shape != _LibraryShape.phonePortrait) {
+          // The fan paints its outer neighbours past the content edges (the
+          // stack does not clip), which on a sideways phone puts covers over
+          // the rail. The content area is the bound (frame 1b).
+          return ClipRect(child: flow);
+        }
         // The dots belong directly under the front cover, not at the foot of
         // the content area: mirror the shelf's own vertical centring.
         final coverTop = (c.maxHeight - size.height * 1.11) / 2;
