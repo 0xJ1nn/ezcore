@@ -23,8 +23,7 @@ namespace {
 
 constexpr char kChannel[] = "ezcore/video";
 
-// The executable's own path, from /proc/self/exe. Empty when it cannot be
-// read, and then only the bare library name is left to try.
+// This program's own path, or an empty string when it cannot be read.
 std::string ExecutablePath() {
   char buffer[PATH_MAX];
   const ssize_t n = readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);
@@ -46,9 +45,6 @@ VideoApi g_api;
 
 bool LoadApi() {
   if (g_api.create) return true;
-  // Beside the executable first: that is where the bundle installs it. The
-  // bare name stays as the last resort for a development run whose loader
-  // path points at the build tree.
   for (const std::string& candidate :
        ezcore::runtimeLibraryCandidates(ExecutablePath())) {
     g_api.handle = dlopen(candidate.c_str(), RTLD_NOW | RTLD_LOCAL);
