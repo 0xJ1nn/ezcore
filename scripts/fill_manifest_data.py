@@ -55,6 +55,8 @@ EXECUTION = {
     # release); no mobile builds or pins yet.
     "potator": INTERP_ALL,
     "gw": INTERP_ALL,
+    # Gearsystem's Z80 is interpreted on every platform we ship.
+    "zigzag": INTERP_ALL,
 }
 
 # Verified against libretro docs/.info (cheats = "true"); families must exist
@@ -73,11 +75,12 @@ _TIER_DESKTOP = [
     "joystick", "cardcon", "twinsh", "pointclick",
     "realmode", "geometry1", "rcp64", "dualscreen", "portcomp",
     "dreamarc", "powercube",
-    "potator", "gw",
+    "potator", "gw", "zigzag",
 ]
 _TIER_ANDROID = [
     "pocketbit", "advancebit", "nesbyte",
     "joystick", "cardcon", "realmode", "pointclick",
+    "zigzag",
 ]
 _TIER_IOS = [
     "pocketbit", "nesbyte",

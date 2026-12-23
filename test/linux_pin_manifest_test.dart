@@ -45,6 +45,9 @@ void main() {
     'lrps2':
         'added after the last release; its Linux library has never been built '
         'into a package, so the pin records a build no one has received',
+    'zigzag':
+        'added after the last release; the pin records two clean builds of the '
+        'pinned commit that gave the same bytes, and no package has it yet',
   };
 
   test('downloadable linux-x64 cores pin the bytes the release serves', () {

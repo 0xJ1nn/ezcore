@@ -1198,18 +1198,22 @@
     "version": "1.32.1"
   },
   "zigzag": {
-    "artifacts": {},
+    "artifacts": {
+      "android-arm64": "3f7889a378629c80820bce9d37bbc973b44d2ca349f5e90983b1e9fa64969b65",
+      "linux-x64": "a44383c822e9c52ab1d2333788220898cef629c10a462ca9683b1548031a0266",
+      "windows-x64": "e44dfedbe36f3727e0e460d7c399bf2b15240c635944cc77e75320a27fcf49e6"
+    },
     "bios_files": [],
     "bios_notes": "The Master System BIOS is optional: games boot without it, and it is only used for its boot screen and compatibility. User-supplied.",
     "bios_required": false,
     "cheat_families": [],
     "cheats_supported": false,
     "delivery": {
-      "android": "absent",
+      "android": "bundled",
       "ios": "absent",
-      "linux": "absent",
-      "macos": "absent",
-      "windows": "absent"
+      "linux": "bundled",
+      "macos": "bundled",
+      "windows": "bundled"
     },
     "execution": {
       "android": "interpreter",
@@ -1221,8 +1225,6 @@
     "extensions": [
       "sms",
       "gg",
-      "sg",
-      "mv",
       "bin",
       "rom",
       "zip"
@@ -1239,8 +1241,7 @@
     },
     "systems": [
       "sms",
-      "gg",
-      "sg1000"
+      "gg"
     ],
     "upstream": "drhelius/Gearsystem",
     "version": "3.9.28"

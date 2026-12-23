@@ -1,0 +1,49 @@
+{
+  "build": {
+    "args": {
+      "default": []
+    },
+    "dir": "platforms/libretro",
+    "jobs": 4,
+    "system": "make",
+    "target": "default"
+  },
+  "hooks": [],
+  "id": "zigzag",
+  "license_files": [
+    "LICENSE"
+  ],
+  "outputs": {
+    "android-arm64": "gearsystem_libretro.so",
+    "linux-x64": "gearsystem_libretro.so",
+    "macos-arm64": "gearsystem_libretro.dylib",
+    "windows-x64": "gearsystem_libretro.dll"
+  },
+  "patches": [],
+  "pin": "68274737200a1a1af361c74a433731edc3bd6dad",
+  "pin_verified": false,
+  "pinned_targets": [
+    "android-arm64",
+    "linux-x64",
+    "windows-x64"
+  ],
+  "platforms": [
+    "macos-arm64",
+    "android-arm64",
+    "linux-x64",
+    "windows-x64"
+  ],
+  "schema": 1,
+  "sign": {
+    "macos-arm64": "adhoc-codesign"
+  },
+  "source_dir": "Gearsystem",
+  "strip": {
+    "android-arm64": "llvm-strip -g",
+    "linux-x64": "strip -g",
+    "macos-arm64": "strip -x",
+    "windows-x64": "llvm-strip -g"
+  },
+  "submodules": false,
+  "upstream": "https://github.com/drhelius/Gearsystem.git"
+}

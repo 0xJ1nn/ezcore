@@ -85,7 +85,7 @@ const systemMakers = <String, String>{
   'n64': 'Nintendo',
   'nes': 'Nintendo',
   'fds': 'Nintendo',
-  'sg1000': 'Nintendo',
+  'sg1000': 'Sega',
   'genesis': 'Sega',
   'sms': 'Sega',
   'gg': 'Sega',
