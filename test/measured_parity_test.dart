@@ -128,8 +128,8 @@ void main() {
     expect(t.getRect(add).width, 68, reason: 'the round Add games circle');
     expect(
       t.getRect(add).left - t.getRect(capsule).right,
-      OrbitNavMetrics.addGap,
-      reason: '10 px between the bar and Add games',
+      8,
+      reason: '8 px between the bar and Add games',
     );
     final firstTab = find.byWidgetPredicate(
       (w) => w is OrbitNavTab && w.stop.id == 'library',
@@ -139,17 +139,17 @@ void main() {
       greaterThanOrEqualTo(6),
       reason: 'the first stop sits inside the capsule',
     );
-    final gap = t.widget<SizedBox>(
-      find
-          .descendant(
-            of: firstTab,
-            matching: find.byWidgetPredicate(
-              (w) => w is SizedBox && w.height == 3 && w.width == null,
-            ),
-          )
-          .first,
+    final icon = t.getRect(
+      find.descendant(of: firstTab, matching: find.byType(OrbitNavGlyph)),
     );
-    expect(gap.height, 3, reason: 'icon to label gap');
+    final name = t.getRect(
+      find.descendant(of: firstTab, matching: find.text('Library')),
+    );
+    expect(
+      name.top - icon.bottom,
+      closeTo(3, 0.1),
+      reason: 'icon to label gap',
+    );
   });
 
   testWidgets('mini dock renders the measured panel', (t) async {

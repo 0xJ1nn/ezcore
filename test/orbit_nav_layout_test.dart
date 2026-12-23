@@ -11,6 +11,7 @@ import 'package:ezcore/state/app_state.dart';
 import 'package:ezcore/state/input_mode.dart';
 import 'package:ezcore/theme/accessibility.dart';
 import 'package:ezcore/theme/tokens.dart';
+import 'package:ezcore/widgets/library_header.dart';
 import 'package:ezcore/widgets/nav_slot.dart';
 import 'package:ezcore/widgets/cover_flow.dart';
 import 'package:ezcore/widgets/game_dock.dart';
@@ -119,7 +120,8 @@ void main() {
         for (final other in [
           find.byType(BrandLockup),
           find.byType(OrbitStatus),
-          find.byType(PageTitle),
+          find.byType(BrandMark),
+          find.byType(LibraryTitle),
         ]) {
           for (final element in other.evaluate()) {
             final box = t.getRect(find.byElementPredicate((e) => e == element));

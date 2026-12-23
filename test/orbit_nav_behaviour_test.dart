@@ -5,10 +5,12 @@
 // without gliding, and a notch on either side never covers it.
 import 'package:ezcore/main.dart';
 import 'package:ezcore/models/game_entry.dart';
+import 'package:ezcore/screens/home_screen.dart';
 import 'package:ezcore/state/app_state.dart';
 import 'package:ezcore/state/input_mode.dart';
 import 'package:ezcore/theme/accessibility.dart';
 import 'package:ezcore/theme/tokens.dart';
+import 'package:ezcore/widgets/game_dock.dart';
 import 'package:ezcore/widgets/nav_slot.dart';
 import 'package:ezcore/widgets/orbit_nav.dart';
 import 'package:ezcore/widgets/orbit_toast.dart';
@@ -70,21 +72,24 @@ void main() {
       t,
     ) async {
       await _pump(t, size);
-      final clearance = toastClearance(t.element(find.byType(Shell)));
+      final page = t.element(find.byType(HomeScreen));
+      final clearance = toastClearance(page);
       final bar = t.getRect(find.byType(OrbitNav));
       final placement = t.widget<OrbitNav>(find.byType(OrbitNav)).placement;
-      expect(
-        clearance,
-        greaterThanOrEqualTo(
-          placement == OrbitNavPlacement.bottom ? bar.height : 0,
-        ),
-        reason: 'the toast clears the floating bar',
-      );
-      // The toast clears the bar and the dock band above it.
-      expect(clearance, greaterThanOrEqualTo(dockBandHeight));
       if (placement == OrbitNavPlacement.bottom) {
-        expect(clearance, greaterThanOrEqualTo(bar.height));
+        // Just above the bar: neither on it nor counted twice, which would
+        // put the toast in the middle of the page.
+        expect(size.height - clearance, lessThanOrEqualTo(bar.top - 8));
+        expect(size.height - clearance, greaterThan(bar.top - 24));
+      } else {
+        expect(clearance, 12);
       }
+      // The library's toasts clear its dock as well.
+      final dock = t.getRect(find.byType(GameDock));
+      expect(
+        size.height - toastClearance(page, aboveDock: true),
+        lessThanOrEqualTo(dock.top),
+      );
     });
   }
 

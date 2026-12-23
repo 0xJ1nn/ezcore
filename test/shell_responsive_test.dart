@@ -37,6 +37,12 @@ Finder findCoverWords(String title) => find.byWidgetPredicate(
 ///
 /// Pumps the real [Shell] at every viewport the app supports, because the
 /// rail/bottom-bar plus the screen is what users see and what overflows.
+/// The lockup, or the mark alone where the row has no room for the lockup
+/// (the test font is wider than the app's).
+final _brand = find.byWidgetPredicate(
+  (w) => w is BrandLockup || w is BrandMark,
+);
+
 void main() {
   const games = <GameEntry>[
     GameEntry(
@@ -389,7 +395,7 @@ void main() {
     expect(find.textContaining('Play. Preserve.'), findsNothing);
     expect(find.textContaining('PRESERVE'), findsNothing);
     expect(find.textContaining('SHOULDN'), findsNothing);
-    expect(find.byType(BrandLockup), findsWidgets);
+    expect(_brand, findsWidgets);
   });
 
   testWidgets('the side bar keeps accessible touch targets', (tester) async {
@@ -448,7 +454,7 @@ void main() {
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
-      expect(find.byType(BrandLockup), findsWidgets, reason: space);
+      expect(_brand, findsWidgets, reason: space);
       // The bar reports which stop is current, so the tap really switched.
       final tab = tester
           .widgetList<OrbitNavTab>(find.byType(OrbitNavTab))

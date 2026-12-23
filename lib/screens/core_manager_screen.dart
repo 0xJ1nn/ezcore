@@ -104,8 +104,12 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
                 ? 18.0
                 : (Layout.isPhone(layout) ? 20.0 : 44.0) + safe;
             final top = phone ? 18.0 : (Layout.isShort(layout) ? 20.0 : 36.0);
+            // Under the shell's floating bar the list runs on to the window's
+            // edge and ends above the bar (see _listFoot).
             final bottom = showPanel
                 ? 84.0
+                : MediaQuery.paddingOf(context).bottom > 0
+                ? 0.0
                 : (Layout.isPhone(layout) ? 16.0 : 32.0);
             final list = _visible;
             if (tv) {
@@ -184,6 +188,13 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
         ),
       ),
     );
+  }
+
+  /// The empty room under the last card: [rest], or enough to scroll it clear
+  /// of the shell's floating bar.
+  double _listFoot(double rest) {
+    final covered = MediaQuery.paddingOf(context).bottom;
+    return covered > 0 ? covered + 16 : rest;
   }
 
   /// Card columns for a given grid width. Phone portrait is a list.
@@ -301,7 +312,7 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
     // follows: at 1.0 it is the design's 236 px, and larger text scales it.
     final textScale = MediaQuery.textScalerOf(context).scale(1);
     return GridView.builder(
-      padding: EdgeInsets.only(bottom: compact ? 8 : 24),
+      padding: EdgeInsets.only(bottom: _listFoot(compact ? 8 : 24)),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: columns,
         mainAxisExtent: 236 * (textScale > 1 ? textScale : 1),
@@ -337,7 +348,7 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
       return Align(alignment: Alignment.topLeft, child: _emptyMessage(true));
     }
     return ListView.separated(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: EdgeInsets.only(bottom: _listFoot(8)),
       itemCount: list.length,
       separatorBuilder: (_, _) => const SizedBox(height: 10),
       itemBuilder: (context, i) {

@@ -184,38 +184,37 @@ class OrbitToastHandle {
   void dismiss() => _stateKey.currentState?._dismiss(immediate: true);
 }
 
-/// How much room the app's own chrome takes at the bottom of the window.
+/// How far above the window's bottom edge a toast stands: over the floating
+/// bar on a tall window or the gesture area on any other, and over the game
+/// dock when the page has one ([aboveDock]).
 ///
-/// A toast sits above whatever is there instead of on top of it: the floating
-/// bar on a tall window, the gesture inset, or a sideways phone's home
-/// indicator, and then the library's dock.
-double toastClearance(BuildContext context) {
-  final media = MediaQuery.of(context);
+/// The window itself is measured, not the page: a page inside the shell is
+/// already told about the bar, and would count it twice.
+double toastClearance(BuildContext context, {bool aboveDock = false}) {
+  final media = MediaQueryData.fromView(View.of(context));
   final placement = navPlacementFor(
     media.size,
     media.orientation,
     bpCompact: Tokens.bpCompact,
     bpShortHeight: Tokens.bpShortHeight,
   );
-  final bottomInset = media.viewPadding.bottom;
-  // The floating bar: its height, its gap to the edge, and the gesture area
-  // below it. The top and side bars take no room at the bottom.
+  final inset = media.viewPadding.bottom;
   final bar = placement == OrbitNavPlacement.bottom
-      ? OrbitNavMetrics.phoneBarHeight + OrbitNavMetrics.bottomGap + bottomInset
-      : bottomInset;
-  return bar + dockBandHeight + 12;
+      ? OrbitNavMetrics.phoneBarHeight + OrbitNavMetrics.footGap(inset)
+      : inset;
+  return bar + (aboveDock ? dockBandHeight : 0) + 12;
 }
 
 /// The height the library's dock occupies above the bottom of the screen,
 /// including its margins: a toast sits above it.
-const double dockBandHeight = 190;
+const double dockBandHeight = 216;
 
 /// Shows [message] at the bottom centre of the nearest overlay.
 ///
 /// The toast rises 14 px over 320 ms and hides after [duration] — 2.6 s by
 /// default, 6 s when [onUndo] is supplied. Tapping Undo runs [onUndo] and
-/// removes the toast. [bottom] defaults to just above the bottom bar (see
-/// [toastClearance]).
+/// removes the toast. [bottom] defaults to just above the bar (see
+/// [toastClearance]); the library passes [aboveDock].
 OrbitToastHandle showOrbitToast(
   BuildContext context, {
   required String message,
@@ -226,6 +225,7 @@ OrbitToastHandle showOrbitToast(
   String? undoGlyph,
   Duration? duration,
   double? bottom,
+  bool aboveDock = false,
 }) {
   final overlay = Overlay.of(context, rootOverlay: true);
   final key = GlobalKey<_OrbitToastLayerState>();
@@ -239,7 +239,7 @@ OrbitToastHandle showOrbitToast(
       onUndo: onUndo,
       undoLabel: undoLabel,
       undoGlyph: undoGlyph,
-      bottom: bottom ?? toastClearance(context),
+      bottom: bottom ?? toastClearance(context, aboveDock: aboveDock),
       duration:
           duration ??
           (onUndo == null

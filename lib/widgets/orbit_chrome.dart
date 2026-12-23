@@ -145,6 +145,7 @@ class _OrbitStatusState extends State<OrbitStatus> {
         style: Tokens.display(
           size: 16,
           weight: FontWeight.w600,
+          ls: 0,
           color: Tokens.text,
           height: 1,
         ),
@@ -166,6 +167,7 @@ class _OrbitStatusState extends State<OrbitStatus> {
           style: Tokens.display(
             size: 16,
             weight: FontWeight.w600,
+            ls: 0,
             color: Tokens.text,
             height: 1,
           ),
@@ -439,31 +441,6 @@ class OrbitHintRow extends StatelessWidget {
           ],
         ],
       ),
-    );
-  }
-}
-
-/// The page's own name, standing where the lockup stands on a TV row: the
-/// screen below draws its full title, so this is the short one beside the bar.
-class PageTitle extends StatelessWidget {
-  const PageTitle({super.key, required this.page});
-
-  /// The shell's page id ('library', 'cores', 'capsule', 'settings').
-  final String page;
-
-  @override
-  Widget build(BuildContext context) {
-    final label = switch (page) {
-      'cores' => 'Systems',
-      'capsule' => 'Capsule',
-      'settings' => 'Settings',
-      _ => 'Library',
-    };
-    return Text(
-      label,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: Tokens.display(size: 36, weight: FontWeight.w600),
     );
   }
 }

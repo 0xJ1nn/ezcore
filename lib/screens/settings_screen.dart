@@ -526,7 +526,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const SizedBox(height: 20),
         Expanded(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(44, 0, 44, 32),
+            padding: EdgeInsets.fromLTRB(
+              44,
+              0,
+              44,
+              32 + MediaQuery.paddingOf(context).bottom,
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -603,7 +608,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _phoneIndex() {
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
+      padding: EdgeInsets.fromLTRB(
+        24,
+        12,
+        24,
+        24 + MediaQuery.paddingOf(context).bottom,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -668,7 +678,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const SizedBox(height: 14),
         Expanded(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              0,
+              16,
+              24 + MediaQuery.paddingOf(context).bottom,
+            ),
             child: _rowStack(section, reduceMotion, compact: true),
           ),
         ),

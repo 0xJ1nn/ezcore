@@ -284,7 +284,6 @@ class _ShellState extends State<Shell> {
 
   /// The page id of this build, for widgets that need it after [page] has
   /// moved on (the top row is built once, the page switcher below it).
-  String get _pageId => page;
 
   final _libraryFilter = ValueNotifier<String?>(null);
 
@@ -438,82 +437,59 @@ class _ShellState extends State<Shell> {
         if (mounted) _attachBar(placement);
       });
     }
-    // The bar's own band: the row it stands in at the top, the floating strip
-    // at the bottom, the column at the left edge. The page gets the rest.
-    final barBand = switch (placement) {
-      OrbitNavPlacement.top => OrbitNavMetrics.barHeight,
-      OrbitNavPlacement.bottom =>
-        OrbitNavMetrics.phoneBarHeight + OrbitNavMetrics.bottomGap,
-      OrbitNavPlacement.side => 0.0,
-    };
-    final sideBand = placement == OrbitNavPlacement.side
-        ? OrbitNavMetrics.sideWidth
-        : 0.0;
+    // The floating bar stands over the page, so the page is told how much of
+    // its foot is covered. The top row and the side bar take their own space.
+    final floating = placement == OrbitNavPlacement.bottom;
+    final barFoot = OrbitNavMetrics.footGap(media.viewPadding.bottom);
+    final covered = floating ? OrbitNavMetrics.phoneBarHeight + barFoot : 0.0;
 
     // A scroll on the page slims the bar only where it floats at the bottom.
     Widget page = NotificationListener<ScrollNotification>(
       onNotification: _onScroll,
       child: _page(),
     );
-    // Pages must not hide behind the bar: the room it takes is passed on as
-    // the MediaQuery's bottom (or left) padding, so every list ends above it.
+    // The safe area below has already kept the page clear of the notch.
     page = MediaQuery(
       data: media.copyWith(
-        padding: media.padding.copyWith(
-          bottom: media.padding.bottom + barBand,
-          left: media.padding.left + sideBand,
-        ),
-        viewPadding: media.viewPadding.copyWith(
-          bottom: media.viewPadding.bottom + barBand,
-          left: media.viewPadding.left + sideBand,
-        ),
+        padding: EdgeInsets.only(bottom: covered),
+        viewPadding: EdgeInsets.only(bottom: covered),
       ),
       child: page,
     );
 
-    // When the row runs out of room, in this order: "On this device" goes,
-    // the lockup becomes the mark, Add games becomes the round plus (the bar
-    // does that itself), and the bar moves off centre.
+    // The bar stands in the middle of the row with the lockup on its left and
+    // the status corner on its right. When the row runs out of room the
+    // status gives up its words, then the lockup becomes the mark.
     Widget topRow(double width) {
-      final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-      // The status corner keeps its words only when the row can hold the
-      // lockup, the bar and them together; below that it is the clock alone.
-      final statusWide = !tv && width >= 1340 * scale;
-      final lockupWide = width >= 520 * scale || tv;
+      final text = MediaQuery.textScalerOf(context).scale(14) / 14;
+      final clock = 52.0 * text;
+      final least =
+          (clock > BrandMark.widthFor(28) ? clock : BrandMark.widthFor(28)) +
+          16;
+      final bar = OrbitNavFit.wide(context, width - least * 2).width;
+      final corner = (width - bar) / 2 - 16;
       return SizedBox(
         height: OrbitNavMetrics.barHeight,
-        // The last-resort squeeze (no lockup, no status labels, the bar off
-        // centre) is the Row's own Wrap: nothing in it may overflow.
         child: Row(
           children: [
-            if (tv)
-              Expanded(child: PageTitle(page: _pageId))
-            else
-              lockupWide
-                  ? const BrandLockup(height: 34)
-                  : const BrandMark(height: 34),
-            if (tv)
-              Flexible(child: _navBar(placement))
-            else
-              Flexible(
-                child: Align(
-                  alignment: statusWide
-                      ? Alignment.center
-                      : Alignment.centerLeft,
-                  child: _navBar(placement),
-                ),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                // The TV library floats its own title into this place.
+                child: tv && this.page == 'library'
+                    ? const SizedBox.shrink()
+                    : corner >= BrandLockup.widthFor(30)
+                    ? const BrandLockup(height: 30)
+                    : const BrandMark(height: 28),
               ),
-            if (tv)
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: OrbitStatus(clockOnly: true),
-                ),
-              )
-            else if (statusWide) ...[
-              const Spacer(),
-              OrbitStatus(),
-            ],
+            ),
+            SizedBox(width: bar, child: _navBar(placement)),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: OrbitStatus(clockOnly: tv || corner < 300 * text),
+              ),
+            ),
           ],
         ),
       );
@@ -523,17 +499,24 @@ class _ShellState extends State<Shell> {
       children: [
         Ambient(motion: widget.state.settings['motion'] != false),
         SafeArea(
-          bottom: true,
+          // The floating bar and the page under it reach into the gesture area
+          // on their own terms.
+          bottom: !floating,
           left: true,
           right: true,
           top: true,
           child: switch (placement) {
-            // A TV has no room to give away: its row floats over the page
-            // (the design draws it with zero height), so the shelf keeps
-            // the height it had. Every other wide window reserves the row.
-            OrbitNavPlacement.top when tv => Stack(
+            // The TV library needs every pixel of height for its shelf, so
+            // there the row stands over the page, beside its title. Every
+            // other page starts below the row.
+            OrbitNavPlacement.top => Stack(
               children: [
-                Positioned.fill(child: page),
+                Positioned.fill(
+                  top: tv && this.page == 'library'
+                      ? 0
+                      : 12 + OrbitNavMetrics.barHeight,
+                  child: page,
+                ),
                 Positioned(
                   left: 0,
                   right: 0,
@@ -552,30 +535,44 @@ class _ShellState extends State<Shell> {
                 ),
               ],
             ),
-            OrbitNavPlacement.top => Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+            OrbitNavPlacement.bottom => Stack(
               children: [
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    Tokens.osPad(media.size.width),
-                    12,
-                    Tokens.osPad(media.size.width),
-                    0,
-                  ),
-                  child: LayoutBuilder(
-                    builder: (context, c) => topRow(c.maxWidth),
+                Positioned.fill(
+                  child: Column(
+                    children: [
+                      // The smallest phones keep the height for the games.
+                      if (media.size.height >= 640)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 12),
+                          child: BrandLockup(height: 22),
+                        ),
+                      Expanded(child: page),
+                    ],
                   ),
                 ),
-                Expanded(child: page),
-              ],
-            ),
-            OrbitNavPlacement.bottom => Column(
-              children: [
-                Expanded(child: page),
-                Padding(
-                  padding: const EdgeInsets.only(
-                    bottom: OrbitNavMetrics.bottomGap,
+                // What scrolls under the bar fades into the background.
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: covered + 34,
+                  child: const IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0x00060B14), Color(0xF0060B14)],
+                          stops: [0, 0.72],
+                        ),
+                      ),
+                    ),
                   ),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: barFoot,
                   child: _navBar(placement),
                 ),
               ],

@@ -31,8 +31,13 @@ abstract final class OrbitNavMetrics {
   /// Gap between the bar and a short window's left edge, inside the notch.
   static const double edge = 18;
 
-  /// Gap between the bar and the bottom of the window (or gesture area).
+  /// Gap between the bar and the bottom of a window with no gesture area.
   static const double bottomGap = 18;
+
+  /// Gap between the bar and the bottom of the window: the design's 18 px, or
+  /// clear of a gesture area of [inset] px by a little.
+  static double footGap(double inset) =>
+      inset + 8 > bottomGap ? inset + 8 : bottomGap;
 
   /// Gap between the bar capsule and the round Add games button.
   static const double addGap = 10;

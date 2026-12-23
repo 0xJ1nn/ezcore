@@ -337,10 +337,9 @@ void main() {
     testWidgets('handheld uses the compact rail and a collapsed dock', (
       t,
     ) async {
-      // A taller window than the handheld's own 1280x800: the bar now takes
-      // a 64 px row at the top, and the library keeps its desktop shape (and
-      // so its hint row) only above 800 px of content.
-      await pumpShell(t, const Size(1280, 900), 'handheld');
+      await pumpShell(t, handheld, 'handheld');
+      // The 3D shelf stays on a handheld's own screen size.
+      expect(find.byType(CoverFlow), findsOneWidget);
       final bar = t.widget<OrbitNav>(find.byType(OrbitNav));
       expect(bar.placement, OrbitNavPlacement.top);
       expect(find.byType(LibraryChips), findsNothing);
