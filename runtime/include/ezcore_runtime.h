@@ -337,6 +337,12 @@ ezcore_loop *ezcore_loop_start(ezcore_session *s, const ezcore_loop_config *conf
                                char *err, size_t err_len);
 void ezcore_loop_stop(ezcore_loop *loop);
 
+/* Like ezcore_loop_stop, but gives up when the core does not finish its frame
+ * within timeout_ms and returns false. The loop, the session and the core are
+ * then still in use by the stuck thread: the caller must leave them alone and
+ * must not load the same core again in this process. Audio is muted. */
+bool ezcore_loop_stop_within(ezcore_loop *loop, uint32_t timeout_ms);
+
 /* Pins the newest complete frame for reading: returns XRGB8888 pixels and
  * their dimensions, or NULL when no frame has been published yet. The slot
  * cannot be overwritten until ezcore_loop_frame_release. Never free or keep

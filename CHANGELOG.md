@@ -12,6 +12,7 @@ All notable changes to ezCORE are documented here. The format follows
 - Escape in the library's search field clears it and goes back to the games. [macos, linux, windows]
 - A version number in a file name keeps its dot: "Vell Run 2.5", not "Vell Run 2 5". [ios, android, macos, linux, windows]
 - System cards show the system's short name instead of the name of a picture file. [ios, android, macos, linux, windows]
+- A game that stops responding no longer takes ezCORE with it. Leaving it could freeze the whole app on Linux and Windows, and took half a minute elsewhere. You now get back to the library within a few seconds, with a note that ezCORE must be reopened before the next game. [ios, android, macos, linux, windows]
 - Zipped games work. A zip that holds one cartridge game is added and started like the game itself, and a zipped and an unzipped copy count as one game with the same saves. Before, a zip was refused, and no system could open one. The zip stays as it is; ezCORE unpacks the game into its own folder when it starts. A zip that is damaged, locked with a password or holds several games is refused with the reason. [ios, android, macos, linux, windows]
 - Atari 2600 and Master System games that end in `.bin` can be added again. They were refused because a system that cannot be played yet uses the same ending. [android, macos, linux, windows]
 - After a scan the main button is selected, so Enter or a controller's A adds the games. It did nothing until you had found the button yourself. [ios, android, macos, linux, windows]

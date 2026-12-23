@@ -1030,6 +1030,25 @@ add_dependencies(test_native_loop synth_libretro)
 add_test(NAME native_loop
   COMMAND test_native_loop $<TARGET_FILE:synth_libretro>)
 
+# A core that never finishes a frame: the timed stop must give up on it.
+add_library(synth_stuck_libretro SHARED test/synth_core/synth_test_core.c)
+target_compile_definitions(synth_stuck_libretro PRIVATE EZCORE_SYNTH_STUCK)
+target_include_directories(synth_stuck_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_stuck_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+add_executable(test_stuck_core test/test_stuck_core.c)
+target_link_libraries(test_stuck_core PRIVATE ezcore_runtime)
+target_include_directories(test_stuck_core PRIVATE include)
+add_dependencies(test_stuck_core synth_libretro synth_stuck_libretro)
+add_test(NAME stuck_core
+  COMMAND test_stuck_core $<TARGET_FILE:synth_stuck_libretro> stuck)
+add_test(NAME stuck_core_not_mistaken
+  COMMAND test_stuck_core $<TARGET_FILE:synth_libretro> works)
+set_tests_properties(stuck_core stuck_core_not_mistaken PROPERTIES TIMEOUT 20)
+
 # Core-options & capability surface test (uses synth_options_libretro)
 add_executable(test_core_options test/test_core_options.c)
 target_link_libraries(test_core_options PRIVATE ezcore_runtime)

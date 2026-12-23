@@ -230,6 +230,7 @@ struct ezcore_loop {
   bool thread_live;
 
   _Atomic int stop;
+  _Atomic int ended; /* the run thread has left the core for good */
   _Atomic int paused;
   _Atomic uint32_t fast_forward;
   /* Slow motion runs one frame every this many nominal frame periods; 1 is
@@ -852,6 +853,12 @@ static void run_loop(void *arg) {
   publish_stats(loop);
 }
 
+static void run_thread(void *arg) {
+  ezcore_loop *loop = (ezcore_loop *)arg;
+  run_loop(loop);
+  atomic_store_explicit(&loop->ended, 1, memory_order_release);
+}
+
 /* ---- Public API ---- */
 
 ezcore_loop *ezcore_loop_start(ezcore_session *s, const ezcore_loop_config *config,
@@ -944,7 +951,7 @@ ezcore_loop *ezcore_loop_start(ezcore_session *s, const ezcore_loop_config *conf
   /* Publish the first snapshot here, while this is still the only thread, so
    * the statistics sequence never has two writers. */
   publish_stats(loop);
-  if (!ez_thread_start(&loop->thread, run_loop, loop)) {
+  if (!ez_thread_start(&loop->thread, run_thread, loop)) {
     if (loop->owned_audio) ezcore_audio_close(loop->owned_audio);
     free(loop->histogram);
     registry_remove(s);
@@ -982,6 +989,22 @@ void ezcore_loop_stop(ezcore_loop *loop) {
   }
   free(loop->histogram);
   free(loop);
+}
+
+bool ezcore_loop_stop_within(ezcore_loop *loop, uint32_t timeout_ms) {
+  if (!loop) return true;
+  atomic_store_explicit(&loop->stop, 1, memory_order_release);
+  const double deadline = ez_now_seconds() + (double)timeout_ms / 1000.0;
+  while (loop->thread_live &&
+         !atomic_load_explicit(&loop->ended, memory_order_acquire)) {
+    if (ez_now_seconds() >= deadline) {
+      ezcore_loop_set_audio(loop, 0.0f, true);
+      return false;
+    }
+    ez_nap_ms(1);
+  }
+  ezcore_loop_stop(loop);
+  return true;
 }
 
 const uint32_t *ezcore_loop_frame(ezcore_loop *loop, unsigned *w, unsigned *h) {
