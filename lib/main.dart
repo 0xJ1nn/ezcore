@@ -337,6 +337,10 @@ class _ShellState extends State<Shell> {
     final ultrawide = Layout.isUltrawide(modifier);
     final hasRail = Layout.hasRail(layout);
     final short = Layout.isShort(layout) || handheld;
+    // The compact rail is for the families the design draws it on: a phone
+    // held sideways and a handheld. A tablet keeps its 104 px rail with the
+    // full destination names, even though its rhythm is short.
+    final compactRail = Layout.isPhone(layout) || handheld;
     final portrait = !hasRail;
 
     final isPhone = Layout.isPhone(layout);
@@ -401,7 +405,7 @@ class _ShellState extends State<Shell> {
                       child: OrbitRail(
                         page: page,
                         onGo: _go,
-                        short: short,
+                        short: compactRail,
                         modifier: modifier,
                         onAddGames: _openAddGames,
                       ),
