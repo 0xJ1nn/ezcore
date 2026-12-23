@@ -34,6 +34,8 @@ abstract final class GameArchive {
   static const maxGameBytes = 64 * 1024 * 1024;
 
   static const damaged = 'This zip file is damaged. Download or copy it again.';
+  static const missing =
+      'This zip file cannot be opened. It may have been moved or deleted.';
   static const several =
       'This zip holds several games. Unpack it and add the games one by one.';
   static const locked = 'This zip has a password. Unpack it first.';
@@ -127,10 +129,18 @@ abstract final class GameArchive {
     'md', 'url', 'xml', '',
   };
 
+  static Future<RandomAccessFile> _open(File file) async {
+    try {
+      return await file.open();
+    } on FileSystemException {
+      throw const _Refused(missing);
+    }
+  }
+
   /// The files listed in the zip's directory, without folders and the hidden
   /// copies macOS adds.
   static Future<List<_Entry>> _directory(File file) async {
-    final handle = await file.open();
+    final handle = await _open(file);
     try {
       final size = await handle.length();
       final tailSize = size < 22 + 65535 ? size : 22 + 65535;
@@ -195,7 +205,7 @@ abstract final class GameArchive {
   }
 
   static Future<Uint8List> _read(File file, _Entry e) async {
-    final handle = await file.open();
+    final handle = await _open(file);
     try {
       await handle.setPosition(e.offset);
       final local = await handle.read(30);

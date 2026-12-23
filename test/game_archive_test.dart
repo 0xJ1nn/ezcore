@@ -135,6 +135,16 @@ void main() {
         'This zip holds no game that ezCORE plays.');
   });
 
+  test('a zip that is gone says so when the game starts', () async {
+    final r = await add(await write('a.zip', zipOf({'a.gb': _gb})));
+    await File(r.game!.filePath).delete();
+    await expectLater(
+      openContent(r.game!, tmp),
+      throwsA(isA<ArchiveException>()
+          .having((e) => e.message, 'message', GameArchive.missing)),
+    );
+  });
+
   test('a path inside the zip never leaves its folder', () async {
     final path = await write(
         'a.zip', zipOf({'../../up/..\\con:evil?.gb': _gb}));
