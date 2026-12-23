@@ -466,10 +466,7 @@ class _Header extends StatelessWidget {
       children: [
         Expanded(child: title),
         const SizedBox(width: 24),
-        Padding(
-          padding: const EdgeInsets.only(top: 2),
-          child: meter,
-        ),
+        Padding(padding: const EdgeInsets.only(top: 2), child: meter),
       ],
     );
   }
@@ -1042,6 +1039,11 @@ class _VerticalTimeline extends StatelessWidget {
   static const _cardHeight = 96.0;
   static const _gutter = 46.0;
 
+  /// A title and its time wrap to two lines on a small phone or at a large
+  /// text size; the row and card grow with the text instead of cutting them.
+  static double rowHeightFor(double textScale) =>
+      _rowHeight * (textScale > 1 ? textScale : 1);
+
   List<_FlatSave> get _flat {
     final out = <_FlatSave>[
       for (final g in groups)
@@ -1054,6 +1056,7 @@ class _VerticalTimeline extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final items = _flat;
+    final rowHeight = rowHeightFor(MediaQuery.textScalerOf(context).scale(1));
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
       itemCount: items.length,
@@ -1063,6 +1066,7 @@ class _VerticalTimeline extends StatelessWidget {
         final focused = selected == null ? i == 0 : selected == key;
         return _VerticalRow(
           item: item,
+          rowHeight: rowHeight,
           first: i == 0,
           last: i == items.length - 1,
           focused: focused,
@@ -1084,6 +1088,7 @@ class _FlatSave {
 class _VerticalRow extends StatelessWidget {
   const _VerticalRow({
     required this.item,
+    required this.rowHeight,
     required this.first,
     required this.last,
     required this.focused,
@@ -1093,6 +1098,7 @@ class _VerticalRow extends StatelessWidget {
   });
 
   final _FlatSave item;
+  final double rowHeight;
   final bool first;
   final bool last;
   final bool focused;
@@ -1102,7 +1108,6 @@ class _VerticalRow extends StatelessWidget {
 
   static const _cardHeight = _VerticalTimeline._cardHeight;
   static const _gutter = _VerticalTimeline._gutter;
-  static const _rowHeight = _VerticalTimeline._rowHeight;
   static const _dot = 9.0;
 
   @override
@@ -1120,7 +1125,7 @@ class _VerticalRow extends StatelessWidget {
     const restFill = Color(0x09DDE6F4);
 
     return SizedBox(
-      height: _rowHeight,
+      height: rowHeight,
       child: Row(
         children: [
           SizedBox(
@@ -1131,7 +1136,7 @@ class _VerticalRow extends StatelessWidget {
                 Positioned(
                   left: _gutter / 2 - 0.5,
                   top: first ? _cardHeight / 2 : 0,
-                  bottom: last ? _rowHeight - _cardHeight / 2 : 0,
+                  bottom: last ? rowHeight - _cardHeight / 2 : 0,
                   child: Container(
                     width: 1,
                     decoration: const BoxDecoration(
@@ -1175,7 +1180,9 @@ class _VerticalRow extends StatelessWidget {
                   child: AnimatedContainer(
                     duration: Tokens.fastDur,
                     curve: Tokens.ease,
-                    height: _cardHeight,
+                    // The design's 96 px card; it grows with the text so a
+                    // wrapped title or time is never cut.
+                    constraints: BoxConstraints(minHeight: rowHeight - 14),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 11,
                       vertical: 10,
@@ -1221,7 +1228,7 @@ class _VerticalRow extends StatelessWidget {
                             children: [
                               Text(
                                 item.group.game.title,
-                                maxLines: 1,
+                                maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: Tokens.display(
                                   size: 15.5,
@@ -1233,7 +1240,7 @@ class _VerticalRow extends StatelessWidget {
                               const SizedBox(height: 4),
                               Text(
                                 _phoneSubtitle(slot),
-                                maxLines: 1,
+                                maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: Tokens.body(
                                   size: 12.5,
