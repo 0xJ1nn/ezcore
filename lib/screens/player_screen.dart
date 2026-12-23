@@ -1054,12 +1054,11 @@ class _PlayerScreenState extends State<PlayerScreen>
         ),
       );
     }
-    // Phone landscape: the picture keeps the centre at the largest whole
-    // scale that fits, and the controls live in the side gutters. When the
-    // two cannot both fit (a notch narrows the stage), the picture gives way
-    // first: it drops to the largest fractional scale that fits between the
-    // gutters, so no control ever lies on it. Without controls (a pad) the
-    // whole stage is free.
+    // Phone landscape: the picture keeps the centre, as large as fits between
+    // the controls' gutters (design 2b: whole-number scale where it fits), and
+    // the controls live in the side gutters. When the two cannot both fit (a
+    // notch narrows the stage), the picture gives way first, so no control
+    // ever lies on it. Without controls (a pad) the whole stage is free.
     if (family == OrbitLayout.phoneLandscape) {
       final band = showControls
           ? _sideGutters(layout, size)
@@ -1067,12 +1066,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       final room = math.max(0.0, band.right - band.left);
       final tall = math.max(0.0, band.bottom);
       final fit = math.min(room / frameWidth, tall / frameHeight);
-      // The design's whole-number scale when it fits; otherwise the picture
-      // gives way to the space the controls leave.
-      final whole = fit >= 1 ? fit.floorToDouble() : fit;
-      final scale = whole * frameWidth <= room && whole * frameHeight <= tall
-          ? whole
-          : fit;
+      final scale = _pictureScale(fit);
       final w = frameWidth * scale;
       final h = frameHeight * scale;
       final top = math.max(0.0, (tall - h) / 2);
@@ -1097,10 +1091,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       final room = math.max(0.0, band.right - band.left);
       final tall = math.max(0.0, band.bottom);
       final fit = math.min(room / frameWidth, tall / frameHeight);
-      final whole = fit >= 1 ? fit.floorToDouble() : fit;
-      final scale = whole * frameWidth <= room && whole * frameHeight <= tall
-          ? whole
-          : fit;
+      final scale = _pictureScale(fit);
       final w = frameWidth * scale;
       final h = frameHeight * scale;
       final box = Rect.fromLTWH(
@@ -1129,6 +1120,19 @@ class _PlayerScreenState extends State<PlayerScreen>
       height: frameHeight * scale,
     );
     return (box: box, screen: specFor(box));
+  }
+
+  /// The picture's scale for a fit of [fit] (the largest that fits at all).
+  ///
+  /// The design asks for the largest whole-number scale, so pixels stay
+  /// square and crisp; but when the whole scale leaves more than a sixth of
+  /// the room unused (a 2x picture in a space that would take 2.7x) the
+  /// picture is as large as fits instead. It never exceeds [fit], so it never
+  /// reaches a control.
+  static double _pictureScale(double fit) {
+    if (fit < 1) return fit;
+    final whole = fit.floorToDouble();
+    return whole >= fit * (1 - 0.15) ? whole : fit;
   }
 
   /// The free band between the touch controls on a sideways phone, in stage
