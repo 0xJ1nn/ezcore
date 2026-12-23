@@ -78,8 +78,8 @@ class OrbitOptionsSheet extends StatelessWidget {
           maxHeight: MediaQuery.sizeOf(context).height * 0.92,
         ),
         decoration: Tokens.sheetDecor,
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 76),
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 76),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
