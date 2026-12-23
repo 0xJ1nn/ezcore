@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../theme/layout.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
 
@@ -172,7 +173,7 @@ class _UndoPill extends StatelessWidget {
   }
 }
 
-/// Handle returned by [showOrbitToast], so a screen can replace or dismiss a
+/// Handles returned by [showOrbitToast], so a screen can replace or dismiss a
 /// toast before it hides itself.
 class OrbitToastHandle {
   OrbitToastHandle._(this._stateKey);
@@ -183,11 +184,27 @@ class OrbitToastHandle {
   void dismiss() => _stateKey.currentState?._dismiss(immediate: true);
 }
 
+/// How much room the app's own chrome takes at the bottom of the window.
+///
+/// A toast sits above whatever is there instead of on top of it: the phone
+/// command bar, the gesture inset, or a sideways phone's home indicator.
+double toastClearance(BuildContext context) {
+  final media = MediaQuery.of(context);
+  final size = media.size;
+  final layout = Layout.ofSize(size, media.orientation);
+  final bottomInset = media.viewPadding.bottom;
+  if (Layout.hasBottomBar(layout)) {
+    return Tokens.bottomBarHeight + 26 + bottomInset + 12;
+  }
+  return bottomInset + 24;
+}
+
 /// Shows [message] at the bottom centre of the nearest overlay.
 ///
 /// The toast rises 14 px over 320 ms and hides after [duration] — 2.6 s by
 /// default, 6 s when [onUndo] is supplied. Tapping Undo runs [onUndo] and
-/// removes the toast.
+/// removes the toast. [bottom] defaults to just above the bottom bar (see
+/// [toastClearance]).
 OrbitToastHandle showOrbitToast(
   BuildContext context, {
   required String message,
@@ -197,7 +214,7 @@ OrbitToastHandle showOrbitToast(
   String undoLabel = 'Undo',
   String? undoGlyph,
   Duration? duration,
-  double bottom = 76,
+  double? bottom,
 }) {
   final overlay = Overlay.of(context, rootOverlay: true);
   final key = GlobalKey<_OrbitToastLayerState>();
@@ -211,7 +228,7 @@ OrbitToastHandle showOrbitToast(
       onUndo: onUndo,
       undoLabel: undoLabel,
       undoGlyph: undoGlyph,
-      bottom: bottom,
+      bottom: bottom ?? toastClearance(context),
       duration:
           duration ??
           (onUndo == null
