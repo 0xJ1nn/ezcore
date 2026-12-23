@@ -54,31 +54,57 @@ Future<SnapshotAction?> showSnapshotMenu(
 }
 
 /// Asks for a new name for [slot], starting from its current one. Null when
-/// the player cancels or leaves it empty.
+/// the player cancels.
+///
+/// The name is checked here so the player is told what is wrong in plain
+/// words, and checked again in the provider, which is the one gate that
+/// every rename passes.
 Future<String?> askSnapshotName(BuildContext context, SaveSlot slot) {
   final controller = TextEditingController(text: saveName(slot.id));
   return showDialog<String>(
     context: context,
-    builder: (dialog) => AlertDialog(
-      backgroundColor: Tokens.panel,
-      title: Text('Name this snapshot', style: Tokens.body(size: 18)),
-      content: TextField(
-        controller: controller,
-        autofocus: true,
-        style: Tokens.body(size: 15),
-        decoration: const InputDecoration(hintText: 'A name you will know'),
-        onSubmitted: (value) => Navigator.of(dialog).pop(value.trim()),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(dialog).pop(),
-          child: const Text('Keep'),
-        ),
-        TextButton(
-          onPressed: () => Navigator.of(dialog).pop(controller.text.trim()),
-          child: const Text('Rename'),
-        ),
-      ],
+    builder: (dialog) => StatefulBuilder(
+      builder: (dialog, setState) {
+        String? problem;
+        void submit(String value) {
+          final name = value.trim();
+          final wrong = checkSnapshotName(name);
+          if (wrong != null) {
+            setState(() => problem = wrong);
+            return;
+          }
+          Navigator.of(dialog).pop(name);
+        }
+
+        return AlertDialog(
+          backgroundColor: Tokens.panel,
+          title: Text('Name this snapshot', style: Tokens.body(size: 18)),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            maxLength: maxSnapshotNameLength,
+            style: Tokens.body(size: 15),
+            decoration: InputDecoration(
+              hintText: 'A name you will know',
+              errorText: problem,
+            ),
+            onChanged: (_) {
+              if (problem != null) setState(() => problem = null);
+            },
+            onSubmitted: submit,
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialog).pop(),
+              child: const Text('Keep'),
+            ),
+            TextButton(
+              onPressed: () => submit(controller.text),
+              child: const Text('Rename'),
+            ),
+          ],
+        );
+      },
     ),
   ).whenComplete(controller.dispose);
 }

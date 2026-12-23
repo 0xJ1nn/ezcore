@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
+import 'dart:async';
+
 // Play time is counted only while the game really runs, handed over once a
 // minute and when it stops, and never counted twice.
 import 'package:ezcore/emu/play_clock.dart';
@@ -9,10 +11,7 @@ void main() {
   test('only running time counts, and stopping hands it over', () async {
     var now = 0;
     final got = <int>[];
-    final clock = PlayClock(
-      sink: (ms) async => got.add(ms),
-      micros: () => now,
-    );
+    final clock = PlayClock(sink: (ms) async => got.add(ms), micros: () => now);
     now = 5000000;
     await clock.stop(); // never started: nothing counts
     expect(got, isEmpty);
@@ -71,6 +70,34 @@ void main() {
     // exactly the time that passed, never more.
     expect(got.fold<int>(0, (a, b) => a + b), 4000);
     clock.dispose();
+  });
+
+  test('a start during a slow stop keeps the clock counting', () async {
+    var now = 0;
+    final got = <int>[];
+    final write = Completer<void>();
+    final clock = PlayClock(
+      // The write takes real time: it finishes only when the test lets it.
+      sink: (ms) async {
+        got.add(ms);
+        await write.future;
+      },
+      micros: () => now,
+    );
+    clock.start();
+    now += 3000000;
+    final stopping = clock.stop();
+    // The write is still running when the game resumes.
+    expect(clock.running, isFalse);
+    clock.start();
+    expect(clock.running, isTrue);
+    now += 2000000;
+    write.complete();
+    await stopping;
+    // The resume was not swallowed: the two seconds since it are counted.
+    expect(clock.pendingMs, 2000);
+    await clock.stop();
+    expect(got, [3000, 2000]);
   });
 
   test('pendingMs reports what has not been handed over yet', () {

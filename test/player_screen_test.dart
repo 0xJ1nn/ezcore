@@ -1316,9 +1316,17 @@ void main() {
         if (find.byKey(const ValueKey('speed-chip-1')).evaluate().isEmpty) {
           // Drag the sheet up until the strip is built.
           for (var i = 0; i < 6; i++) {
-            await tester.drag(find.byType(SingleChildScrollView).first, const Offset(0, -120));
+            await tester.drag(
+              find.byType(SingleChildScrollView).first,
+              const Offset(0, -120),
+            );
             await tester.pump();
-            if (find.byKey(const ValueKey('speed-chip-1')).evaluate().isNotEmpty) break;
+            if (find
+                .byKey(const ValueKey('speed-chip-1'))
+                .evaluate()
+                .isNotEmpty) {
+              break;
+            }
           }
         }
         for (final speed in const [1, 2, 4]) {
@@ -1330,6 +1338,65 @@ void main() {
         }
         await _dispose(tester, state);
       }
+    }
+  });
+
+  testWidgets('every speed button shows its label on one line, inside it', (
+    tester,
+  ) async {
+    for (final shape in const [
+      (Size(390, 844), Size(130, 194), 1.0),
+      (Size(320, 568), Size(120, 160), 1.0),
+      (Size(844, 390), Size(120, 80), 1.0),
+      (Size(390, 844), Size(130, 194), 2.0),
+    ]) {
+      final backend = _SaveBackend();
+      final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+      await _pumpPlayer(
+        tester,
+        state: state,
+        size: shape.$1,
+        frameSize: shape.$2,
+        touch: true,
+        previewPlayer: _previewPlayer(backend),
+      );
+      tester.platformDispatcher.textScaleFactorTestValue = shape.$3;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 700));
+      final where = '${shape.$1} at text ${shape.$3}';
+
+      for (final speed in const [1, 2, 4]) {
+        final button = find.byKey(ValueKey('speed-chip-$speed'));
+        expect(button, findsOneWidget, reason: where);
+        final label = find.descendant(
+          of: button,
+          matching: find.text('${speed}x'),
+        );
+        expect(label, findsOneWidget, reason: '$where, speed $speed');
+        // One line high: a wrapped label would be taller than one line.
+        final text = tester.widget<Text>(label);
+        expect(text.maxLines, 1, reason: where);
+        final line = tester.getSize(label);
+        final style = text.style!;
+        final scaler = MediaQuery.textScalerOf(tester.element(label));
+        expect(
+          line.height,
+          lessThanOrEqualTo(scaler.scale(style.fontSize!) * 2),
+          reason: '$where: "$speed x" is one line, not $line',
+        );
+        // Inside its button, with room to spare.
+        final box = tester.getRect(button);
+        final inside = tester.getRect(label);
+        expect(
+          box.contains(inside.topLeft) && box.contains(inside.bottomRight),
+          isTrue,
+          reason: '$where: $inside lies inside $box',
+        );
+      }
+      await _dispose(tester, state);
     }
   });
 
@@ -1378,7 +1445,7 @@ void main() {
       expect(session.fastForward, isTrue);
       // The menu is still up, and the row now reads 2x.
       expect(find.byKey(const ValueKey('pause-row-resume')), findsOneWidget);
-      expect(find.text('2×'), findsWidgets);
+      expect(find.text('2x'), findsWidgets);
 
       await tester.tap(find.byKey(const ValueKey('speed-chip-1')));
       await tester.pump(const Duration(milliseconds: 300));

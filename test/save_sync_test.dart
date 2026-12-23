@@ -132,4 +132,107 @@ void main() {
       }
     },
   );
+
+  group('a snapshot name is checked before it reaches the disk', () {
+    final refused = <String, String>{
+      'a path separator': 'boss/fight',
+      'a backslash': r'boss\fight',
+      'a parent': '../escape',
+      'a dot-dot inside': 'a..b',
+      '. itself': '.',
+      'a colon': 'boss: 2',
+      'a star': 'boss*',
+      'a question mark': 'why?',
+      'a quote': 'the "last" one',
+      'an angle bracket': '<boss>',
+      'a pipe': 'a|b',
+      'a control character': 'a\u0007b',
+      'a trailing dot': 'boss.',
+      'a trailing space': 'boss ',
+      'CON': 'CON',
+      'con in lower case': 'con',
+      'NUL with an extension': 'nul.txt',
+      'COM1': 'COM1',
+      'LPT9': 'lpt9.log',
+      'too long': 'x' * (maxSnapshotNameLength + 1),
+      'auto': 'auto',
+      'AUTO in upper case': 'AUTO',
+      'crash-safe': 'crash-safe',
+      'a numbered slot': 'slot 2',
+      'slot0': 'slot0',
+      'a battery save': 'battery',
+      'empty': '',
+      'spaces only': '   ',
+    };
+    for (final e in refused.entries) {
+      test('refuses ${e.key}', () {
+        expect(checkSnapshotName(e.value), isNotNull, reason: e.value);
+      });
+    }
+
+    for (final ok in const ['before the boss', 'Before the boss', 'Forest 2']) {
+      test('accepts "$ok"', () {
+        expect(checkSnapshotName(ok), isNull);
+      });
+    }
+
+    test('two names differing only in case are one file', () {
+      expect(sameNameIgnoringCase('Boss', 'boss'), isTrue);
+      expect(sameNameIgnoringCase('boss', 'bosses'), isFalse);
+    });
+
+    test(
+      'the local provider refuses every bad name and writes nothing',
+      () async {
+        final root = await Directory.systemTemp.createTemp('ezcore_saves');
+        try {
+          final provider = LocalSaveSyncProvider(root);
+          await provider.upload('game-1', 'auto', Uint8List.fromList([1]));
+          for (final name in const [
+            'boss/fight',
+            r'boss\fight',
+            '../escape',
+            'boss: 2',
+            'CON',
+            'boss.',
+            'slot 2',
+            'auto',
+          ]) {
+            expect(
+              await provider.rename('game-1', 'auto', name),
+              isNull,
+              reason: name,
+            );
+          }
+          // Nothing was written under any of those names.
+          expect((await provider.list('game-1')).map((s) => s.id), ['auto']);
+          final files = Directory(
+            '${root.path}/game-1',
+          ).listSync().map((e) => e.uri.pathSegments.last).toSet();
+          expect(files, {'auto.bin'});
+        } finally {
+          await root.delete(recursive: true);
+        }
+      },
+    );
+
+    test(
+      'a rename that differs only in case from another slot is refused',
+      () async {
+        final root = await Directory.systemTemp.createTemp('ezcore_saves');
+        try {
+          final provider = LocalSaveSyncProvider(root);
+          await provider.upload('game-1', 'one', Uint8List.fromList([1]));
+          await provider.upload('game-1', 'Two', Uint8List.fromList([2]));
+          expect(await provider.rename('game-1', 'one', 'two'), isNull);
+          expect((await provider.list('game-1')).map((s) => s.id).toSet(), {
+            'one',
+            'Two',
+          });
+        } finally {
+          await root.delete(recursive: true);
+        }
+      },
+    );
+  });
 }

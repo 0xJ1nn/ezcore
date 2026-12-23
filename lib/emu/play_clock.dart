@@ -37,55 +37,69 @@ class PlayClock {
   }
 
   Timer? _timer;
-  int? _since;
+
+  /// Whether time is counted right now. It is its own flag, not "a start
+  /// stamp exists": a stop clears it before its write is awaited.
+  bool _running = false;
+
+  /// The moment the counted stretch began, in [_micros] units.
+  int _since = 0;
 
   /// Whether time is being counted right now.
-  bool get running => _since != null;
+  bool get running => _running;
 
   /// Milliseconds counted since the last hand-over, without handing them over.
-  int get pendingMs => _since == null ? 0 : (_micros() - _since!) ~/ 1000;
+  int get pendingMs => _running ? (_micros() - _since) ~/ 1000 : 0;
 
   /// Begins counting. A clock already counting is left alone, so two callers
   /// asking for the same state cannot count the time twice.
   void start() {
-    if (_since != null) return;
+    if (_running) return;
+    _running = true;
     _since = _micros();
     _timer = Timer.periodic(interval, (_) => _report());
   }
 
   /// Stops counting and hands over the last part. A stopped clock is left
   /// alone: the idle time after it is not counted.
+  ///
+  /// The count is taken and the clock marked stopped before the write is
+  /// awaited, so a [start] that arrives while the write is still running is a
+  /// real start -- a quick pause and resume must not stop the counting for
+  /// the rest of the session.
   Future<void> stop() async {
-    if (_since == null) return;
+    if (!_running) return;
     _timer?.cancel();
     _timer = null;
-    await _deliver();
-    _since = null;
+    final ms = _take();
+    _running = false;
+    if (ms > 0) await sink(ms);
   }
 
   /// Hands over what has been counted so far without stopping, for a screen
   /// that shows the total in the middle of a session.
   Future<void> flush() async {
-    if (_since == null) return;
-    await _deliver();
+    if (!_running) return;
+    final ms = _take();
+    if (ms > 0) await sink(ms);
   }
 
   void _report() {
-    if (_since != null) unawaited(_deliver());
+    if (_running) unawaited(flush());
   }
 
-  Future<void> _deliver() async {
-    final since = _since;
-    if (since == null) return;
+  /// The milliseconds counted since the last hand-over; moves the mark
+  /// forward so the same time is never counted twice.
+  int _take() {
     final now = _micros();
+    final ms = (now - _since) ~/ 1000;
     _since = now;
-    final ms = (now - since) ~/ 1000;
-    if (ms > 0) await sink(ms);
+    return ms;
   }
 
   void dispose() {
     _timer?.cancel();
     _timer = null;
-    _since = null;
+    _running = false;
   }
 }

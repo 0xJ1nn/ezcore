@@ -1891,37 +1891,55 @@ class _PlayerScreenState extends State<PlayerScreen>
   /// The speed buttons beside the Speed row: 1x, 2x and 4x, side by side.
   /// Left and right step between them, a tap picks one, and either way the
   /// speed applies at once and the menu stays open.
-  Widget _speedChooser({double height = 48, double minWidth = 48}) {
-    // The chips share whatever width the row gives them: each one shrinks to
-    // its share instead of pushing the row past its edge. A chip never gets
-    // narrower than 40 px, so it stays a usable target.
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final speed in PlayerController.speeds) ...[
-          if (speed > PlayerController.speeds.first) const SizedBox(width: 6),
-          Flexible(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 40),
-              child: _SpeedChip(
-                speed: speed,
-                chosen: player.speed == speed,
-                height: height,
-                minWidth: minWidth,
-                onTap: _running ? () => _chooseSpeed(speed) : null,
-                onStep: _running ? _stepSpeed : null,
-              ),
+  Widget _speedChooser({double height = 48, bool fill = false}) {
+    // The chips share whatever width the row gives them, filling it exactly:
+    // each one gets its third, so "1x" / "2x" / "4x" stay on one line at any
+    // text size instead of wrapping or being pushed out of the button. In an
+    // unbounded row (the wide panel scrolls horizontally) they keep their own
+    // 48 px width instead: a flexible child cannot fill an endless row.
+    return LayoutBuilder(
+      builder: (context, c) {
+        final bounded = c.hasBoundedWidth && fill;
+        final chips = [
+          for (final speed in PlayerController.speeds) ...[
+            if (speed > PlayerController.speeds.first) const SizedBox(width: 2),
+            _SpeedChip(
+              speed: speed,
+              chosen: player.speed == speed,
+              height: height,
+              fill: bounded,
+              onTap: _running ? () => _chooseSpeed(speed) : null,
+              onStep: _running ? _stepSpeed : null,
             ),
-          ),
-        ],
-      ],
+          ],
+        ];
+        if (!bounded) {
+          return Row(mainAxisSize: MainAxisSize.min, children: chips);
+        }
+        // The chips divide the width the row really has: the gaps stay their
+        // own size and each chip takes an equal share of the rest. A chip is
+        // clipped to its share, so its contents can never push the row wider,
+        // whatever the text size.
+        return Row(
+          children: [
+            // The list alternates chip, gap, chip...: the chips take shares,
+            // the gaps keep their own width.
+            for (var i = 0; i < chips.length; i++)
+              i.isEven ? Expanded(child: ClipRect(child: chips[i])) : chips[i],
+          ],
+        );
+      },
     );
   }
 
   /// The Speed row as a full-width strip, for the phone panels whose grid
   /// cells are too narrow to hold three choices beside a label. Styled like
   /// the row or tile it replaces.
-  Widget _speedStrip({required bool sheet, bool showLabel = true}) {
+  Widget _speedStrip({
+    required bool sheet,
+    bool showLabel = true,
+    bool fill = false,
+  }) {
     final enabled = _running;
     final foreground = enabled
         ? Tokens.text
@@ -1941,13 +1959,17 @@ class _PlayerScreenState extends State<PlayerScreen>
         ),
         child: Row(
           children: [
-            Icon(
-              Symbols.fastForward,
-              size: sheet ? 18 : 20,
-              color: foreground,
-              fill: 1,
-            ),
-            SizedBox(width: sheet ? 10 : 16),
+            // A narrow strip is icon-less: the three labels need the width
+            // more than the icon, and "Speed" is read out by its semantics.
+            if (showLabel) ...[
+              Icon(
+                Symbols.fastForward,
+                size: sheet ? 18 : 20,
+                color: foreground,
+                fill: 1,
+              ),
+              SizedBox(width: sheet ? 10 : 16),
+            ],
             // A narrow strip (the phone sheet, the landscape panel's half
             // row) is icon and chips only: "Speed" is read out rather than
             // drawn, because a word squeezed to an ellipsis says less than the
@@ -1969,12 +1991,14 @@ class _PlayerScreenState extends State<PlayerScreen>
               ),
             const SizedBox(width: 6),
             // The chips keep a 48 px height everywhere (and a 48 px width where
-            // the row is wide enough); on the phone strip they are narrower.
+            // the row is wide enough); on a narrow strip they are narrower.
+            // Align gives them the whole remaining width to divide, so the
+            // strip is exactly as wide as its row allows.
             Expanded(
               flex: 3,
               child: Align(
                 alignment: Alignment.centerRight,
-                child: _speedChooser(height: sheet ? 48 : 40, minWidth: 40),
+                child: _speedChooser(height: sheet ? 48 : 40, fill: fill),
               ),
             ),
           ],
@@ -2076,7 +2100,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         entries: entries,
         onAction: _menuAction,
         resumeFocus: _resumeFocus,
-        speedStrip: _speedStrip(sheet: false, showLabel: false),
+        speedStrip: _speedStrip(sheet: false, showLabel: false, fill: true),
       ),
       _PauseKind.sheet => _PauseSheet(
         title: game.title,
@@ -2085,7 +2109,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         onAction: _menuAction,
         resumeFocus: _resumeFocus,
         strip: strip.block(),
-        speedStrip: _speedStrip(sheet: true, showLabel: false),
+        speedStrip: _speedStrip(sheet: true, showLabel: false, fill: true),
       ),
     };
 
@@ -2883,14 +2907,16 @@ class _SpeedChip extends StatefulWidget {
     required this.onTap,
     this.onStep,
     this.height = 48,
-    this.minWidth = 48,
+    this.fill = false,
   });
 
   final int speed;
   final bool chosen;
   final VoidCallback? onTap;
   final double height;
-  final double minWidth;
+
+  /// Whether the chip fills the width it is given (see [_speedChooser]).
+  final bool fill;
 
   /// Steps the speed by -1 or 1: left and right on a keys or pad focus.
   final ValueChanged<int>? onStep;
@@ -2946,37 +2972,54 @@ class _SpeedChipState extends State<_SpeedChip> {
         child: GestureDetector(
           onTap: widget.onTap,
           behavior: HitTestBehavior.opaque,
-          child: AnimatedContainer(
-            key: ValueKey('speed-chip-${widget.speed}'),
-            duration: Tokens.fastDur,
-            curve: Tokens.ease,
+          child: SizedBox(
+            // In a row that shares its width the chip fills its share exactly;
+            // in an endless row (the wide panel scrolls) it keeps its own size.
+            width: widget.fill ? double.infinity : null,
             height: widget.height,
-            constraints: BoxConstraints(minWidth: widget.minWidth),
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: widget.chosen
-                  ? const Color(0xFF2E3A4B)
-                  : active
-                  ? const Color(0xFF223042)
-                  : const Color(0xFF192433),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: widget.chosen ? Tokens.accent : const Color(0xFF35404E),
-                width: widget.chosen ? 2 : 1,
+            child: AnimatedContainer(
+              key: ValueKey('speed-chip-${widget.speed}'),
+              duration: Tokens.fastDur,
+              curve: Tokens.ease,
+              // It fills its share of the row exactly; the label inside scales
+              // down to fit rather than widening the box.
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: widget.chosen
+                    ? const Color(0xFF2E3A4B)
+                    : active
+                    ? const Color(0xFF223042)
+                    : const Color(0xFF192433),
+                borderRadius: BorderRadius.circular(10),
+                // A one-pixel border even when chosen: a thicker one would take
+                // width the label needs on a narrow strip (the fill and the
+                // accent ring still mark the choice).
+                border: Border.all(
+                  color: widget.chosen
+                      ? Tokens.accent
+                      : const Color(0xFF35404E),
+                ),
               ),
-            ),
-            child: Text(
-              '${widget.speed}×',
-              style: Tokens.body(
-                size: 14,
-                weight: FontWeight.w600,
-                color: widget.onTap == null
-                    ? Tokens.muted.withValues(alpha: 0.5)
-                    : widget.chosen
-                    ? Colors.white
-                    : Tokens.text,
-                height: null,
+              // One line, always: a wrapped "1x" is two lines tall and reads
+              // as a 1 over an x. The chip is its third of the row, so the
+              // label scales down rather than wrapping or overrunning it.
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  '${widget.speed}x',
+                  maxLines: 1,
+                  softWrap: false,
+                  style: Tokens.body(
+                    size: 14,
+                    weight: FontWeight.w600,
+                    color: widget.onTap == null
+                        ? Tokens.muted.withValues(alpha: 0.5)
+                        : widget.chosen
+                        ? Colors.white
+                        : Tokens.text,
+                    height: null,
+                  ),
+                ),
               ),
             ),
           ),
@@ -3315,25 +3358,30 @@ class _PauseSheetState extends State<_PauseSheet> {
                       if (i > 0) const SizedBox(height: 8),
                       Row(
                         children: [
-                          for (var k = 0; k < 3; k++) ...[
-                            if (k > 0) const SizedBox(width: 12),
+                          // The last row is Quit in one column and the Speed
+                          // strip across the other two, so the strip's right
+                          // edge lines up with the row above it.
+                          if (i + 1 == grid.length) ...[
                             Expanded(
-                              flex: k == 1 && i + 1 >= grid.length ? 2 : 1,
-                              child: i + k < grid.length
-                                  ? _SheetAction(
-                                      entry: grid[i + k],
-                                      autofocus: i + k == 0,
-                                      focusNode: i + k == 0
-                                          ? resumeFocus
-                                          : null,
-                                      onTap: () => onAction(grid[i + k].id),
-                                    )
-                                  // Two columns of the last row are the speed.
-                                  : k == 1
-                                  ? speedStrip
-                                  : const SizedBox.shrink(),
+                              child: _SheetAction(
+                                entry: grid[i],
+                                onTap: () => onAction(grid[i].id),
+                              ),
                             ),
-                          ],
+                            const SizedBox(width: 12),
+                            Expanded(flex: 2, child: speedStrip),
+                          ] else
+                            for (var k = 0; k < 3; k++) ...[
+                              if (k > 0) const SizedBox(width: 12),
+                              Expanded(
+                                child: _SheetAction(
+                                  entry: grid[i + k],
+                                  autofocus: i + k == 0,
+                                  focusNode: i + k == 0 ? resumeFocus : null,
+                                  onTap: () => onAction(grid[i + k].id),
+                                ),
+                              ),
+                            ],
                         ],
                       ),
                     ],
