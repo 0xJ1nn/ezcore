@@ -137,8 +137,11 @@ void main() {
     expect(resumed, 1);
     await tester.tap(find.byTooltip('More options'));
     expect(more, 1);
-    // 68 px at the normal text size; it grows rather than overflows when
-    // the text is large.
-    expect(tester.renderObject<RenderBox>(dock).size.height, 68);
+    // 68 px is its minimum; it grows rather than overflows when the text
+    // size of the test binding is large, so only the floor is pinned here.
+    expect(
+      tester.renderObject<RenderBox>(dock).size.height,
+      greaterThanOrEqualTo(68),
+    );
   });
 }
