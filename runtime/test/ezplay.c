@@ -882,8 +882,15 @@ static ezcore_session *open_session(const context_t *ctx, int *rc) {
 
 static void drain_audio(ezcore_session *s, audio_acc *a) {
   int16_t buf[AUDIO_BUF_FRAMES * 2];
-  size_t n = ezcore_audio_drain(s, buf, AUDIO_BUF_FRAMES);
-  if (n) audio_push(buf, n, a);
+  /* A core may produce more than one buffer per frame (a frame shorter than
+   * its audio chunk), and a core that sees a full legacy buffer can block
+   * inside retro_run waiting for the host to drain it. Drain until empty,
+   * bounded by the session's own buffer size. */
+  for (int pass = 0; pass < 8; pass++) {
+    size_t n = ezcore_audio_drain(s, buf, AUDIO_BUF_FRAMES);
+    if (!n) break;
+    audio_push(buf, n, a);
+  }
 }
 
 static bool frame_digest(ezcore_session *s, char sha[65], int *colours) {

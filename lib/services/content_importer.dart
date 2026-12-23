@@ -85,23 +85,22 @@ class ContentImporter {
       return ImportResult(filePath: filePath, error: 'File does not exist');
     }
 
-    // Hold cores: reject any file whose system maps to a blocked core.
     final ext = filePath.split('.').last.toLowerCase();
     final matchingCores = catalog.values.where(
       (m) => m.extensions.map((e) => e.toLowerCase()).contains(ext),
     );
-    for (final core in matchingCores) {
-      if (core.blocked) {
-        return ImportResult(
-          filePath: filePath,
-          skippedReason: 'Rejected: ${core.name} is on hold',
-        );
-      }
-    }
     if (matchingCores.isEmpty) {
       return ImportResult(
         filePath: filePath,
         skippedReason: 'No core for extension .$ext',
+      );
+    }
+    // Nothing at all can play this extension: say why before reading bytes.
+    final playableByExt = matchingCores.where((m) => !m.blocked).toList();
+    if (playableByExt.isEmpty) {
+      return ImportResult(
+        filePath: filePath,
+        skippedReason: 'Rejected: ${matchingCores.first.name} is on hold',
       );
     }
 
@@ -119,6 +118,29 @@ class ContentImporter {
       );
     }
 
+    // Hold cores: a file is refused only when the system its content
+    // belongs to has no core that can run it. Deciding on the extension
+    // alone refused an Atari 2600 .bin because a held Mega Drive core also
+    // lists .bin, while the Atari core plays it fine.
+    final system = identity.system;
+    var playable = playableByExt;
+    if (system != null) {
+      final forSystem = playableByExt.where((m) => m.systems.contains(system));
+      if (forSystem.isNotEmpty) {
+        playable = forSystem.toList();
+      } else {
+        final heldForSystem =
+            matchingCores.where((m) => m.blocked && m.systems.contains(system));
+        if (heldForSystem.isNotEmpty) {
+          return ImportResult(
+            filePath: filePath,
+            skippedReason:
+                'Rejected: ${heldForSystem.first.name} is on hold',
+          );
+        }
+      }
+    }
+
     final sha = (await _hashVerifier.sha256File(filePath)).toLowerCase();
     if (knownShas.contains(sha)) {
       return ImportResult(
@@ -127,9 +149,8 @@ class ContentImporter {
       );
     }
 
-    final core = _selectCore(matchingCores.toList(), identity.system);
-    final system =
-        identity.system ?? (core.systems.isNotEmpty ? core.systems.first : ext);
+    final core = _selectCore(playable, identity.system);
+    final label = system ?? (core.systems.isNotEmpty ? core.systems.first : ext);
     // The name a player reads, not the dump's file name: the library's own
     // title for this content first, then the cleaned file name, and the
     // cartridge header only when the file name is no title at all.
@@ -141,7 +162,7 @@ class ContentImporter {
     final game = GameEntry(
       id: 'imp-$sha',
       title: title,
-      system: system,
+      system: label,
       filePath: filePath,
       extension: ext,
       fileSize: await file.length(),
