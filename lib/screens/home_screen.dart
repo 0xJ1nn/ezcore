@@ -869,6 +869,10 @@ class _HomeScreenState extends State<HomeScreen> {
     };
   }
 
+  /// Room the 3D shelf's frame and its glow take around the front cover,
+  /// so the cover is never cut by the row above it.
+  static const double _shelfFrameRoom = 14;
+
   /// Whether the 3D shelf is drawn as a fan. A TV window too short for the
   /// fan, the header and the dock draws the shelf rows instead, so the cover
   /// is never cut by the dock.
@@ -1543,12 +1547,13 @@ class _HomeScreenState extends State<HomeScreen> {
           case _LibraryShape.phonePortrait:
             // Frame 1a: one wide featured cover with two neighbours peeking.
             // The cover fits both the width and the height left above the
-            // dock, including its reflection (a 320x568 phone has little).
+            // dock, including its reflection, and always leaves the shelf's
+            // own frame and glow a margin (a 320x568 phone has little).
             final w = (c.maxWidth * 0.565).clamp(150.0, 250.0);
             final h = w / 0.86;
-            final room = c.maxHeight / 1.11;
+            final room = (c.maxHeight - _shelfFrameRoom * 2) / 1.11;
             final fit = room < h ? room : h;
-            size = Size(fit * 0.86, fit);
+            size = Size((fit * 0.86).clamp(60.0, 250.0), fit.clamp(70.0, 291.0));
           case _LibraryShape.phoneLandscape:
             // Frame 1b: a short shelf, about 157×183 on an 844×390 window.
             final h = (c.maxHeight * 0.86).clamp(150.0, 184.0);

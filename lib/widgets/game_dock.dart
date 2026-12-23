@@ -331,13 +331,29 @@ class GameDock extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (showHeart) ...[heart, const SizedBox(width: 10)],
-            _DockPrimary(
-              label: resumeLabel,
-              glyph: showGlyph ? glyphConfirm : null,
-              onPressed: onResume,
-              size: buttonSize,
-              spokenGame: showTitle ? null : game.title,
-            ),
+            // With no title beside it, Resume takes the room that is left:
+            // the one-line dock on the smallest phone is Resume and More,
+            // and an empty gap left of Resume is just wasted width. The Row
+            // is given the whole width by _content below.
+            if (showTitle)
+              _DockPrimary(
+                label: resumeLabel,
+                glyph: showGlyph ? glyphConfirm : null,
+                onPressed: onResume,
+                size: buttonSize,
+                spokenGame: null,
+              )
+            else
+              Expanded(
+                child: _DockPrimary(
+                  label: resumeLabel,
+                  glyph: showGlyph ? glyphConfirm : null,
+                  onPressed: onResume,
+                  size: buttonSize,
+                  expanded: true,
+                  spokenGame: game.title,
+                ),
+              ),
             if (showDetails && detailsFit) ...[
               const SizedBox(width: 10),
               _DockAction(
@@ -404,6 +420,10 @@ class GameDock extends StatelessWidget {
         children: [info, const SizedBox(height: 14), actions],
       );
     }
+    // A one-line dock with no title under it has no info to show: the row is
+    // the actions alone, so Resume takes the width left beside More instead
+    // of leaving an empty gap.
+    if (mode == GameDockMode.oneLine && !showTitle) return actions;
     return Row(
       children: [
         Expanded(child: info),

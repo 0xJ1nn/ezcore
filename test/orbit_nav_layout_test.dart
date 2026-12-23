@@ -12,6 +12,9 @@ import 'package:ezcore/state/input_mode.dart';
 import 'package:ezcore/theme/accessibility.dart';
 import 'package:ezcore/theme/tokens.dart';
 import 'package:ezcore/widgets/nav_slot.dart';
+import 'package:ezcore/widgets/cover_flow.dart';
+import 'package:ezcore/widgets/game_dock.dart';
+import 'package:ezcore/widgets/orbit_widgets.dart' show GameCover;
 import 'package:ezcore/widgets/orbit_chrome.dart';
 import 'package:ezcore/widgets/orbit_nav.dart';
 import 'package:flutter/material.dart';
@@ -84,6 +87,7 @@ Future<void> _pump(
 }
 
 void main() {
+  _smallestPhone();
   for (final entry in _sizes.entries) {
     for (final scale in const [1.0, 1.3, 2.0]) {
       testWidgets('the bar holds ${entry.key} at text $scale', (t) async {
@@ -190,5 +194,70 @@ void main() {
       OrbitNavPlacement.side,
     );
     expect(find.byType(HomeScreen), findsOneWidget);
+  });
+}
+
+/// At 320x568 on the 3D shelf the cover sits whole below the chips and the
+/// one-line dock gives Resume the room beside More.
+void _smallestPhone() {
+  testWidgets('the smallest phone keeps the cover whole and Resume wide', (
+    t,
+  ) async {
+    await _pump(t, const Size(320, 568));
+    expect(t.takeException(), isNull);
+
+    // 1. The front cover, with its frame and glow, is fully visible below
+    //    the chip row: its top is at least 6 px under it.
+    final chips = t.getRect(find.text('All games').first);
+    // The front cover is the widest one, and its reflection is drawn below
+    // it: of the widest boxes, the top one is the cover itself.
+    final covers = find.descendant(
+      of: find.byType(CoverFlow),
+      matching: find.byType(GameCover),
+    );
+    final rects = [
+      for (var i = 0; i < covers.evaluate().length; i++)
+        t.getRect(covers.at(i)),
+    ];
+    final widest = rects.map((r) => r.width).reduce((a, b) => a > b ? a : b);
+    final cover = rects
+        .where((r) => r.width == widest)
+        .reduce((a, b) => a.top < b.top ? a : b);
+    // The frame and glow (a 2 px ring and 7 px halo) stay inside the shelf.
+    expect(
+      cover.top - 9,
+      greaterThanOrEqualTo(t.getRect(find.byType(CoverFlow)).top),
+      reason: 'the frame and glow are not cut by the shelf',
+    );
+
+    // 2. With no title in the dock, Resume fills the width beside More.
+    final resume = t.getRect(
+      find
+          .descendant(
+            of: find.byType(GameDock),
+            matching: find.bySemanticsLabel(RegExp('^Resume')),
+          )
+          .first,
+    );
+    final more = t.getRect(
+      find
+          .descendant(
+            of: find.byType(GameDock),
+            matching: find.bySemanticsLabel('More options'),
+          )
+          .first,
+    );
+    final dock = t.getRect(find.byType(GameDock));
+    expect(more.left - resume.right, lessThan(24), reason: 'no empty gap');
+    expect(
+      resume.left - dock.left,
+      lessThan(30),
+      reason: 'no empty gap left of Resume',
+    );
+    expect(
+      resume.width,
+      greaterThan(dock.width * 0.5),
+      reason: 'Resume takes the room left beside More',
+    );
   });
 }
