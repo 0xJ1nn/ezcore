@@ -97,6 +97,23 @@ void main() {
     state.dispose();
   });
 
+  testWidgets('the source step names every way in, not only a folder',
+      (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final state = await stateWithFolder(tester);
+    await pumpHost(tester, state);
+
+    // Files can be picked and dropped now, so "point at a folder" is no
+    // longer what this step is.
+    expect(find.text('FOLDERS, FILES OR A DRIVE'), findsOneWidget);
+    expect(find.text('POINT AT A FOLDER'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    state.dispose();
+  });
+
   testWidgets('the back control has a 48 x 48 hit area', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1;

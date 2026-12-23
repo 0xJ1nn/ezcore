@@ -809,7 +809,7 @@ class _ImportScreenState extends State<ImportScreen>
     required bool showPills,
   }) {
     final (eyebrow, title) = switch (_step) {
-      _Step.source => ('POINT AT A FOLDER', 'Add games'),
+      _Step.source => ('FOLDERS, FILES OR A DRIVE', 'Add games'),
       _Step.scan => ('MATCHING BY CONTENTS', 'Looking for games…'),
       _Step.review => (
         'NOTHING CHANGES UNTIL YOU SAY',

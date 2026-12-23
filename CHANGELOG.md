@@ -7,6 +7,7 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- The Add games source step's small heading now reads "Folders, files or a drive" instead of "Point at a folder", since files can be picked and dropped too. [ios, android, macos, linux, windows]
 - The Add games source cards wrap their title and description and grow to fit instead of cutting them with an ellipsis, so a small phone at a large text size reads every card whole. [ios, android, macos, linux, windows]
 - The Add games back control keeps its drawn circle but its hit area is now the 48 x 48 minimum, so a tap near its edge (finger, mouse or pad) still goes back. [ios, android, macos, linux, windows]
 - Add games Review and the stored library title both use the same clean name: what the library already has for a game wins, then the file name without its extension, underscores, region and revision tags, dump flags or version tags, and a cartridge's own header title only when the file name is no title at all (no letters, or just a code) because a header reads worse than a good file name. [ios, android, macos, linux, windows]
