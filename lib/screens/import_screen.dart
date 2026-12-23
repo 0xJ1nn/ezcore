@@ -1586,7 +1586,9 @@ class _SourceCardState extends State<_SourceCard> {
     // One focus owner: hover requests the focus instead of painting a
     // second highlight beside it.
     final active = enabled && _focus;
-    final height = widget.phone ? 84.0 : 92.0;
+    // A floor, not a fixed height: a small phone with large text needs the
+    // card to grow so its title and description wrap instead of being cut.
+    final minHeight = widget.phone ? 84.0 : 92.0;
     final tile = widget.phone ? 46.0 : 52.0;
     return Semantics(
       button: true,
@@ -1621,9 +1623,12 @@ class _SourceCardState extends State<_SourceCard> {
           child: AnimatedContainer(
             duration: Tokens.fastDur,
             curve: Tokens.ease,
-            height: height,
+            constraints: BoxConstraints(minHeight: minHeight),
             transform: Matrix4.translationValues(active ? 6 : 0, 0, 0),
-            padding: EdgeInsets.symmetric(horizontal: widget.phone ? 18 : 24),
+            padding: EdgeInsets.symmetric(
+              horizontal: widget.phone ? 18 : 24,
+              vertical: widget.phone ? 14 : 16,
+            ),
             decoration: BoxDecoration(
               // Opaque surfaces: the focus halo is painted as a shadow behind
               // the card, and Flutter (unlike CSS) does not clip an outer
@@ -1666,24 +1671,20 @@ class _SourceCardState extends State<_SourceCard> {
                       children: [
                         Text(
                           widget.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                           style: Tokens.body(
                             size: widget.phone ? 16 : 18,
                             weight: FontWeight.w700,
                             color: Colors.white,
-                            height: 1,
+                            height: 1.2,
                           ),
                         ),
                         const SizedBox(height: 7),
                         Text(
                           widget.description,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                           style: Tokens.body(
                             size: widget.phone ? 13 : 14,
                             color: Tokens.muted,
-                            height: 1,
+                            height: 1.2,
                           ),
                         ),
                       ],
