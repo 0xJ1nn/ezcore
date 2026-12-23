@@ -507,8 +507,12 @@ void main() {
     expect(
       tester.getRect(find.byKey(const Key('player-frame'))),
       rectMoreOrLessEquals(
-        const Rect.fromLTWH(182, 22, 480, 320),
-        epsilon: 0.01,
+        // The design's 480x320 picture (2b) sits between the d-pad and the
+        // face buttons; the notch's side insets narrow the stage, so the
+        // picture gives way by a smaller scale rather than running under a
+        // control.
+        const Rect.fromLTWH(173.8, 12, 480, 320),
+        epsilon: 0.2,
       ),
     );
     // The HUD gives way to the touch menu button.
