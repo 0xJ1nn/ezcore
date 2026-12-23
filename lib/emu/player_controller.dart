@@ -620,6 +620,24 @@ class PlayerController extends ChangeNotifier {
     await worker.restore(bytes);
   }
 
+  /// The running session's state as bytes, or null when the core has no save
+  /// states. Kept in the app, not written anywhere, so loading a snapshot can
+  /// be undone.
+  Future<Uint8List?> captureState() async {
+    if (!running || _closed) return null;
+    return _usingNativeLoop ? _loop!.saveState() : await worker.save();
+  }
+
+  /// Puts back bytes from [captureState].
+  Future<void> restoreState(Uint8List bytes) async {
+    if (!running || _closed) return;
+    if (_usingNativeLoop) {
+      if (!_loop!.loadState(bytes)) throw StateError('Could not load the state');
+      return;
+    }
+    await worker.restore(bytes);
+  }
+
   /// Applies [entries] to the live session (reset-first). Returns the
   /// indices the runtime could not dispatch to a core hook. No-op when no
   /// session is running.

@@ -31,6 +31,11 @@ class _FixedSaves extends SaveSyncProvider {
   /// When true, storing a still fails the way a read-only vault would.
   bool rejectStills = false;
 
+  /// Puts bytes in a slot without the timestamp bookkeeping of a save.
+  void seed(String gameId, String slot, Uint8List bytes) {
+    _bytes.putIfAbsent(gameId, () => {})[slot] = bytes;
+  }
+
   @override
   String get id => 'test';
 
@@ -54,6 +59,7 @@ class _FixedSaves extends SaveSyncProvider {
   Future<void> remove(String gameId, String slot) async {
     _bytes[gameId]?.remove(slot);
     thumbnails[gameId]?.remove(slot);
+    slots[gameId]?.removeWhere((s) => s.id == slot);
   }
 
   @override
@@ -86,10 +92,23 @@ class _SaveBackend implements CoreSessionBackend {
     if (pressed) gameButtons.add(id);
   }
 
+  /// What the core's state is now: a save reads it, a restore puts it back.
+  Uint8List current = Uint8List.fromList([7, 7, 7, 7]);
+
   @override
   Future<Uint8List> save() async {
     saves++;
-    return Uint8List.fromList([7, 7, 7, 7]);
+    return current;
+  }
+
+  /// The last bytes handed back to the core by a restore.
+  Uint8List? get restored => _restored;
+  Uint8List? _restored;
+
+  @override
+  Future<void> restore(Uint8List bytes) async {
+    _restored = bytes;
+    current = bytes;
   }
 
   @override
@@ -734,7 +753,7 @@ void main() {
     await _tapSave(tester);
     await _waitUntil(
       tester,
-      () => find.text('Snapshot saved').evaluate().isNotEmpty,
+      () => find.textContaining('Saved to ').evaluate().isNotEmpty,
     );
     await tester.pump(const Duration(milliseconds: 400));
 
@@ -763,7 +782,7 @@ void main() {
     await _tapSave(tester);
     await _waitUntil(
       tester,
-      () => find.text('Snapshot saved').evaluate().isNotEmpty,
+      () => find.textContaining('Saved to ').evaluate().isNotEmpty,
     );
     await tester.pump(const Duration(milliseconds: 400));
 
@@ -786,14 +805,14 @@ void main() {
     await _tapSave(tester);
     await _waitUntil(
       tester,
-      () => find.text('Snapshot saved').evaluate().isNotEmpty,
+      () => find.textContaining('Saved to ').evaluate().isNotEmpty,
     );
     await tester.pump(const Duration(milliseconds: 400));
 
     final ids = (await saves.list('lanterns')).map((s) => s.id).toSet();
     expect(ids, contains('slot0'));
     expect(ids.where((id) => id.startsWith('slot-')), hasLength(1));
-    expect(find.text('Snapshot saved'), findsOneWidget);
+    expect(find.textContaining('Saved to '), findsOneWidget);
     await _dispose(tester, state);
   });
 
@@ -813,7 +832,7 @@ void main() {
     await _tapSave(tester);
     await _waitUntil(
       tester,
-      () => find.text('Snapshot saved').evaluate().isNotEmpty,
+      () => find.textContaining('Saved to ').evaluate().isNotEmpty,
     );
     await tester.pump(const Duration(milliseconds: 400));
 
@@ -821,7 +840,7 @@ void main() {
     expect(ids, contains('slot0'));
     expect(ids.where((id) => id.startsWith('slot-')), hasLength(1));
     expect(saves.thumbnails, isEmpty);
-    expect(find.text('Snapshot saved'), findsOneWidget);
+    expect(find.textContaining('Saved to '), findsOneWidget);
     await _dispose(tester, state);
   });
 
@@ -1310,6 +1329,131 @@ void main() {
       expect(find.text('4× · 2.4× reached'), findsOneWidget);
       await _dispose(tester, state);
     });
+  });
+
+  group('saving answers at once', () {
+    testWidgets('the toast names the slot and the moment, and the picture shows', (
+      tester,
+    ) async {
+      final saves = _FixedSaves({'lanterns': <SaveSlot>[]});
+      final state = _state(saves: saves);
+      await _pumpPlayer(tester, state: state, backend: _SaveBackend());
+      await _openPause(tester);
+
+      await _tapSave(tester);
+      await _waitUntil(
+        tester,
+        () => find.textContaining('Saved to ').evaluate().isNotEmpty,
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+
+      // The numbered snapshot is the newest, so it is the slot named.
+      expect(find.textContaining('Saved to '), findsOneWidget);
+      expect(find.textContaining(', just now'), findsOneWidget);
+      // The picture is in the row: the still of the slot just written.
+      final written = (await saves.list('lanterns'))
+          .where((s) => s.id == 'slot0')
+          .first;
+      expect(
+        find.byKey(ValueKey('snapshot-still-${written.id}')),
+        findsOneWidget,
+      );
+      await _dispose(tester, state);
+    });
+
+    testWidgets('a slot that was not overwritten offers no Undo', (
+      tester,
+    ) async {
+      final saves = _FixedSaves({'lanterns': <SaveSlot>[]});
+      final state = _state(saves: saves);
+      await _pumpPlayer(tester, state: state, backend: _SaveBackend());
+      await _openPause(tester);
+
+      await _tapSave(tester);
+      await _waitUntil(
+        tester,
+        () => find.textContaining('Saved to ').evaluate().isNotEmpty,
+      );
+      expect(find.text('Undo'), findsNothing);
+      await _dispose(tester, state);
+    });
+
+    testWidgets('an overwritten slot offers Undo, which puts it back', (
+      tester,
+    ) async {
+      final saves = _FixedSaves({
+        'lanterns': [SaveSlot(id: 'slot0', modified: DateTime(2026), size: 4)],
+      });
+      saves.seed('lanterns', 'slot0', Uint8List.fromList([9, 9, 9, 9]));
+      final state = _state(saves: saves);
+      await _pumpPlayer(tester, state: state, backend: _SaveBackend());
+      await _openPause(tester);
+
+      await _tapSave(tester);
+      await _waitUntil(
+        tester,
+        () => find.textContaining('Saved to ').evaluate().isNotEmpty,
+      );
+      expect(find.text('Undo'), findsOneWidget);
+      expect(
+        await saves.download('lanterns', 'slot0'),
+        Uint8List.fromList([7, 7, 7, 7]),
+        reason: 'the save overwrote the slot',
+      );
+
+      await tester.tap(find.text('Undo'));
+      await _waitUntil(
+        tester,
+        () => find.text('Save undone').evaluate().isNotEmpty,
+      );
+      expect(
+        await saves.download('lanterns', 'slot0'),
+        Uint8List.fromList([9, 9, 9, 9]),
+        reason: 'Undo put the old bytes back',
+      );
+      // The numbered snapshot the same save wrote is gone with it, and the
+      // slots that were there before are still there.
+      final ids = (await saves.list('lanterns')).map((s) => s.id).toSet();
+      expect(ids, {'slot0'});
+      await _dispose(tester, state);
+    });
+  });
+
+  testWidgets('loading a snapshot offers Undo load, which returns to before', (
+    tester,
+  ) async {
+    final saves = _FixedSaves({
+      'lanterns': [
+        SaveSlot(id: 'slot0', modified: DateTime(2026), size: 4),
+      ],
+    });
+    saves.seed('lanterns', 'slot0', Uint8List.fromList([1, 2, 3, 4]));
+    final backend = _SaveBackend();
+    final state = _state(saves: saves);
+    await _pumpPlayer(
+      tester,
+      state: state,
+      backend: backend,
+      previewPlayer: _previewPlayer(backend),
+    );
+    // The moment before the load.
+    backend.current = Uint8List.fromList([0, 0, 0, 0]);
+    await _openPause(tester);
+
+    await tester.tap(find.byKey(const ValueKey('snapshot-slot0')));
+    await _waitUntil(
+      tester,
+      () => find.textContaining('Loaded ').evaluate().isNotEmpty,
+    );
+    expect(find.text('Undo load'), findsOneWidget);
+    expect(backend.restored, Uint8List.fromList([1, 2, 3, 4]));
+
+    await tester.tap(find.text('Undo load'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    // The moment before the load was kept and is back now.
+    expect(backend.restored, Uint8List.fromList([0, 0, 0, 0]));
+    await _dispose(tester, state);
   });
 
   /// A fake clock for a widget test: the test moves its time by hand, so no

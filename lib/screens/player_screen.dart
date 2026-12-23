@@ -317,7 +317,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
   }
 
-  Future<void> _loadSlots() async {
+  /// Reloads the snapshot list. [withStills] waits for the stills too, for a
+  /// caller that must show the saved picture before it answers the player.
+  Future<void> _loadSlots({bool withStills = false}) async {
     try {
       final slots = await widget.state.saves.list(widget.gameId);
       // Autosave, then the numbered slots newest-first, then recovered
@@ -337,7 +339,11 @@ class _PlayerScreenState extends State<PlayerScreen>
       setState(() => _slots = slots);
       // Stills decode on their own; the strip must paint from the listing
       // without waiting for a picture to arrive.
-      unawaited(_loadStills(slots));
+      if (withStills) {
+        await _loadStills(slots);
+      } else {
+        unawaited(_loadStills(slots));
+      }
     } catch (_) {
       // The strip is display metadata; a read failure must not block play.
     }
@@ -686,6 +692,11 @@ class _PlayerScreenState extends State<PlayerScreen>
     final now = DateTime.now();
     final stamp =
         '${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}${now.second.toString().padLeft(2, '0')}';
+    // The numbered slot is the one the row names; the quick slot follows it.
+    final overwritten = _slots.any((s) => s.id == 'slot0')
+        ? await widget.state.saves.download(widget.gameId, 'slot0')
+        : null;
+    final before = _slots.map((s) => s.id).toSet();
     // One encode serves both slots the save writes. A still that cannot be
     // captured leaves the save itself untouched.
     final still = await _captureStill();
@@ -705,8 +716,39 @@ class _PlayerScreenState extends State<PlayerScreen>
       }
     }
     await _refreshStateCount();
-    await _loadSlots();
+    await _loadSlots(withStills: true);
     _flashSaved();
+    if (!mounted) return;
+    // The answer, at once: the picture is in the row (the reload above decoded
+    // it) and the toast names the slot and the moment.
+    final slot = _slots.where((s) => s.id == 'slot-$stamp').firstOrNull ??
+        _slots.where((s) => s.id == 'slot0').firstOrNull;
+    final label = slot == null ? 'your snapshot' : _slotLabel(slot).$1;
+    _announce(
+      'Saved to $label, just now',
+      // Only an overwritten slot can be put back: keep the bytes it had.
+      undo: overwritten != null
+          ? () => _undoSave(overwritten, before)
+          : null,
+    );
+  }
+
+  /// Puts an overwritten quick slot back the way it was, and removes the new
+  /// numbered snapshot the same save wrote.
+  Future<void> _undoSave(Uint8List previous, Set<String> before) async {
+    try {
+      await widget.state.saves.upload(widget.gameId, 'slot0', previous);
+      for (final slot in _slots.map((s) => s.id)) {
+        if (!before.contains(slot) && slot != 'slot0') {
+          await widget.state.saves.remove(widget.gameId, slot);
+        }
+      }
+      await _loadSlots();
+      await _refreshStateCount();
+      if (mounted) _announce('Save undone');
+    } catch (e) {
+      if (mounted) _announce('Could not undo the save: $e');
+    }
   }
 
   /// The current picture as PNG bytes. The frame is cloned before encoding
@@ -746,6 +788,24 @@ class _PlayerScreenState extends State<PlayerScreen>
     _flashTimer = Timer(const Duration(milliseconds: 200), () {
       if (mounted) setState(() => _flash = false);
     });
+  }
+
+  /// Shows an in-game answer at the bottom of the stage, with Undo when the
+  /// action can be taken back. It uses the Orbit toast so every answer looks
+  /// the same, and stays six seconds while Undo is offered.
+  void _announce(
+    String message, {
+    VoidCallback? undo,
+    String undoLabel = 'Undo',
+  }) {
+    if (!mounted) return;
+    showOrbitToast(
+      context,
+      message: message,
+      icon: Symbols.bookmarkAdded,
+      onUndo: undo,
+      undoLabel: undoLabel,
+    );
   }
 
   Future<void> _autoSave() async {
@@ -1987,12 +2047,55 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Future<void> _loadSlot(SaveSlot slot) async {
-    await _action(
-      () => player.restore(widget.state.saves, widget.gameId, slot.id),
-      'Loaded ${_slotLabel(slot).$1}',
-    );
+    await _loadWithUndo(slot.id);
     await _closeMenu();
   }
+
+  /// Loads [slot] and offers "Undo load" for six seconds: the state from the
+  /// moment before the load is kept, so the player can go back to it.
+  Future<void> _loadWithUndo(String slot) async {
+    final before = await _captureState();
+    try {
+      await player.restore(widget.state.saves, widget.gameId, slot);
+    } catch (e) {
+      if (mounted) orbitToast(context, e.toString());
+      return;
+    }
+    if (!mounted) return;
+    final label = _slotLabelOf(slot);
+    _announce(
+      'Loaded $label',
+      undo: before == null
+          ? null
+          : () => _undoLoad(before, label),
+      undoLabel: 'Undo load',
+    );
+  }
+
+  /// The running core's state, or null when it cannot be read (no state
+  /// support, or a backend that does not expose it).
+  Future<Uint8List?> _captureState() async {
+    try {
+      return await player.captureState();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Puts back the moment before a load.
+  Future<void> _undoLoad(Uint8List before, String label) async {
+    try {
+      await player.restoreState(before);
+      if (mounted) _announce('Back to the moment before loading $label');
+    } catch (e) {
+      if (mounted) _announce('Could not undo the load: $e');
+    }
+  }
+
+  /// One slot's design name, from its id alone.
+  String _slotLabelOf(String id) => _slotLabel(
+    SaveSlot(id: id, modified: DateTime.now(), size: 0),
+  ).$1;
 
   /// Load, reset, controls and screenshot live behind the Controls row, so
   /// the pause menu itself stays exactly the design's seven rows.
@@ -3117,6 +3220,7 @@ class _SnapshotStrip {
             itemCount: slots.length,
             separatorBuilder: (_, _) => SizedBox(width: gap),
             itemBuilder: (context, i) => _SnapshotCard(
+              key: ValueKey('snapshot-${slots[i].id}'),
               slot: slots[i],
               still: stills[slots[i].id],
               width: cardWidth,
@@ -3131,6 +3235,7 @@ class _SnapshotStrip {
 
 class _SnapshotCard extends StatefulWidget {
   const _SnapshotCard({
+    super.key,
     required this.slot,
     required this.still,
     required this.width,
