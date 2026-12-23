@@ -205,91 +205,95 @@ class _RailButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final foreground = active ? Colors.white : Tokens.muted;
     final radius = BorderRadius.circular(short ? 14 : 16);
-    // Taps go through a FocusableActionDetector so a pad's A also activates
-    // a rail stop, not just a pointer.
-    return Semantics(
-      button: true,
-      selected: active,
-      label: item.label,
-      child: FocusableActionDetector(
-        // The Semantics above already names this stop; a second focusable
-        // node without a label would fail the labelled-target check.
-        includeFocusSemantics: false,
-        mouseCursor: SystemMouseCursors.click,
-        actions: {
-          ActivateIntent: CallbackAction<ActivateIntent>(
-            onInvoke: (_) {
-              onTap();
-              return null;
-            },
-          ),
-        },
-        child: GestureDetector(
-          onTap: onTap,
-          behavior: HitTestBehavior.opaque,
-          child: AnimatedContainer(
-            duration: Tokens.fastDur,
-            // Set the measured width on this outer box so the 1.2 px focus border
-            // is drawn inside the 80 px item (the CSS sets `width:80px`). Short
-            // rails keep their compact intrinsic width.
-            width: short ? null : Tokens.railItemWidth,
-            decoration: BoxDecoration(
-              borderRadius: radius,
-              gradient: active
-                  ? const LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Color(0x40007BFF), Color(0x14007BFF)],
-                    )
-                  : null,
-              border: Border.all(
-                color: active ? const Color(0xB3007BFF) : Colors.transparent,
-                width: 1.2,
-              ),
-              boxShadow: active
-                  ? const [BoxShadow(color: Color(0x55007BFF), blurRadius: 18)]
-                  : null,
+    // The focusable node does not add semantics of its own: the labelled
+    // Semantics below is the one stop a screen reader and the guideline see.
+    // MergeSemantics folds the ink well's tap action into that same node, so
+    // the stop is one labelled, tappable target rather than two.
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        selected: active,
+        label: item.label,
+        child: FocusableActionDetector(
+          includeFocusSemantics: false,
+          mouseCursor: SystemMouseCursors.click,
+          actions: {
+            ActivateIntent: CallbackAction<ActivateIntent>(
+              onInvoke: (_) {
+                onTap();
+                return null;
+              },
             ),
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
+          },
+          child: GestureDetector(
+            onTap: onTap,
+            behavior: HitTestBehavior.opaque,
+            child: AnimatedContainer(
+              duration: Tokens.fastDur,
+              // Set the measured width on this outer box so the 1.2 px focus border
+              // is drawn inside the 80 px item (the CSS sets `width:80px`). Short
+              // rails keep their compact intrinsic width.
+              width: short ? null : Tokens.railItemWidth,
+              decoration: BoxDecoration(
                 borderRadius: radius,
-                onTap: onTap,
-                child: Container(
-                  width: double.infinity,
-                  constraints: BoxConstraints(minHeight: height),
-                  padding: EdgeInsets.symmetric(
-                    vertical: short ? 2 : 10,
-                    horizontal: 3,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        active ? item.filled : item.icon,
-                        size: short ? 24 : 26,
-                        color: foreground,
-                      ),
-                      // A short rail is icons only: its 72 px cannot hold a whole
-                      // word, and a cut label is worse than none (frame 1b).
-                      if (!hideLabel) ...[
-                        SizedBox(height: short ? 2 : 7),
-                        ExcludeSemantics(
-                          child: Text(
-                            item.label,
-                            maxLines: 1,
-                            softWrap: false,
-                            overflow: TextOverflow.ellipsis,
-                            style: Tokens.body(
-                              size: short ? 10 : 12.5,
-                              weight: FontWeight.w600,
-                              color: foreground,
+                gradient: active
+                    ? const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0x40007BFF), Color(0x14007BFF)],
+                      )
+                    : null,
+                border: Border.all(
+                  color: active ? const Color(0xB3007BFF) : Colors.transparent,
+                  width: 1.2,
+                ),
+                boxShadow: active
+                    ? const [
+                        BoxShadow(color: Color(0x55007BFF), blurRadius: 18),
+                      ]
+                    : null,
+              ),
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  borderRadius: radius,
+                  onTap: onTap,
+                  child: Container(
+                    width: double.infinity,
+                    constraints: BoxConstraints(minHeight: height),
+                    padding: EdgeInsets.symmetric(
+                      vertical: short ? 2 : 10,
+                      horizontal: 3,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          active ? item.filled : item.icon,
+                          size: short ? 24 : 26,
+                          color: foreground,
+                        ),
+                        // A short rail is icons only: its 72 px cannot hold a whole
+                        // word, and a cut label is worse than none (frame 1b).
+                        if (!hideLabel) ...[
+                          SizedBox(height: short ? 2 : 7),
+                          ExcludeSemantics(
+                            child: Text(
+                              item.label,
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.ellipsis,
+                              style: Tokens.body(
+                                size: short ? 10 : 12.5,
+                                weight: FontWeight.w600,
+                                color: foreground,
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
               ),

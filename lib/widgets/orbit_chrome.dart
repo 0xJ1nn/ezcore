@@ -258,15 +258,20 @@ class OrbitKeyHints extends StatelessWidget {
   Widget build(BuildContext context) {
     final modifier = Layout.modifierOf(context);
     if (Layout.showHintRow(modifier)) {
+      // The glyphs follow the last input, like every other hint (§4.3): a pad
+      // says LB RB for switching system, a keyboard says [ ].
+      final pad = InputMode.shared.glyphSet != OrbitGlyphSet.keyboard;
+      String glyph(OrbitAction action, String fallback) =>
+          pad ? InputMode.shared.glyph(action) : fallback;
       return OrbitHintRow(
         modifier: modifier,
         hints:
             padHints ??
-            const [
-              (glyph: 'A', label: 'Resume'),
-              (glyph: 'Y', label: 'Details'),
-              (glyph: 'X', label: 'Options'),
-              (glyph: 'CTRL', label: 'System'),
+            [
+              (glyph: glyph(OrbitAction.select, 'Enter'), label: 'Resume'),
+              (glyph: glyph(OrbitAction.details, 'E'), label: 'Details'),
+              (glyph: glyph(OrbitAction.options, 'Q'), label: 'Options'),
+              (glyph: glyph(OrbitAction.switchSystem, '[ ]'), label: 'System'),
             ],
       );
     }
@@ -370,7 +375,7 @@ class OrbitHintRow extends StatelessWidget {
       (glyph: 'A', label: 'Resume'),
       (glyph: 'Y', label: 'Details'),
       (glyph: 'X', label: 'Options'),
-      (glyph: 'CTRL', label: 'System'),
+      (glyph: '≡', label: 'Menu'),
     ],
   });
 
@@ -380,31 +385,35 @@ class OrbitHintRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final floor = Layout.textFloor(modifier);
-    Widget chip(String glyph) => Container(
-      constraints: BoxConstraints(minWidth: 26, minHeight: 26),
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: const Color(0x1ADDE6F4),
-        borderRadius: BorderRadius.circular(13),
-        border: const Border.fromBorderSide(
-          BorderSide(color: Color(0x2BFFFFFF)),
-        ),
-      ),
-      child: Text(
-        glyph,
-        style: Tokens.display(
-          size: floor < 12 ? floor : 12,
-          weight: FontWeight.w700,
-        ),
-      ),
-    );
     return ExcludeSemantics(
       child: Row(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           for (final hint in hints) ...[
-            chip(hint.glyph),
+            // The chip hugs its glyph: a fixed height with horizontal padding
+            // only, so a wide glyph ("CTRL") never stretches the pill tall.
+            Container(
+              constraints: BoxConstraints(minWidth: 26, minHeight: 26),
+              height: 26,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: const Color(0x1ADDE6F4),
+                borderRadius: BorderRadius.circular(13),
+                border: const Border.fromBorderSide(
+                  BorderSide(color: Color(0x2BFFFFFF)),
+                ),
+              ),
+              child: Text(
+                hint.glyph,
+                maxLines: 1,
+                style: Tokens.display(
+                  size: floor < 12 ? floor : 12,
+                  weight: FontWeight.w700,
+                ),
+              ),
+            ),
             const SizedBox(width: 6),
             Text(
               hint.label,

@@ -154,6 +154,8 @@ void main() {
       t,
     ) async {
       InputMode.shared.setForced('handheld');
+      InputMode.shared.notePad('Xbox');
+      addTearDown(InputMode.shared.reset);
       await t.pumpWidget(
         MaterialApp(
           theme: Tokens.theme(),
