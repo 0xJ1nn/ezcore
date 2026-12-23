@@ -157,7 +157,7 @@ class MainActivity : FlutterActivity() {
     private fun padFor(deviceId: Int): PadState {
         pads[deviceId]?.let { return it }
         val name = InputDevice.getDevice(deviceId)?.name ?: "Controller"
-        val state = PadState(name, ports.portOf(name))
+        val state = PadState(name, ports.portOf(deviceId))
         pads[deviceId] = state
         gamepadChannel?.invokeMethod(
             "connection", mapOf("connected" to true, "name" to name))
@@ -170,6 +170,8 @@ class MainActivity : FlutterActivity() {
         } else {
             if (!pad.held.remove(code)) return
         }
+        // The stick or trigger already holds this code: nothing changes.
+        if (code in pad.analogHeld) return
         gamepadChannel?.invokeMethod(
             "button",
             mapOf("code" to code, "pressed" to pressed, "port" to pad.port))
@@ -190,11 +192,11 @@ class MainActivity : FlutterActivity() {
         }
         pad.held.clear()
         pad.analogHeld.clear()
-        ports.release(pad.name)
+        ports.release(deviceId)
         val remaining = pads.values.firstOrNull()
         gamepadChannel?.invokeMethod(
             "connection",
-            mapOf("connected" to remaining != null,
+            mapOf("connected" to (remaining != null),
                 "name" to (remaining?.name ?: "")))
     }
 
@@ -251,8 +253,8 @@ class MainActivity : FlutterActivity() {
                 triggerValue(event, intArrayOf(
                     MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS))))
             for (code in now - pad.analogHeld) {
-                if (code in pad.held) continue
                 pad.analogHeld.add(code)
+                if (code in pad.held) continue
                 gamepadChannel?.invokeMethod(
                     "button",
                     mapOf("code" to code, "pressed" to true, "port" to pad.port))

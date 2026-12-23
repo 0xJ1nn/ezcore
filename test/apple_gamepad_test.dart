@@ -68,6 +68,14 @@ void main() {
       }
     });
 
+    test('two controllers of the same model get different players', () {
+      final source = swift.readAsStringSync();
+      expect(source, contains('ports.port(for: id)'));
+      expect(source, contains('[ObjectIdentifier: Int]'));
+      expect(android.readAsStringSync(), contains('ports.portOf(deviceId)'));
+      expect(kotlin.readAsStringSync(), contains('mutableMapOf<Int, Int>()'));
+    });
+
     test('every pad is followed and a disconnect touches only that pad', () {
       final source = swift.readAsStringSync();
       expect(source, contains('for controller in GCController.controllers()'),
@@ -79,7 +87,7 @@ void main() {
       final detach = source.substring(source.indexOf('private func detach('));
       final body = detach.substring(0, detach.indexOf('\n    }\n'));
       expect(body.indexOf('for code in state.held.sorted()'),
-          lessThan(body.indexOf('ports.release(state.name)')),
+          lessThan(body.indexOf('ports.release(id)')),
           reason: 'release the pad\'s held codes before freeing its port');
     });
 

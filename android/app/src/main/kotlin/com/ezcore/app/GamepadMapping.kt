@@ -63,21 +63,22 @@ object GamepadMapping {
 /**
  * Which controller is which player, mirroring lib/services/pad_ports.dart:
  * the first pad takes port 0, a pad keeps its port while connected, a
- * disconnect frees it, and a fifth pad shares the last port.
+ * disconnect frees it, and a fifth pad shares the last port. Pads are told
+ * apart by device id: two controllers of the same model have the same name.
  */
 class PadPorts(private val capacity: Int = 4) {
-    private val assigned = mutableMapOf<String, Int>()
+    private val assigned = mutableMapOf<Int, Int>()
 
-    fun portOf(name: String): Int {
-        assigned[name]?.let { return it }
+    fun portOf(deviceId: Int): Int {
+        assigned[deviceId]?.let { return it }
         var port = 0
         while (port < capacity - 1 && assigned.containsValue(port)) port++
-        assigned[name] = port
+        assigned[deviceId] = port
         return port
     }
 
-    fun release(name: String) {
-        assigned.remove(name)
+    fun release(deviceId: Int) {
+        assigned.remove(deviceId)
     }
 
     fun clear() = assigned.clear()

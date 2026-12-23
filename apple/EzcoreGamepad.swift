@@ -46,20 +46,20 @@ enum EzcoreGamepadMapping {
 /// Which player each pad is. The first pad takes port 0, a pad keeps its port
 /// while it stays connected, a disconnect frees it, and a fifth pad shares the
 /// last port. Mirrors lib/services/pad_ports.dart so every target numbers pads
-/// alike.
+/// alike. Pads are told apart by identity: two of the same model share a name.
 struct EzcorePadPorts {
     static let capacity = 4
-    private var assigned: [String: Int] = [:]
+    private var assigned: [ObjectIdentifier: Int] = [:]
 
-    mutating func port(for name: String) -> Int {
-        if let known = assigned[name] { return known }
+    mutating func port(for id: ObjectIdentifier) -> Int {
+        if let known = assigned[id] { return known }
         var port = 0
         while port < Self.capacity - 1 && assigned.values.contains(port) { port += 1 }
-        assigned[name] = port
+        assigned[id] = port
         return port
     }
 
-    mutating func release(_ name: String) { assigned.removeValue(forKey: name) }
+    mutating func release(_ id: ObjectIdentifier) { assigned.removeValue(forKey: id) }
 
     mutating func clear() { assigned.removeAll() }
 }
@@ -116,7 +116,7 @@ final class GamepadBridge {
         let id = ObjectIdentifier(controller)
         guard pads[id] == nil else { return }
         let name = controller.vendorName ?? "Controller"
-        let state = EzcorePadState(controller: controller, name: name, port: ports.port(for: name))
+        let state = EzcorePadState(controller: controller, name: name, port: ports.port(for: id))
         pads[id] = state
         controller.extendedGamepad?.valueChangedHandler = { [weak self, weak controller] _, _ in
             guard let self, let controller else { return }
@@ -135,7 +135,7 @@ final class GamepadBridge {
             channel.invokeMethod("button",
                 arguments: EzcoreGamepadMapping.buttonArguments(code: code, pressed: false, port: state.port))
         }
-        ports.release(state.name)
+        ports.release(id)
         let remaining = pads.values.first
         channel.invokeMethod("connection",
             arguments: ["connected": remaining != nil, "name": remaining?.name ?? ""])

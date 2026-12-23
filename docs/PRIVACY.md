@@ -24,7 +24,7 @@ You can remove any of this by clearing the app's data or deleting its folder.
 
 ## What leaves the device
 
-Ordinarily, nothing. There are two exceptions:
+Ordinarily, nothing. There are three exceptions:
 
 - **Store purchases.** In the App Store and Google Play builds, a Diamond
   subscription or a tip is checked by Apple or Google on the device. ezCORE
