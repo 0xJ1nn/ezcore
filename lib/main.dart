@@ -392,7 +392,9 @@ class _ShellState extends State<Shell> {
       children: [
         Ambient(motion: widget.state.settings['motion'] != false),
         SafeArea(
-          bottom: !hasRail || tv,
+          // The phone bar brings its own inset below it; the rail layouts
+          // reserve the gesture area here.
+          bottom: hasRail && !tv,
           left: true,
           right: true,
           top: true,

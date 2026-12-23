@@ -919,15 +919,15 @@ class _BottomNavButton extends StatelessWidget {
               color: active ? Tokens.accent : Tokens.muted,
             ),
             const SizedBox(height: 5),
-            // The bar is 64 px; at a large text size the label is the part
-            // that has to give, so it scales down to fit instead of
-            // overflowing, and it never goes below 12 px.
+            // The bar is a fixed 64 px, so its labels keep their 12 px
+            // instead of growing with the text size and overflowing; a
+            // narrow cell wraps the word rather than cutting it.
             Flexible(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
+              child: MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1,
                 child: Text(
                   label,
-                  maxLines: 1,
+                  textAlign: TextAlign.center,
                   style: Tokens.body(
                     size: 12,
                     weight: FontWeight.w600,

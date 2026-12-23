@@ -183,9 +183,16 @@ void main() {
       final phone = find.byType(OrbitRail).evaluate().isEmpty;
       final nav = find.byType(phone ? OrbitBottomNav : OrbitRail);
       for (final label in ['Library', 'Systems', 'Capsule', 'Settings']) {
+        // The compact rail is icons only (its 72 px cannot hold a whole
+        // word), so there the destination is checked by its spoken name.
+        final drawn = find.descendant(of: nav, matching: find.text(label));
+        final named = find.descendant(
+          of: nav,
+          matching: find.bySemanticsLabel(label),
+        );
         expect(
-          find.descendant(of: nav, matching: find.text(label)),
-          findsOneWidget,
+          drawn.evaluate().isNotEmpty || named.evaluate().isNotEmpty,
+          isTrue,
           reason: '$label at $size',
         );
       }
