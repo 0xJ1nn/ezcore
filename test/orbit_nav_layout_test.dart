@@ -126,7 +126,9 @@ void main() {
             expect(
               rect.overlaps(box),
               isFalse,
-              reason: '${other.description} overlaps the bar at ${entry.key}',
+              reason:
+                  '${other.describeMatch(Plurality.one)} overlaps the bar '
+                  'at ${entry.key}',
             );
           }
         }
@@ -207,8 +209,7 @@ void _smallestPhone() {
     expect(t.takeException(), isNull);
 
     // 1. The front cover, with its frame and glow, is fully visible below
-    //    the chip row: its top is at least 6 px under it.
-    final chips = t.getRect(find.text('All games').first);
+    //    the chip row and inside the shelf.
     // The front cover is the widest one, and its reflection is drawn below
     // it: of the widest boxes, the top one is the cover itself.
     final covers = find.descendant(
