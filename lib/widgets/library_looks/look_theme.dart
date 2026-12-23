@@ -163,6 +163,10 @@ class LookBadge extends StatelessWidget {
       ),
       child: Text(
         text,
+        maxLines: 1,
+        // A badge is a mark, not a title: it shrinks to fit its cell instead
+        // of overflowing at a large text size.
+        overflow: TextOverflow.clip,
         style: Tokens.body(
           size: 10,
           weight: FontWeight.w700,

@@ -149,6 +149,9 @@ class _ListRow extends StatelessWidget {
                 ),
               ),
             ),
+            // The title cell is flexible, so the marks after it must be
+            // bounded too: at a large text size the badge alone is wider
+            // than the cell.
             Row(
               children: [
                 Flexible(
@@ -170,7 +173,9 @@ class _ListRow extends StatelessWidget {
                 ],
                 if (badge != null) ...[
                   const SizedBox(width: 10),
-                  LookBadge(text: badge, color: lookBadgeColor(badge)),
+                  Flexible(
+                    child: LookBadge(text: badge, color: lookBadgeColor(badge)),
+                  ),
                 ],
               ],
             ),

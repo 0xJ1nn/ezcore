@@ -13,6 +13,7 @@ import 'package:ezcore/widgets/collection_view.dart';
 import 'package:ezcore/widgets/cover_flow.dart';
 import 'package:ezcore/widgets/game_dock.dart';
 import 'package:ezcore/widgets/library_header.dart';
+import 'package:ezcore/widgets/library_looks/list_look.dart';
 import 'package:ezcore/widgets/pad_navigator.dart';
 import 'package:ezcore/widgets/search_overlay.dart';
 import 'package:ezcore/services/gamepad.dart';
@@ -123,10 +124,21 @@ void main() {
         .firstWhere((d) => [...games, zeta].any((g) => g.title == d));
   }
 
-  /// Sort through the View chip's menu.
+  /// Sort through the look menu (the pill on compact families, the V chip on
+  /// a desktop where a keyboard is in use).
   Future<void> chooseSort(WidgetTester t, String label) async {
-    await t.tap(find.byTooltip('View options'));
-    await t.pumpAndSettle();
+    final pill = find.byType(LookPill);
+    if (pill.evaluate().isNotEmpty) {
+      await t.tap(pill);
+      await t.pumpAndSettle();
+    } else {
+      // A desktop before any key press draws no V chip: the keyboard's V
+      // cycles the look, and the View chip's menu comes back after a key.
+      InputMode.shared.noteKeyboard();
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('View options'));
+      await t.pumpAndSettle();
+    }
     await t.tap(find.text(label));
     await t.pumpAndSettle();
   }
@@ -253,8 +265,7 @@ void main() {
     }
     expect(s.settings[libraryViewKey], 'list');
     expect(find.byType(CoverFlow), findsNothing);
-    expect(find.byKey(const Key('library-all-games')), findsOneWidget);
-    expect(find.textContaining('Not played yet'), findsOneWidget);
+    expect(find.byType(ListLook), findsOneWidget);
     for (var i = 0; i < 12; i++) {
       await t.sendKeyEvent(LogicalKeyboardKey.keyV);
       await t.pump();
@@ -312,7 +323,9 @@ void main() {
             'very short window',
           };
           if (compact.contains(e.key)) {
-            expect(find.byTooltip('View options'), findsOneWidget);
+            // The look pill is the look control; no second look button.
+            expect(find.byType(LookPill), findsOneWidget);
+            expect(find.byType(LibraryViewChip), findsNothing);
             expect(find.byTooltip('Search'), findsOneWidget);
             final root = t.widget<Focus>(
               find.byWidgetPredicate(
@@ -344,8 +357,7 @@ void main() {
                 find.byTooltip('Search').evaluate().isNotEmpty,
             isTrue,
           );
-          expect(find.byTooltip('View options'), findsOneWidget);
-          // A look switch on wide screens; the View menu covers phones.
+          // A look switch on wide screens; the look pill covers the rest.
           if (find.byType(LibraryLookSwitch).evaluate().isNotEmpty) {
             expect(find.byType(LibraryLookSwitch), findsOneWidget);
           }

@@ -358,12 +358,13 @@ void main() {
         'handhelds', (t) async {
       // The shell's OS bar takes 76 px, leaving a 744 px short desktop window
       // — the same content height as device frame 1d.
-      await pumpLibrary(t, const Size(1180, 744), games: shelfGames());
+      await pumpLibrary(t, const Size(1024, 768), games: shelfGames());
       expect(find.byType(LibraryChips), findsNothing);
-      // One compact row of tools: search and the look, no chip row.
-      expect(find.byTooltip('View options'), findsOneWidget);
+      // One compact row of tools: search and the look pill, no chip row and
+      // no second look button.
       expect(find.byTooltip('Search'), findsOneWidget);
       expect(find.byType(LookPill), findsOneWidget);
+      expect(find.byType(LibraryViewChip), findsNothing);
       expect(find.text('YOUR GAMES. YOUR WAY.'), findsNothing);
       expect(find.text('Library'), findsOneWidget);
       // Both rows use the device frame's curated order. Covers balance long

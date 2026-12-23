@@ -54,6 +54,7 @@ class GameDock extends StatelessWidget {
     this.showGlyph = true,
     this.detailsWithLabel = false,
     this.compactActions = false,
+    this.showTitle = true,
   });
 
   final GameEntry game;
@@ -99,6 +100,11 @@ class GameDock extends StatelessWidget {
   /// A short phone: one line with the title, Resume and More only. The heart
   /// and the system line move into the More sheet.
   final bool compactActions;
+
+  /// Whether the one-line dock draws the game's title. False when the look
+  /// above already shows it in a large cover: the dock then gives the room to
+  /// Resume, which is announced with the title instead.
+  final bool showTitle;
 
   bool get _played => game.lastPlayedMs > 0;
 
@@ -249,6 +255,7 @@ class GameDock extends StatelessWidget {
       status: _status,
       showMeta: showMeta,
       showStatus: showStatus && !compactActions,
+      showTitle: showTitle,
       showBadge: mode == GameDockMode.oneLine ? showBadgeOnOneLine : showBadge,
     );
     final heart = _DockAction(
@@ -329,6 +336,7 @@ class GameDock extends StatelessWidget {
               glyph: showGlyph ? glyphConfirm : null,
               onPressed: onResume,
               size: buttonSize,
+              spokenGame: showTitle ? null : game.title,
             ),
             if (showDetails && detailsFit) ...[
               const SizedBox(width: 10),
@@ -414,6 +422,7 @@ class _Info extends StatelessWidget {
     required this.status,
     required this.showMeta,
     required this.showStatus,
+    this.showTitle = true,
     this.showBadge = false,
   });
 
@@ -423,6 +432,7 @@ class _Info extends StatelessWidget {
   final String status;
   final bool showMeta;
   final bool showStatus;
+  final bool showTitle;
   final bool showBadge;
 
   /// The badge and meta line one short dock shows when the text is large:
@@ -480,17 +490,18 @@ class _Info extends StatelessWidget {
             badge,
             const SizedBox(height: 8),
           ],
-          Text(
-            game.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Tokens.display(
-              size: 24,
-              weight: FontWeight.w600,
-              ls: -0.02 * 24,
-              height: 1,
+          if (showTitle)
+            Text(
+              game.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Tokens.display(
+                size: 24,
+                weight: FontWeight.w600,
+                ls: -0.02 * 24,
+                height: 1,
+              ),
             ),
-          ),
           const SizedBox(height: 6),
           Text(
             showStatus
@@ -576,6 +587,7 @@ class _DockPrimary extends StatelessWidget {
     required this.onPressed,
     this.size = 56,
     this.expanded = false,
+    this.spokenGame,
   });
 
   final String label;
@@ -584,6 +596,10 @@ class _DockPrimary extends StatelessWidget {
   final double size;
   final bool expanded;
 
+  /// The game's title, added to the spoken label when the dock does not draw
+  /// it: a screen reader hears "Resume Lanterns of Vell".
+  final String? spokenGame;
+
   @override
   Widget build(BuildContext context) {
     return _DockAction(
@@ -591,7 +607,7 @@ class _DockPrimary extends StatelessWidget {
       primary: true,
       expanded: expanded,
       tooltip: label,
-      semanticLabel: label,
+      semanticLabel: spokenGame == null ? label : '$label $spokenGame',
       onPressed: onPressed,
       padding: EdgeInsets.symmetric(horizontal: size >= 56 ? 20 : 16),
       child: Row(
