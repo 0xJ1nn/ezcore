@@ -136,6 +136,7 @@ class ContentImporter {
       fileSize: await file.length(),
       sha1: sha,
       coreId: core.id,
+      headerTitle: identity.headerTitle,
     );
     return ImportResult(filePath: filePath, game: game);
   }
