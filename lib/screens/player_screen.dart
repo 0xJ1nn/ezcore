@@ -373,7 +373,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       }
       final bios = await BiosCheck().check(manifest);
       if (!bios.satisfied) {
-        final first = bios.missingRequired.firstOrNull ?? bios.missing.firstOrNull;
+        final first =
+            bios.missingRequired.firstOrNull ?? bios.missing.firstOrNull;
         throw StateError(
           first == null
               ? bios.guidance
@@ -1034,13 +1035,28 @@ class _PlayerScreenState extends State<PlayerScreen>
       // controls, at 70% of the height so the picture stays above the HUD.
       final pinned = showControls || _menuOpen;
       final top = size.height * 0.0664;
+      if (showControls && !_isBuiltin(layout)) {
+        return _mainPlacement(size, layout, frameWidth, frameHeight, family);
+      }
       final lowest = showControls
           ? _controlsBand(layout, size).top
           : size.height * 0.70 + top;
-      final scale = math.min(
+      var scale = math.min(
         size.width / frameWidth,
-        math.max(0.0, lowest - top - 2) / frameHeight,
+        math.max(0.0, lowest - top - 2.0) / frameHeight,
       );
+      if (showControls) {
+        final free = _mainPlacement(
+          size,
+          layout,
+          frameWidth,
+          frameHeight,
+          family,
+        );
+        if (scale * frameWidth < free.box.width * 0.6) {
+          return free;
+        }
+      }
       // Centred when the height cap makes it narrower, never pinned to the
       // left edge.
       final w = frameWidth * scale;
@@ -1060,44 +1076,35 @@ class _PlayerScreenState extends State<PlayerScreen>
         ),
       );
     }
-    // Phone landscape: the picture keeps the centre, as large as fits between
-    // the controls' gutters (design 2b: whole-number scale where it fits), and
-    // the controls live in the side gutters. When the two cannot both fit (a
-    // notch narrows the stage), the picture gives way first, so no control
-    // ever lies on it. Without controls (a pad) the whole stage is free.
-    if (family == OrbitLayout.phoneLandscape) {
-      final band = showControls
-          ? _sideGutters(layout, size)
-          : (left: 0.0, right: size.width, bottom: size.height);
-      final room = math.max(0.0, band.right - band.left);
-      final tall = math.max(0.0, band.bottom);
-      final fit = math.min(room / frameWidth, tall / frameHeight);
-      final scale = _pictureScale(fit);
-      final w = frameWidth * scale;
-      final h = frameHeight * scale;
-      final top = math.max(0.0, (tall - h) / 2);
-      final left = (band.left + band.right - w) / 2;
-      final box = Rect.fromLTWH(left, top, w, h);
-      return (
-        box: box,
-        screen: specFor(
-          box,
-          split: layout.screen.split,
-          arrange: layout.screen.arrange,
-          gap: layout.screen.gap,
-        ),
-      );
+    // Controls on: the picture goes where main puts it, and the touch layer
+    // may lie over it. That is the player's own choice when they moved the
+    // controls (the layout editor) or when the core ships its own board (a
+    // package layout): the automatic placement is tuned to the built-in
+    // boards, and a board it was not drawn for can leave no room at all.
+    final auto = _isBuiltin(layout);
+    if (showControls && !auto) {
+      return _mainPlacement(size, layout, frameWidth, frameHeight, family);
     }
-    // Every family with the touch controls on: the picture takes the free
-    // middle of them, never a rectangle a control sits on. The design's
-    // whole-number scale is kept whenever it fits; otherwise the picture
-    // gives way by a smaller scale before a control ever overlaps it.
+    // Built-in boards, controls on: the picture takes the free middle of
+    // them, never a rectangle a control sits on. The design's whole-number
+    // scale is kept whenever it fits; otherwise the picture gives way by a
+    // smaller scale before a control ever overlaps it. The safety net: if
+    // that would make the picture under 60% of main's size, main's
+    // placement is used instead.
     if (showControls) {
       final band = _sideGutters(layout, size);
       final room = math.max(0.0, band.right - band.left);
       final tall = math.max(0.0, band.bottom);
       final fit = math.min(room / frameWidth, tall / frameHeight);
       final scale = _pictureScale(fit);
+      final free = _mainPlacement(
+        size,
+        layout,
+        frameWidth,
+        frameHeight,
+        family,
+      );
+      if (scale * frameWidth < free.box.width * 0.6) return free;
       final w = frameWidth * scale;
       final h = frameHeight * scale;
       final box = Rect.fromLTWH(
@@ -1126,6 +1133,61 @@ class _PlayerScreenState extends State<PlayerScreen>
       height: frameHeight * scale,
     );
     return (box: box, screen: specFor(box));
+  }
+
+  /// True when [layout] is one of the app's own boards, untouched: the
+  /// automatic placement is drawn for those. A board the player saved or a
+  /// core package supplied is theirs.
+  bool _isBuiltin(ControlLayout layout) {
+    final game = widget.state.games.firstWhere((g) => g.id == widget.gameId);
+    if (_layouts.custom(layout.id) != null) return false;
+    return _layouts
+            .defaultFor(
+              game.system,
+              portrait: layout.orientation == LayoutOrientation.portrait,
+              coreId: game.coreId,
+            )
+            .id ==
+        layout.id;
+  }
+
+  /// Main's placement, for a board the automatic one is not drawn for: the
+  /// layout's own screen rectangle on larger windows, the largest centred fit
+  /// on phones. A control may lie over it: the board is the player's.
+  ({Rect box, ScreenSpec screen}) _mainPlacement(
+    Size size,
+    ControlLayout layout,
+    int frameWidth,
+    int frameHeight,
+    OrbitLayout family,
+  ) {
+    if (!Layout.isPhone(family)) {
+      return (
+        box: layout.screen.rect.resolve(size.width, size.height),
+        screen: layout.screen,
+      );
+    }
+    final fit = math.min(size.width / frameWidth, size.height / frameHeight);
+    final scale = fit >= 1 ? fit.floorToDouble() : fit;
+    final box = Rect.fromCenter(
+      center: size.center(Offset.zero),
+      width: frameWidth * scale,
+      height: frameHeight * scale,
+    );
+    return (
+      box: box,
+      screen: ScreenSpec(
+        rect: NormRect(
+          box.left / size.width,
+          box.top / size.height,
+          box.width / size.width,
+          box.height / size.height,
+        ),
+        split: layout.screen.split,
+        arrange: layout.screen.arrange,
+        gap: layout.screen.gap,
+      ),
+    );
   }
 
   /// The picture's scale for a fit of [fit] (the largest that fits at all).
@@ -3279,10 +3341,12 @@ class _LandscapeActionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Rect rect(String id) => layout.controls
-        .firstWhere((c) => c.id == id)
-        .rect
-        .resolve(size.width, size.height);
+    // A player's own board or a core package's need not have every pill.
+    Rect? rect(String id) {
+      final c = layout.controls.where((c) => c.id == id).firstOrNull;
+      return c?.rect.resolve(size.width, size.height);
+    }
+
     Widget chip(Rect r, {IconData? icon, required String label}) =>
         Positioned.fromRect(
           // The drawn pill is small; the hit area around it is a finger.
@@ -3337,9 +3401,10 @@ class _LandscapeActionBar extends StatelessWidget {
           opacity: layout.opacity,
           child: Stack(
             children: [
-              chip(rect('select'), label: 'Select'),
-              chip(rect('menu'), icon: Symbols.pause, label: 'Menu'),
-              chip(rect('start'), label: 'Start'),
+              if (rect('select') case final r?) chip(r, label: 'Select'),
+              if (rect('menu') case final r?)
+                chip(r, icon: Symbols.pause, label: 'Menu'),
+              if (rect('start') case final r?) chip(r, label: 'Start'),
             ],
           ),
         ),
