@@ -3,7 +3,7 @@
 // Every screen this job owns, at every window shape and text size: nothing
 // overflows, every tap target is at least 48 px and named, and no text is cut
 // that the design does not cut.
-import 'dart:typed_data';
+import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:ezcore/controls/control_overlay.dart';
@@ -23,6 +23,7 @@ import 'package:ezcore/state/input_mode.dart';
 import 'package:ezcore/state/save_sync.dart';
 import 'package:ezcore/theme/tokens.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'font_loading.dart';
@@ -54,11 +55,29 @@ class _TimedSaves extends SaveSyncProvider {
   Future<void> remove(String gameId, String slot) async {}
 }
 
-/// One screen under test: a name and how to build it.
+/// One screen under test: a name, how to build it, and whether its first
+/// setting must be visible without scrolling.
 class _Screen {
-  const _Screen(this.name, this.build);
+  const _Screen(this.name, this.build, {this.firstSettingVisible = false});
   final String name;
   final Widget Function(AppState s) build;
+  final bool firstSettingVisible;
+}
+
+/// The app's own core catalog into [s], with one core installed, so Systems
+/// has cards with real names to draw.
+Future<void> _catalogLoaded(AppState s) async {
+  final raw = await rootBundle.loadString('cores/catalog.json');
+  final catalog = json.decode(raw) as Map<String, dynamic>;
+  s.registry.loadCatalog({
+    for (final e in catalog.entries) e.key: json.encode(e.value),
+  });
+  // The core that covers the most systems: its card's title is the long
+  // "Game Boy Advance, Game Boy, Game Boy Color" list.
+  final widest = s.registry.catalog.reduce(
+    (a, b) => b.systems.length > a.systems.length ? b : a,
+  );
+  s.registry.install(widest, expectedSha256: widest.artifacts.values.first);
 }
 
 AppState _state() {
@@ -97,7 +116,17 @@ final _screens = <_Screen>[
     (s) => _app(GameDetailScreen(gameId: 'lanterns', state: s)),
   ),
   _Screen('cheats', (s) => _app(CheatsScreen(gameId: 'lanterns', state: s))),
-  _Screen('systems', (s) => _app(CoreManagerScreen(state: s))),
+  // Systems with the shipped core list, so every card draws a real name
+  // (the catalog is the app's own asset, not a game).
+  _Screen(
+    'systems',
+    (s) => _app(
+      FutureBuilder(
+        future: _catalogLoaded(s),
+        builder: (context, _) => CoreManagerScreen(state: s),
+      ),
+    ),
+  ),
   _Screen(
     'core options',
     (s) => _app(
@@ -121,7 +150,13 @@ final _screens = <_Screen>[
       ),
     ),
   ),
-  _Screen('settings', (s) => _app(SettingsScreen(state: s))),
+  _Screen(
+    'settings',
+    (s) => _app(SettingsScreen(state: s)),
+    // A setting must be on screen without scrolling: the pills share rows
+    // and leave the first row's settings visible.
+    firstSettingVisible: true,
+  ),
   _Screen('capsule', (s) => _app(VaultScreen(state: s))),
   _Screen('first run', (s) => _app(OnboardingScreen(state: s))),
   _Screen(
@@ -179,6 +214,36 @@ void main() {
           );
           await tester.pumpAndSettle();
           final faults = await screenFaults(tester);
+          // Where Settings shows its section pills and rows (from 700 wide;
+          // a phone portrait shows the section index instead): the pills
+          // wrap, so a pill that fills its row (a Center with no widthFactor
+          // inside the 48 px target) stacks them one per row and pushes every
+          // setting below the fold.
+          final tab = find.text('Appearance');
+          if (screen.firstSettingVisible && entry.value.width >= 700) {
+            expect(tab, findsWidgets, reason: 'no Appearance pill');
+            // The pill families wrap their sections side by side; the wide
+            // compositions keep the design's vertical tab column.
+            final pills =
+                entry.value.height > entry.value.width ||
+                entry.value.height < 650;
+            if (pills) {
+              final row = find.text('Play');
+              expect(row, findsWidgets, reason: 'no Play pill');
+              expect(
+                tester.getCenter(row.first).dy,
+                closeTo(tester.getCenter(tab.first).dy, 1),
+                reason: 'the pills stack one per row instead of sharing one',
+              );
+            }
+            final first = find.text('Text size');
+            expect(first, findsWidgets, reason: 'no first setting');
+            expect(
+              tester.getRect(first.first).top,
+              lessThan(entry.value.height),
+              reason: 'the first setting is below the fold',
+            );
+          }
           expect(faults, isEmpty, reason: faults.join('\n'));
           await tester.pumpWidget(const SizedBox.shrink());
         });
@@ -211,6 +276,123 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       });
     }
+  }
+
+  // A sideways phone is short: every action on the game page must stay on
+  // one row, with the snapshots still on the screen.
+  for (final size in const [Size(844, 390), Size(667, 375)]) {
+    testWidgets('game page keeps one row of actions at $size', (tester) async {
+      useScreen(tester, size);
+      final state = _state();
+      await tester.pumpWidget(
+        MediaQuery(
+          data: MediaQueryData(size: size, disableAnimations: true),
+          child: _app(GameDetailScreen(gameId: 'lanterns', state: state)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final tops = [
+        for (final label in ['Resume', 'From start', 'Cheats · 2'])
+          if (find.text(label).evaluate().isNotEmpty)
+            tester.getRect(find.text(label).first).top,
+      ];
+      // One row means every action's top is within a pixel of the others
+      // (labels of different heights centre by a fraction of a pixel).
+      expect(
+        tops.reduce((a, b) => a > b ? a : b) -
+            tops.reduce((a, b) => a < b ? a : b),
+        lessThan(2),
+        reason: 'actions fell onto $tops',
+      );
+      final favourite = find.bySemanticsLabel(
+        RegExp('favourites', caseSensitive: false),
+      );
+      expect(favourite, findsWidgets);
+      expect(
+        (tester.getRect(favourite.first).center.dy - tops.first).abs(),
+        lessThan(24),
+        reason: 'the heart is on its own row',
+      );
+      final snapshots = find.text('Snapshots');
+      expect(snapshots, findsOneWidget);
+      expect(
+        tester.getRect(snapshots).bottom,
+        lessThan(size.height),
+        reason: 'the snapshot header is off the screen',
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  // A sideways phone: the picture is as large as fits between the controls,
+  // keeps its shape, and is at least 400 px wide on the 844 and 932 windows.
+  for (final entry in {
+    'sideways phone': const Size(844, 390),
+    'small sideways phone': const Size(667, 375),
+    'large sideways phone': const Size(932, 430),
+  }.entries) {
+    testWidgets(
+      'player picture fills the space between the controls at ${entry.key}',
+      (tester) async {
+        useScreen(tester, entry.value);
+        final state = _state();
+        final frame = await _frame(tester, const Size(240, 160));
+        await tester.pumpWidget(
+          MediaQuery(
+            data: MediaQueryData(size: entry.value),
+            child: _app(
+              PlayerScreen(
+                gameId: 'lanterns',
+                state: state,
+                preview: PlayerPreview(frame: frame, touchControls: true),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+        final picture = tester.getRect(find.byKey(const Key('player-frame')));
+        // The game's own 3:2 shape, kept.
+        expect(picture.width / picture.height, closeTo(1.5, 0.01));
+        // As large as the space between the controls allows: the gap from
+        // the d-pad to the picture and from the picture to B is small.
+        final overlay = tester.widget<ControlOverlay>(
+          find.byType(ControlOverlay),
+        );
+        final stage = tester.getRect(find.byType(ControlOverlay));
+        Rect rect(String id) => overlay.layout.controls
+            .firstWhere((c) => c.id == id)
+            .rect
+            .resolve(stage.width, stage.height)
+            .shift(stage.topLeft);
+        // As large as fits: within 15% of the largest picture the band and
+        // the height allow (the design prefers the whole-number scale, which
+        // can leave up to that much room).
+        final bandLeft = rect('dpad').right + 8;
+        final bandRight =
+            [
+              rect('b').left,
+              rect('a').left,
+              rect('x').left,
+              rect('y').left,
+            ].reduce((p, q) => p < q ? p : q) -
+            8;
+        final byWidth = bandRight - bandLeft;
+        final byHeight = stage.height * 1.5;
+        final fit = byWidth < byHeight ? byWidth : byHeight;
+        expect(
+          picture.width,
+          greaterThan(fit * 0.85),
+          reason:
+              'the picture ($picture) is far smaller than the $fit that fit',
+        );
+        // 400 px is the review's floor where the window is 844 or wider; a
+        // 667 window is narrower and has less room.
+        if (entry.value.width >= 844) {
+          expect(picture.width, greaterThanOrEqualTo(400));
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
   }
 
   // The player is its own case: it needs a preview frame and a game, and the

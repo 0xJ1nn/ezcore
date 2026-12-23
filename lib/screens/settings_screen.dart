@@ -581,7 +581,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ],
                 ),
                 const SizedBox(height: 14),
-                _rowStack(tab, reduceMotion),
+                // The short window's rows are compact: the first setting
+                // sits right under the pills, in view without scrolling.
+                _rowStack(tab, reduceMotion, compact: true),
               ],
             ),
           ),
@@ -1945,8 +1947,12 @@ class _TabPill extends StatelessWidget {
         // The pill is drawn 36 or 44 high; its touch area is 48.
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 48),
+          // Both factors: the target is 48 px tall but no wider than the
+          // pill. A Center that fills its parent would make every pill the
+          // whole row of the Wrap and stack them one per row.
           child: Center(
             heightFactor: 1,
+            widthFactor: 1,
             child: AnimatedContainer(
               duration: reduceMotion ? Duration.zero : Tokens.fastDur,
               curve: Tokens.ease,
