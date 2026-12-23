@@ -336,7 +336,13 @@ void main() {
       expect(binding.pauseCalls, [true, false]);
 
       player.fastForward = true;
+      // The default fast speed is 4x; a chosen speed applies at once.
       expect(binding.speedCalls, [4]);
+      player.fastSpeed = 2;
+      expect(binding.speedCalls, [4, 2]);
+      expect(player.speed, 2);
+      player.fastSpeed = 4;
+      expect(binding.speedCalls, [4, 2, 4]);
 
       // Slow motion is a real speed change on the loop, and the two speeds
       // are exclusive: turning one on turns the other off, so a core is
@@ -349,10 +355,10 @@ void main() {
       // normal fast-forward factor, so no stale speed survives.
       player.slowMotion = false;
       expect(binding.slowCalls, [player.slowDivisor, 1]);
-      expect(binding.speedCalls, [4, 1]);
+      expect(binding.speedCalls, [4, 2, 4, 1]);
       player.fastForward = true;
       expect(player.slowMotion, isFalse);
-      expect(binding.speedCalls, [4, 1, 4]);
+      expect(binding.speedCalls, [4, 2, 4, 1, 4]);
 
       final stats = await player.loopStatsStream.first.timeout(
         const Duration(seconds: 1),

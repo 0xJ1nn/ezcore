@@ -2,8 +2,6 @@
 
 // Play time is counted only while the game really runs, handed over once a
 // minute and when it stops, and never counted twice.
-import 'dart:async';
-
 import 'package:ezcore/emu/play_clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 

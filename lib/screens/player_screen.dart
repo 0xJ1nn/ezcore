@@ -516,7 +516,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       player.muted = prefs['muted'] == true;
       player.volume =
           int.tryParse('${prefs['volume'] ?? '80'}')?.clamp(0, 100) ?? 80;
-      player.ffFrames =
+      player.fastSpeed =
           int.tryParse('${prefs['ffFrames'] ?? '4'}')?.clamp(1, 8) ?? 4;
       _syncPlayClock();
       await _applyCheats();
@@ -1329,6 +1329,16 @@ class _PlayerScreenState extends State<PlayerScreen>
                     ),
                   ),
                 ),
+              if (player.speed > 1 && !dimmed)
+                Positioned(
+                  top: family == OrbitLayout.phonePortrait ? 12 : 24,
+                  right: 28,
+                  child: _SpeedPill(
+                    speed: player.speed,
+                    reached: player.reachedSpeed,
+                    onTap: () => setState(() => player.fastForward = false),
+                  ),
+                ),
               if (t > 0)
                 _pauseLayer(
                   game,
@@ -1570,6 +1580,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     // in place (the menu keeps its shape) and say why, instead of failing
     // after a tap with a Dart error string.
     final saves = _canSave;
+    // The order follows how often a row is used: playing, keeping, restoring,
+    // then the rest.
     return [
       const _MenuEntry('resume', Symbols.playArrow, 'Resume', 'Resume'),
       _MenuEntry(
@@ -1589,6 +1601,15 @@ class _PlayerScreenState extends State<PlayerScreen>
         enabled: _running && saves && saved > 0,
       ),
       _MenuEntry(
+        'speed',
+        Symbols.fastForward,
+        'Speed',
+        'Speed',
+        hint: '${player.speed}×',
+        enabled: _running,
+        chooser: _speedChooser(),
+      ),
+      _MenuEntry(
         'cheats',
         Symbols.bolt,
         'Cheats',
@@ -1605,6 +1626,102 @@ class _PlayerScreenState extends State<PlayerScreen>
       ),
       const _MenuEntry('quit', Symbols.logout, 'Quit to library', 'Quit'),
     ];
+  }
+
+  /// The speed buttons beside the Speed row: 1x, 2x and 4x, side by side.
+  /// Left and right step between them, a tap picks one, and either way the
+  /// speed applies at once and the menu stays open.
+  Widget _speedChooser({double height = 48, double minWidth = 48}) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final speed in PlayerController.speeds) ...[
+          if (speed > PlayerController.speeds.first) const SizedBox(width: 6),
+          _SpeedChip(
+            speed: speed,
+            chosen: player.speed == speed,
+            height: height,
+            minWidth: minWidth,
+            onTap: _running ? () => _chooseSpeed(speed) : null,
+            onStep: _running ? _stepSpeed : null,
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// The Speed row as a full-width strip, for the phone panels whose grid
+  /// cells are too narrow to hold three choices beside a label. Styled like
+  /// the row or tile it replaces.
+  Widget _speedStrip({required bool sheet}) {
+    final enabled = _running;
+    final foreground = enabled
+        ? Tokens.text
+        : Tokens.muted.withValues(alpha: 0.5);
+    return Semantics(
+      label: 'Speed, ${player.speed} times',
+      child: Container(
+        key: const ValueKey('pause-row-speed'),
+        height: sheet ? 74 : 46,
+        padding: EdgeInsets.fromLTRB(sheet ? 14 : 14, 0, sheet ? 14 : 12, 0),
+        decoration: BoxDecoration(
+          color: const Color(0xFF192433),
+          borderRadius: BorderRadius.circular(sheet ? 10 : 12),
+          border: Border.all(
+            color: enabled ? const Color(0xFF35404E) : const Color(0x2235404E),
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(Symbols.fastForward, size: sheet ? 18 : 20, color: foreground, fill: 1),
+            const SizedBox(width: 16),
+            Flexible(
+              child: Text(
+                'Speed',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Tokens.body(
+                  size: sheet ? 13 : 15,
+                  weight: FontWeight.w600,
+                  color: foreground,
+                  height: null,
+                ),
+              ),
+            ),
+            const Spacer(),
+            // Phone panels are 48 px targets; the chips keep the row's height.
+            _speedChooser(height: sheet ? 48 : 40, minWidth: sheet ? 48 : 36),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Picks a speed. 1x is normal play; 2x and 4x turn fast-forward on at that
+  /// speed, and the choice is the one the hold/toggle bindings use later.
+  void _chooseSpeed(int speed) {
+    setState(() {
+      if (speed <= 1) {
+        player.fastForward = false;
+      } else {
+        player.fastSpeed = speed;
+        player.fastForward = true;
+      }
+    });
+    // The speed the hold/toggle bindings use is the last one chosen, and it is
+    // remembered for the next session.
+    if (player.speed > 1) {
+      unawaited(widget.state.setSetting('ffFrames', '${player.speed}'));
+    }
+  }
+
+  /// One step along the Speed row: right is faster, left slower, and the
+  /// choice wraps at either end.
+  void _stepSpeed(int step) {
+    final speeds = PlayerController.speeds;
+    final at = speeds.indexOf(player.speed);
+    final next = ((at < 0 ? 0 : at) + step) % speeds.length;
+    _chooseSpeed(speeds[next < 0 ? next + speeds.length : next]);
   }
 
   Widget _pauseLayer(
@@ -1671,6 +1788,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         entries: entries,
         onAction: _menuAction,
         resumeFocus: _resumeFocus,
+        speedStrip: _speedStrip(sheet: false),
       ),
       _PauseKind.sheet => _PauseSheet(
         title: game.title,
@@ -1679,6 +1797,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         onAction: _menuAction,
         resumeFocus: _resumeFocus,
         strip: strip.block(),
+        speedStrip: _speedStrip(sheet: true),
       ),
     };
 
@@ -1828,6 +1947,10 @@ class _PlayerScreenState extends State<PlayerScreen>
           'Snapshot loaded',
         );
         await _closeMenu();
+      case 'speed':
+        // The row carries its own 1x / 2x / 4x buttons, so choosing the row
+        // itself does nothing; a left or right steps the speed.
+        setState(() {});
       case 'cheats':
         await Navigator.of(context).push(
           MaterialPageRoute(
@@ -2219,6 +2342,7 @@ class _MenuEntry {
     this.shortLabel, {
     this.hint,
     this.enabled = true,
+    this.chooser,
   });
 
   final String id;
@@ -2227,6 +2351,10 @@ class _MenuEntry {
   final String shortLabel;
   final String? hint;
   final bool enabled;
+
+  /// A row that carries its own choices instead of opening something: the
+  /// Speed row shows 1x / 2x / 4x side by side.
+  final Widget? chooser;
 }
 
 /// One pause row: 54 px on the wide panel, 46 on a phone.
@@ -2360,7 +2488,127 @@ class _MenuButtonState extends State<_MenuButton> {
                       height: null,
                     ),
                   ),
+                if (e.chooser != null) e.chooser!,
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One choice in the Speed row: a 1x / 2x / 4x segment. The chosen one is lit
+/// like a focused row; a tap applies it at once.
+///
+/// Left and right on the focused chip step the speed instead of moving the
+/// focus to the next chip: the three are one control, not three buttons. Up
+/// and down still leave the row.
+
+class _SpeedChip extends StatefulWidget {
+  const _SpeedChip({
+    required this.speed,
+    required this.chosen,
+    required this.onTap,
+    this.onStep,
+    this.height = 48,
+    this.minWidth = 48,
+  });
+
+  final int speed;
+  final bool chosen;
+  final VoidCallback? onTap;
+  final double height;
+  final double minWidth;
+
+  /// Steps the speed by -1 or 1: left and right on a keys or pad focus.
+  final ValueChanged<int>? onStep;
+
+  @override
+  State<_SpeedChip> createState() => _SpeedChipState();
+}
+
+class _SpeedChipState extends State<_SpeedChip> {
+  bool _focus = false;
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = widget.chosen || _focus || _hover;
+    return Semantics(
+      button: true,
+      selected: widget.chosen,
+      label: '${widget.speed} times speed',
+      child: FocusableActionDetector(
+        enabled: widget.onTap != null,
+        mouseCursor: widget.onTap == null
+            ? SystemMouseCursors.basic
+            : SystemMouseCursors.click,
+        onFocusChange: (value) => setState(() => _focus = value),
+        onShowHoverHighlight: (value) => setState(() => _hover = value),
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap?.call();
+              return null;
+            },
+          ),
+          // One path for keys and pad: both ask to move the focus, and here
+          // left and right change the speed instead.
+          DirectionalFocusIntent: CallbackAction<DirectionalFocusIntent>(
+            onInvoke: (intent) {
+              final step = switch (intent.direction) {
+                TraversalDirection.left => -1,
+                TraversalDirection.right => 1,
+                _ => 0,
+              };
+              if (step == 0 || widget.onStep == null) {
+                final node = Focus.of(context);
+                node.focusInDirection(intent.direction);
+              } else {
+                widget.onStep!(step);
+              }
+              return null;
+            },
+          ),
+        },
+        child: GestureDetector(
+          onTap: widget.onTap,
+          behavior: HitTestBehavior.opaque,
+          child: AnimatedContainer(
+            key: ValueKey('speed-chip-${widget.speed}'),
+            duration: Tokens.fastDur,
+            curve: Tokens.ease,
+            height: widget.height,
+            constraints: BoxConstraints(minWidth: widget.minWidth),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: widget.chosen
+                  ? const Color(0xFF2E3A4B)
+                  : active
+                  ? const Color(0xFF223042)
+                  : const Color(0xFF192433),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: widget.chosen
+                    ? Tokens.accent
+                    : const Color(0xFF35404E),
+                width: widget.chosen ? 2 : 1,
+              ),
+            ),
+            child: Text(
+              '${widget.speed}×',
+              style: Tokens.body(
+                size: 14,
+                weight: FontWeight.w600,
+                color: widget.onTap == null
+                    ? Tokens.muted.withValues(alpha: 0.5)
+                    : widget.chosen
+                    ? Colors.white
+                    : Tokens.text,
+                height: null,
+              ),
             ),
           ),
         ),
@@ -2466,6 +2714,7 @@ class _PauseCompactPanel extends StatelessWidget {
     required this.entries,
     required this.onAction,
     required this.resumeFocus,
+    required this.speedStrip,
   });
 
   final double width;
@@ -2474,9 +2723,13 @@ class _PauseCompactPanel extends StatelessWidget {
   final ValueChanged<String> onAction;
   final FocusNode resumeFocus;
 
+  /// The Speed row, drawn full width under the grid: three choices do not
+  /// fit a grid cell at this size.
+  final Widget speedStrip;
+
   @override
   Widget build(BuildContext context) {
-    final grid = entries.where((e) => e.id != 'restart').toList();
+    final grid = entries.where((e) => e.id != 'restart' && e.id != 'speed').toList();
     Widget cell(_MenuEntry e, {bool autofocus = false}) => _MenuButton(
       entry: e,
       autofocus: autofocus,
@@ -2543,6 +2796,8 @@ class _PauseCompactPanel extends StatelessWidget {
                     ],
                   ),
                 ],
+                const SizedBox(height: 8),
+                speedStrip,
               ],
             ),
           ),
@@ -2561,6 +2816,7 @@ class _PauseSheet extends StatelessWidget {
     required this.onAction,
     required this.resumeFocus,
     required this.strip,
+    required this.speedStrip,
   });
 
   final String title;
@@ -2572,9 +2828,13 @@ class _PauseSheet extends StatelessWidget {
   /// Heading plus snapshot cards, laid out by the stage (it owns the slots).
   final Widget strip;
 
+  /// The Speed row, drawn full width under the grid: three choices do not
+  /// fit a grid cell at this size.
+  final Widget speedStrip;
+
   @override
   Widget build(BuildContext context) {
-    final grid = entries.where((e) => e.id != 'restart').toList();
+    final grid = entries.where((e) => e.id != 'restart' && e.id != 'speed').toList();
     return Container(
       decoration: const BoxDecoration(
         gradient: LinearGradient(
@@ -2653,6 +2913,8 @@ class _PauseSheet extends StatelessWidget {
                     ],
                   ),
                 ],
+                const SizedBox(height: 10),
+                speedStrip,
                 const SizedBox(height: 7),
                 strip,
               ],
@@ -3342,6 +3604,73 @@ class _CoverPicturePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_CoverPicturePainter old) => old.image != image;
+}
+
+/// The speed shown while playing: a small glass pill in the stage's own style,
+/// reading "2x" or, when the core cannot keep the chosen speed, "4x · 2.4x
+/// reached". A tap returns to normal speed.
+class _SpeedPill extends StatelessWidget {
+  const _SpeedPill({
+    required this.speed,
+    required this.reached,
+    required this.onTap,
+  });
+
+  final int speed;
+
+  /// What the core actually reached, when it was measured.
+  final double? reached;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final short = reached != null && reached! < speed - 0.15;
+    final text = short
+        ? '$speed× · ${reached!.toStringAsFixed(1)}× reached'
+        : '$speed×';
+    return Semantics(
+      button: true,
+      label: short
+          ? '$speed times speed asked, ${reached!.toStringAsFixed(1)} reached. Return to normal speed'
+          : '$speed times speed. Return to normal speed',
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          key: const Key('speed-pill'),
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: const Color(0xFF0F2029),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFF26343D)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Symbols.fastForward,
+                size: 16,
+                color: Tokens.text,
+                fill: 1,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                text,
+                style: Tokens.body(
+                  size: 13,
+                  weight: FontWeight.w600,
+                  color: Colors.white,
+                  height: null,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// The launch notice: a 52 px pill that sits under the top edge, not the

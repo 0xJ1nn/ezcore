@@ -1157,6 +1157,161 @@ void main() {
     });
   });
 
+  group('speed', () {
+    /// A player whose backend answers a frame, so fast-forward is real.
+    testWidgets('the pause menu shows Speed with 1x, 2x and 4x side by side', (
+      tester,
+    ) async {
+      final backend = _SaveBackend();
+      final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+      final session = _previewPlayer(backend);
+      await _pumpPlayer(
+        tester,
+        state: state,
+        backend: backend,
+        previewPlayer: session,
+      );
+      await _openPause(tester);
+
+      expect(find.byKey(const ValueKey('pause-row-speed')), findsOneWidget);
+      for (final speed in const [1, 2, 4]) {
+        expect(find.byKey(ValueKey('speed-chip-$speed')), findsOneWidget);
+      }
+      // 1x is the speed at rest.
+      expect(session.speed, 1);
+      await _dispose(tester, state);
+    });
+
+    testWidgets('a tap applies the speed at once and the menu stays open', (
+      tester,
+    ) async {
+      final backend = _SaveBackend();
+      final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+      final session = _previewPlayer(backend);
+      await _pumpPlayer(
+        tester,
+        state: state,
+        backend: backend,
+        previewPlayer: session,
+      );
+      await _openPause(tester);
+
+      await tester.tap(find.byKey(const ValueKey('speed-chip-2')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(session.speed, 2);
+      expect(session.fastForward, isTrue);
+      // The menu is still up, and the row now reads 2x.
+      expect(find.byKey(const ValueKey('pause-row-resume')), findsOneWidget);
+      expect(find.text('2×'), findsWidgets);
+
+      await tester.tap(find.byKey(const ValueKey('speed-chip-1')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(session.speed, 1);
+      expect(session.fastForward, isFalse);
+      await _dispose(tester, state);
+    });
+
+    testWidgets('left and right on the row change the speed', (tester) async {
+      final backend = _SaveBackend();
+      final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+      final session = _previewPlayer(backend);
+      await _pumpPlayer(
+        tester,
+        state: state,
+        backend: backend,
+        previewPlayer: session,
+      );
+      await _openPause(tester);
+
+      // Focus the 1x chip, then step right twice: 2x, 4x.
+      final chip = find.byKey(const ValueKey('speed-chip-1'));
+      await tester.tap(chip);
+      await tester.pump(const Duration(milliseconds: 300));
+      Focus.of(tester.element(chip)).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(session.speed, 2);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(session.speed, 4);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(session.speed, 2);
+      await _dispose(tester, state);
+    });
+
+    testWidgets('the playing pill shows the speed and a tap returns to 1x', (
+      tester,
+    ) async {
+      final backend = _SaveBackend();
+      final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+      final session = _previewPlayer(backend);
+      await _pumpPlayer(
+        tester,
+        state: state,
+        backend: backend,
+        previewPlayer: session,
+      );
+      expect(find.byKey(const Key('speed-pill')), findsNothing);
+
+      session.fastSpeed = 2;
+      session.fastForward = true;
+      await tester.pump();
+      expect(find.byKey(const Key('speed-pill')), findsOneWidget);
+      expect(find.text('2×'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('speed-pill')));
+      await tester.pump();
+      expect(session.fastForward, isFalse);
+      expect(find.byKey(const Key('speed-pill')), findsNothing);
+      await _dispose(tester, state);
+    });
+
+    testWidgets('the hold button uses the last chosen speed', (tester) async {
+      final backend = _SaveBackend();
+      final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+      await state.setSetting('fastForwardButton', 'lb');
+      final session = _previewPlayer(backend);
+      await _pumpPlayer(
+        tester,
+        state: state,
+        backend: backend,
+        previewPlayer: session,
+      );
+      session.fastSpeed = 2;
+      await _sendPad(tester, 'lb');
+      expect(session.fastForward, isTrue);
+      expect(session.speed, 2);
+      await _sendPad(tester, 'lb', pressed: false);
+      await _sendPad(tester, 'lb');
+      expect(session.fastForward, isFalse);
+      await _dispose(tester, state);
+    });
+
+    testWidgets('a core that cannot keep 4x says the speed it reached', (
+      tester,
+    ) async {
+      final backend = _SaveBackend();
+      final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+      final session = _previewPlayer(backend);
+      await _pumpPlayer(
+        tester,
+        state: state,
+        backend: backend,
+        previewPlayer: session,
+      );
+      // The core runs slower than asked for: the pill says so instead of
+      // pretending 4x.
+      session.fastSpeed = 4;
+      session.fastForward = true;
+      session.reachedForTest = 2.4;
+      await tester.pump();
+      expect(find.text('4× · 2.4× reached'), findsOneWidget);
+      await _dispose(tester, state);
+    });
+  });
+
   /// A fake clock for a widget test: the test moves its time by hand, so no
   /// test waits a minute for the real one.
   ///
