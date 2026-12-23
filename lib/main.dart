@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'services/bios_check.dart';
 import 'services/game_art.dart';
 import 'services/gamepad.dart';
 import 'services/haptics.dart';
@@ -24,10 +25,13 @@ import 'screens/vault_screen.dart';
 import 'selftest/selftest_startup.dart';
 import 'theme/accessibility.dart';
 import 'theme/layout.dart';
+import 'brand/brand_mark.dart';
 import 'theme/tokens.dart';
 import 'update/update_service.dart';
 import 'widgets/fade_indexed_stack.dart';
+import 'widgets/nav_slot.dart';
 import 'widgets/orbit_chrome.dart';
+import 'widgets/orbit_nav.dart';
 import 'widgets/orbit_widgets.dart';
 import 'widgets/pad_navigator.dart';
 
@@ -277,13 +281,37 @@ class Shell extends StatefulWidget {
 /// 1–4 switch space, Esc goes back.
 class _ShellState extends State<Shell> {
   String page = 'library';
+
+  /// The page id of this build, for widgets that need it after [page] has
+  /// moved on (the top row is built once, the page switcher below it).
+  String get _pageId => page;
+
   final _libraryFilter = ValueNotifier<String?>(null);
   final _railFocus = FocusNode(debugLabel: 'command rail');
+
+  /// Systems in the library that need a system file this device lacks: the
+  /// amber dot on the bar. Zero means no dot.
+  int _biosNeeded = 0;
 
   @override
   void initState() {
     super.initState();
     FocusOwner.shared.attachRail(_railFocus);
+    widget.state.addListener(_checkSystemFiles);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkSystemFiles());
+  }
+
+  /// Presence is cheap and nothing is read unless a file is actually absent,
+  /// so this runs when the library or the installed cores change.
+  Future<void> _checkSystemFiles() async {
+    final dirs = widget.state.coreDirProvider;
+    if (dirs == null || !mounted) return;
+    final count = await systemsNeedingSystemFiles(
+      librarySystems: widget.state.games.map((g) => g.system),
+      installed: widget.state.registry.installedCores,
+      dirs: dirs,
+    );
+    if (mounted && count != _biosNeeded) setState(() => _biosNeeded = count);
   }
 
   /// Changing destination restores that destination's remembered focus on
@@ -322,6 +350,7 @@ class _ShellState extends State<Shell> {
 
   @override
   void dispose() {
+    widget.state.removeListener(_checkSystemFiles);
     FocusOwner.shared.detachRail(_railFocus);
     _railFocus.dispose();
     _libraryFilter.dispose();
@@ -330,120 +359,187 @@ class _ShellState extends State<Shell> {
 
   @override
   Widget build(BuildContext context) {
-    final layout = Layout.of(context);
+    final media = MediaQuery.of(context);
     final modifier = Layout.modifierOf(context);
     final tv = Layout.isTv(modifier);
-    final handheld = Layout.isHandheld(modifier);
     final ultrawide = Layout.isUltrawide(modifier);
-    final hasRail = Layout.hasRail(layout);
-    final short = Layout.isShort(layout) || handheld;
-    // The compact rail is for the families the design draws it on: a phone
-    // held sideways and a handheld. A tablet keeps its 104 px rail with the
-    // full destination names, even though its rhythm is short.
-    final compactRail = Layout.isPhone(layout) || handheld;
-    final portrait = !hasRail;
-
-    final isPhone = Layout.isPhone(layout);
-    Widget content = SafeArea(
-      // A sideways phone's notch is on its left and right edges: the rail
-      // must start after it, and the content after the rail.
-      left: !hasRail || isPhone,
-      right: isPhone,
-      bottom: hasRail && !tv,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // A TV draws its status bar outside the scaled viewport so the
-          // shelf keeps its full desktop height (and its 3D cover flow).
-          if ((!short || portrait) && !tv)
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                portrait ? 16 : 44,
-                portrait ? 12 : 24,
-                portrait ? 16 : 44,
-                0,
-              ),
-              child: OrbitTopBar(compact: portrait),
-            ),
-          Expanded(child: _page()),
-        ],
-      ),
+    final placement = navPlacementFor(
+      media.size,
+      media.orientation,
+      bpCompact: Tokens.bpCompact,
+      bpShortHeight: Tokens.bpShortHeight,
     );
-    if (tv) {
-      content = Padding(
-        padding: EdgeInsets.only(right: Layout.safeArea(modifier)),
-        child: content,
-      );
-    }
-    if (ultrawide) {
-      content = Center(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: Layout.contentMaxWidth(modifier),
-          ),
-          child: content,
+    // The bar's own band: the row it stands in at the top, the floating strip
+    // at the bottom, the column at the left edge. The page gets the rest.
+    final barBand = switch (placement) {
+      OrbitNavPlacement.top => OrbitNavMetrics.barHeight,
+      OrbitNavPlacement.bottom =>
+        OrbitNavMetrics.phoneBarHeight + OrbitNavMetrics.bottomGap,
+      OrbitNavPlacement.side => 0.0,
+    };
+    final sideBand = placement == OrbitNavPlacement.side
+        ? OrbitNavMetrics.sideWidth
+        : 0.0;
+
+    Widget page = _page();
+    // Pages must not hide behind the bar: the room it takes is passed on as
+    // the MediaQuery's bottom (or left) padding, so every list ends above it.
+    page = MediaQuery(
+      data: media.copyWith(
+        padding: media.padding.copyWith(
+          bottom: media.padding.bottom + barBand,
+          left: media.padding.left + sideBand,
+        ),
+        viewPadding: media.viewPadding.copyWith(
+          bottom: media.viewPadding.bottom + barBand,
+          left: media.viewPadding.left + sideBand,
+        ),
+      ),
+      child: page,
+    );
+
+    // When the row runs out of room, in this order: "On this device" goes,
+    // the lockup becomes the mark, Add games becomes the round plus (the bar
+    // does that itself), and the bar moves off centre.
+    Widget topRow(double width) {
+      final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+      // The status corner keeps its words only when the row can hold the
+      // lockup, the bar and them together; below that it is the clock alone.
+      final statusWide = !tv && width >= 1340 * scale;
+      final lockupWide = width >= 520 * scale || tv;
+      return SizedBox(
+        height: OrbitNavMetrics.barHeight,
+        // The last-resort squeeze (no lockup, no status labels, the bar off
+        // centre) is the Row's own Wrap: nothing in it may overflow.
+        child: Row(
+          children: [
+            if (tv)
+              Expanded(child: PageTitle(page: _pageId))
+            else
+              lockupWide
+                  ? const BrandLockup(height: 34)
+                  : const BrandMark(height: 34),
+            if (tv)
+              Flexible(child: _navBar(placement))
+            else
+              Flexible(
+                child: Align(
+                  alignment: statusWide
+                      ? Alignment.center
+                      : Alignment.centerLeft,
+                  child: _navBar(placement),
+                ),
+              ),
+            if (tv)
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: OrbitStatus(clockOnly: true),
+                ),
+              )
+            else if (statusWide) ...[
+              const Spacer(),
+              OrbitStatus(),
+            ],
+          ],
         ),
       );
     }
 
-    // The rail and the page both sit inside the window's safe area, so the
-    // rail is never drawn under a notch and covers never paint over it.
     Widget body = Stack(
       children: [
         Ambient(motion: widget.state.settings['motion'] != false),
         SafeArea(
-          // The phone bar brings its own inset below it; the rail layouts
-          // reserve the gesture area here.
-          bottom: hasRail && !tv,
+          bottom: true,
           left: true,
           right: true,
           top: true,
-          child: hasRail
-              ? Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Focus(
-                      focusNode: _railFocus,
-                      child: OrbitRail(
-                        page: page,
-                        onGo: _go,
-                        short: compactRail,
-                        modifier: modifier,
-                        onAddGames: _openAddGames,
-                      ),
+          child: switch (placement) {
+            // A TV has no room to give away: its row floats over the page
+            // (the design draws it with zero height), so the shelf keeps
+            // the height it had. Every other wide window reserves the row.
+            OrbitNavPlacement.top when tv => Stack(
+              children: [
+                Positioned.fill(child: page),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      Tokens.osPad(media.size.width),
+                      12,
+                      Tokens.osPad(media.size.width),
+                      0,
                     ),
-                    Expanded(child: content),
-                  ],
-                )
-              : Column(
-                  children: [
-                    Expanded(child: content),
-                    // The inset sits below the measured 64 px row, so the
-                    // gesture area stays clear without shrinking the row's
-                    // touch targets.
-                    SafeArea(
-                      top: false,
-                      left: false,
-                      right: false,
-                      // The plate draws a 26 px inset under the 64 px row; a
-                      // device with a deeper gesture area can only add more
-                      // room.
-                      minimum: const EdgeInsets.only(bottom: 26),
-                      child: OrbitBottomNav(
-                        page: page,
-                        onGo: _go,
-                        onAddGames: _openAddGames,
-                      ),
+                    child: LayoutBuilder(
+                      builder: (context, c) => topRow(c.maxWidth),
                     ),
-                  ],
+                  ),
                 ),
+              ],
+            ),
+            OrbitNavPlacement.top => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    Tokens.osPad(media.size.width),
+                    12,
+                    Tokens.osPad(media.size.width),
+                    0,
+                  ),
+                  child: LayoutBuilder(
+                    builder: (context, c) => topRow(c.maxWidth),
+                  ),
+                ),
+                Expanded(child: page),
+              ],
+            ),
+            OrbitNavPlacement.bottom => Column(
+              children: [
+                Expanded(child: page),
+                Padding(
+                  padding: const EdgeInsets.only(
+                    bottom: OrbitNavMetrics.bottomGap,
+                  ),
+                  child: _navBar(placement),
+                ),
+              ],
+            ),
+            OrbitNavPlacement.side => Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: OrbitNavMetrics.edge,
+                  ),
+                  child: Center(child: _navBar(placement)),
+                ),
+                Expanded(child: page),
+              ],
+            ),
+          },
         ),
       ],
     );
+    if (tv) {
+      body = Padding(
+        padding: EdgeInsets.only(right: Layout.safeArea(modifier)),
+        child: body,
+      );
+    }
+    if (ultrawide) {
+      body = Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: Layout.contentMaxWidth(modifier),
+          ),
+          child: body,
+        ),
+      );
+    }
     body = InputAwareViewport(child: body);
-    // A TV keeps the shell's OS bar (which draws the lockup and the status
-    // corner) above the page: a second lockup pinned over the library's own
-    // title only painted over the word "Library" (frame 1f).
 
     return CallbackShortcuts(
       bindings: {
@@ -459,6 +555,16 @@ class _ShellState extends State<Shell> {
       ),
     );
   }
+
+  Widget _navBar(OrbitNavPlacement placement) => OrbitNav(
+    page: page,
+    onGo: _go,
+    onAddGames: _openAddGames,
+    placement: placement,
+    badge: _biosNeeded > 0,
+    badgeCount: _biosNeeded,
+    highContrast: MediaQuery.highContrastOf(context),
+  );
 
   Widget _page() {
     final index = switch (page) {

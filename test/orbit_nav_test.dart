@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
 import 'package:ezcore/theme/tokens.dart';
+import 'package:ezcore/widgets/nav_slot.dart';
 import 'package:ezcore/widgets/orbit_nav.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,8 +25,8 @@ void main() {
                 onGo: (_) {},
                 onAddGames: () {},
                 placement: width < 700
-                    ? OrbitNavPlacement.tall
-                    : OrbitNavPlacement.wide,
+                    ? OrbitNavPlacement.bottom
+                    : OrbitNavPlacement.top,
               ),
             ),
           ),
@@ -47,7 +48,11 @@ void main() {
 
   testWidgets('every stop is at least a 48 px target', (tester) async {
     final handle = tester.ensureSemantics();
-    for (final size in const [Size(320, 568), Size(390, 844), Size(1280, 720)]) {
+    for (final size in const [
+      Size(320, 568),
+      Size(390, 844),
+      Size(1280, 720),
+    ]) {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -60,8 +65,8 @@ void main() {
               onGo: (_) {},
               onAddGames: () {},
               placement: size.width < 700
-                  ? OrbitNavPlacement.tall
-                  : OrbitNavPlacement.wide,
+                  ? OrbitNavPlacement.bottom
+                  : OrbitNavPlacement.top,
             ),
           ),
         ),
@@ -73,10 +78,20 @@ void main() {
         );
         expect(tab, findsOneWidget, reason: '${stop.label} $size');
         final box = tester.getSize(
-          find.descendant(of: tab, matching: find.byType(GestureDetector)).first,
+          find
+              .descendant(of: tab, matching: find.byType(GestureDetector))
+              .first,
         );
-        expect(box.width, greaterThanOrEqualTo(48), reason: '${stop.label} $size');
-        expect(box.height, greaterThanOrEqualTo(48), reason: '${stop.label} $size');
+        expect(
+          box.width,
+          greaterThanOrEqualTo(48),
+          reason: '${stop.label} $size',
+        );
+        expect(
+          box.height,
+          greaterThanOrEqualTo(48),
+          reason: '${stop.label} $size',
+        );
       }
     }
     handle.dispose();
@@ -91,7 +106,7 @@ void main() {
           page: 'library',
           onGo: (id) => went = id,
           onAddGames: () {},
-          placement: OrbitNavPlacement.wide,
+          placement: OrbitNavPlacement.top,
         ),
       ),
     );
@@ -109,7 +124,7 @@ void main() {
           page: 'capsule',
           onGo: (_) {},
           onAddGames: () {},
-          placement: OrbitNavPlacement.wide,
+          placement: OrbitNavPlacement.top,
         ),
       ),
     );
@@ -137,7 +152,7 @@ void main() {
           page: 'library',
           onGo: (_) {},
           onAddGames: () {},
-          placement: OrbitNavPlacement.wide,
+          placement: OrbitNavPlacement.top,
           badge: true,
           badgeCount: 1,
         ),
@@ -151,7 +166,7 @@ void main() {
           page: 'library',
           onGo: (_) {},
           onAddGames: () {},
-          placement: OrbitNavPlacement.wide,
+          placement: OrbitNavPlacement.top,
           badge: true,
           badgeCount: 2,
         ),
@@ -165,7 +180,7 @@ void main() {
           page: 'library',
           onGo: (_) {},
           onAddGames: () {},
-          placement: OrbitNavPlacement.wide,
+          placement: OrbitNavPlacement.top,
         ),
       ),
     );

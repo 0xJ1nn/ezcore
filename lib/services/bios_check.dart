@@ -111,15 +111,17 @@ class BiosReport {
   /// when nothing does.
   String get guidance {
     if (satisfied) return '';
-    final what = missingRequired.map((f) {
-      final group = f.file.group;
-      if (group.isEmpty) return pathOf(f.file);
-      final choices = files
-          .where((o) => o.file.group == group)
-          .map((o) => pathOf(o.file))
-          .join(' or ');
-      return 'one of $choices';
-    }).join(', ');
+    final what = missingRequired
+        .map((f) {
+          final group = f.file.group;
+          if (group.isEmpty) return pathOf(f.file);
+          final choices = files
+              .where((o) => o.file.group == group)
+              .map((o) => pathOf(o.file))
+              .join(' or ');
+          return 'one of $choices';
+        })
+        .join(', ');
     return 'Missing BIOS for $coreId: $what. '
         'Add it from the BIOS screen (files stay on this device).';
   }
@@ -128,6 +130,7 @@ class BiosReport {
 /// Reads a file's bytes once and digests them; injectable so tests never
 /// touch disk and never need a real dump.
 typedef FileReader = Future<List<int>> Function(String path);
+
 /// Lists a directory's regular files (empty when it is not one).
 typedef DirLister = List<String> Function(String path);
 
@@ -229,7 +232,10 @@ class BiosCheck {
   ///
   /// A file over [maxSystemFileBytes] is never read and counts as a mismatch.
   /// With no published checksum the file is accepted on presence.
-  Future<SystemFileReport> checkContent(String path, SystemFile expected) async {
+  Future<SystemFileReport> checkContent(
+    String path,
+    SystemFile expected,
+  ) async {
     // Nothing to compare against: presence is the whole answer, and the file
     // is never read.
     if (!expected.hasChecksum) {
@@ -319,4 +325,32 @@ class BiosCheck {
     if (file.sha1.isNotEmpty) return digest.sha1 == file.sha1;
     return true;
   }
+}
+
+/// The systems in the library that will need a system file this device does
+/// not have, as the BIOS screen sees it.
+///
+/// Only systems the player owns games for count: a core that is merely
+/// installed with a missing file is not a warning yet. A file that is there
+/// with the wrong checksum is not missing either, so it never lights the dot.
+/// The presence check is the cheap one (nothing is read); when it finds a gap
+/// the files are hashed, exactly as the BIOS screen does, so a dump that is
+/// present but not the one the core accepts is not reported as absent.
+Future<int> systemsNeedingSystemFiles({
+  required Iterable<String> librarySystems,
+  required Iterable<CoreManifest> installed,
+  required LocalDataDirProvider dirs,
+}) async {
+  final wanted = librarySystems.toSet();
+  if (wanted.isEmpty) return 0;
+  final check = BiosCheck(dirs: dirs);
+  var count = 0;
+  for (final manifest in installed) {
+    if (!manifest.systems.any(wanted.contains)) continue;
+    final report = await check.check(manifest);
+    if (report.missingRequired.isEmpty) continue;
+    final deep = await check.checkAllContent(manifest);
+    if (deep.missingRequired.isNotEmpty) count++;
+  }
+  return count;
 }

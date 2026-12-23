@@ -5,20 +5,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 
 import '../theme/tokens.dart';
-
-/// Where the one navigation bar sits for the current window.
-enum OrbitNavPlacement {
-  /// Desktop, tablet landscape, ultrawide and TV: the top row, between the
-  /// lockup and the status corner (on a TV the page title takes the left).
-  wide,
-
-  /// Phone and tablet held upright: floating at the bottom.
-  tall,
-
-  /// Phone held sideways (and any very short window): a vertical bar at the
-  /// left edge.
-  short,
-}
+import 'nav_slot.dart';
 
 /// One stop of the bar. [id] is the shell's page id, or [addId] for the route.
 class OrbitNavStop {
@@ -346,8 +333,15 @@ class _OrbitNavTabState extends State<OrbitNavTab> {
           onTapCancel: () => setState(() => _press = false),
           onTapUp: (_) => setState(() => _press = false),
           onTap: widget.onPressed,
-          // The whole cell is the target, whatever the drawn content is.
-          child: SizedBox.expand(child: _pressable(context, reduce)),
+          // The whole cell is the target, whatever the drawn content is;
+          // never smaller than the 48 px minimum.
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minWidth: OrbitNavMetrics.minTarget,
+              minHeight: OrbitNavMetrics.minTarget,
+            ),
+            child: _pressable(context, reduce),
+          ),
         ),
       ),
     );
@@ -387,19 +381,17 @@ class _OrbitNavTabState extends State<OrbitNavTab> {
     if (widget.showLabel) {
       // The name grows with the text size up to what the cell can hold, then
       // shrinks to fit: it is never cut.
-      label = Flexible(
-        child: ExcludeSemantics(
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              widget.stop.label,
-              maxLines: 1,
-              softWrap: false,
-              style: Tokens.body(
-                size: 12.5,
-                weight: FontWeight.w700,
-                color: color,
-              ),
+      label = ExcludeSemantics(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            widget.stop.label,
+            maxLines: 1,
+            softWrap: false,
+            style: Tokens.body(
+              size: 12.5,
+              weight: FontWeight.w700,
+              color: color,
             ),
           ),
         ),
@@ -420,7 +412,7 @@ class _OrbitNavTabState extends State<OrbitNavTab> {
             children: [
               icon,
               if (widget.showLabel) const SizedBox(width: 10),
-              if (widget.showLabel) label,
+              if (widget.showLabel) Flexible(child: label),
             ],
           );
     return AnimatedScale(
@@ -440,7 +432,14 @@ class _OrbitNavTabState extends State<OrbitNavTab> {
               ? const [BoxShadow(color: Color(0x4D007BFF), blurRadius: 7)]
               : null,
         ),
-        child: Center(child: content),
+        // Whatever the cell can hold, the drawn content scales down to it:
+        // a name is never cut and a target is never pushed over.
+        child: Center(
+          // A hugging bar keeps each stop at its content's width; a filling
+          // one stretches the stop across its share.
+          widthFactor: 1,
+          child: FittedBox(fit: BoxFit.scaleDown, child: content),
+        ),
       ),
     );
   }
@@ -515,7 +514,7 @@ class OrbitNav extends StatefulWidget {
     required this.page,
     required this.onGo,
     required this.onAddGames,
-    this.placement = OrbitNavPlacement.wide,
+    this.placement = OrbitNavPlacement.top,
     this.slim = false,
     this.badge = false,
     this.badgeCount = 0,
@@ -546,233 +545,90 @@ class OrbitNav extends StatefulWidget {
   final List<FocusNode>? focusNodes;
 
   /// The measured height of the horizontal bar (wide and tall families).
-  static const double barHeight = 64;
-  static const double phoneBarHeight = 68;
+  static const double barHeight = OrbitNavMetrics.barHeight;
+  static const double phoneBarHeight = OrbitNavMetrics.phoneBarHeight;
 
   /// The minimum a stop may draw at, on either axis.
-  static const double minTarget = 48;
+  static const double minTarget = OrbitNavMetrics.minTarget;
 
   @override
   State<OrbitNav> createState() => _OrbitNavState();
 }
 
-class _OrbitNavState extends State<OrbitNav> with TickerProviderStateMixin {
-  late final AnimationController _glide = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 550),
-  );
-  late final AnimationController _rise = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 300),
-  );
-
-  /// Selected stop index, in the bar's own order (Add games is the fifth).
-  int? _shown;
-
-  /// Where the highlight glides from when the selection changes.
-  int? _from;
-
-  @override
-  void initState() {
-    super.initState();
-    _shown = _indexOfSelection();
-    _from = _shown;
-    _glide.value = 1;
-    _rise.value = 1;
-  }
-
-  @override
-  void didUpdateWidget(OrbitNav old) {
-    super.didUpdateWidget(old);
-    final next = _indexOfSelection();
-    if (next != _shown) {
-      _from = _shown;
-      _shown = next;
-      final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-      if (reduce) {
-        _glide.value = 1;
-      } else {
-        _glide.forward(from: 0);
-      }
-    }
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _rise.forward();
-  }
-
-  int? _indexOfSelection() {
+class _OrbitNavState extends State<OrbitNav> {
+  /// The selected stop's index, or null when the page is not a stop.
+  int? get _shown {
     final i = orbitNavStops.indexWhere((s) => s.id == widget.page);
     return i < 0 ? null : i;
-  }
-
-  @override
-  void dispose() {
-    _glide.dispose();
-    _rise.dispose();
-    super.dispose();
   }
 
   String get _spokenBadge => widget.badgeCount == 1
       ? 'one needs a file'
       : '${widget.badgeCount} need a file';
 
-  /// The side bar exists only where the window is short and still wide
-  /// enough to give it a column of its own beside the page.
-  bool get _vertical {
-    if (widget.placement != OrbitNavPlacement.short) return false;
-    return MediaQuery.sizeOf(context).width >= Tokens.bpCompact;
-  }
-
   @override
   Widget build(BuildContext context) {
-    if (_vertical) return _sideBar(context);
-    return _horizontalBar(context);
-  }
-
-  /// Icon + name beside it on the wide top bar and the tablet's bottom bar,
-  /// icon above the name on a phone.
-  bool get _stack {
-    if (widget.placement != OrbitNavPlacement.tall) return false;
     final size = MediaQuery.sizeOf(context);
-    return size.width < Tokens.bpCompact || size.height < size.width;
+    final height =
+        widget.placement == OrbitNavPlacement.bottom &&
+            size.width < Tokens.bpCompact
+        ? OrbitNavMetrics.phoneBarHeight
+        : OrbitNavMetrics.barHeight;
+    final side = widget.placement == OrbitNavPlacement.side;
+    return side ? _sideBar(context) : _horizontalBar(context, height);
   }
 
-  Widget _horizontalBar(BuildContext context) {
-    final phone = _stack;
-    final height = phone ? OrbitNav.phoneBarHeight : OrbitNav.barHeight;
-    final sidePad = phone
-        ? (MediaQuery.sizeOf(context).width < 360 ? 8.0 : 12.0)
-        : 6.0;
-    final names = !widget.slim;
+  Widget _horizontalBar(BuildContext context, double height) {
+    final size = MediaQuery.sizeOf(context);
+    // An upright phone stacks icon over name; the wide bar and a tablet keep
+    // them side by side.
+    final phone =
+        widget.placement == OrbitNavPlacement.bottom &&
+        size.width < Tokens.bpCompact;
+    // A phone's bar floats with a margin from the edge; the wide bar sits in
+    // a row that already has the page's margin. The side margin at 320 is 8.
+    final margin = phone ? (size.width < 360 ? 8.0 : 12.0) : 0.0;
     return LayoutBuilder(
       builder: (context, c) {
-        // Add games keeps its name while there is room beside the bar; on a
-        // phone it is the round plus, and it folds back to it when the
-        // window runs out.
-        var addRound = phone;
-        var addWidth = addRound ? (phone ? 68.0 : 64.0) : 150.0;
-        final gap = 10.0;
-        var avail = c.maxWidth - sidePad * 2 - gap - addWidth;
-        if (!addRound && avail / orbitNavStops.length < 56) {
-          addRound = true;
-          addWidth = 64;
-          avail = c.maxWidth - sidePad * 2 - gap - addWidth;
-        }
-        final perStop = avail / orbitNavStops.length;
-        final showNames = names;
-        // The narrowest phone keeps all five stops and their names at a 48 px
-        // target by shrinking the type and the rim, not the target.
-        final compact = perStop < 64;
-        final inset = compact ? 3.0 : 6.0;
+        final available =
+            (c.hasBoundedWidth ? c.maxWidth : size.width) - margin * 2;
+        // When the row runs out of room, Add games gives its name back first
+        // and becomes the round plus; the stops keep their names.
+        final addRound = phone || available < 480;
+        final addWidth = addRound ? (phone ? 68.0 : 64.0) : 150.0;
+        final capsuleRoom = available - addWidth - OrbitNavMetrics.addGap;
+        // 12 is the capsule's own inset and 2 its hairline ring, which the
+        // glass surface subtracts from the inside.
+        final cell = ((capsuleRoom - 12 - 2) / orbitNavStops.length).clamp(
+          OrbitNavMetrics.minTarget,
+          140.0,
+        );
+        final capsuleWidth = cell * orbitNavStops.length + 14;
         return SizedBox(
           height: height,
           child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: sidePad),
+            padding: EdgeInsets.symmetric(horizontal: margin),
             child: Row(
               children: [
-                Expanded(
-                  child: SizedBox(
-                    height: height,
-                    child: RepaintBoundary(
-                      child: OrbitGlass(
-                        radius: height / 2,
-                        highContrast: widget.highContrast,
-                        child: Stack(
-                          children: [
-                            Positioned.fill(
-                              child: LayoutBuilder(
-                                builder: (context, bar) {
-                                  final cellW =
-                                      (bar.maxWidth - inset * 2) /
-                                      orbitNavStops.length;
-                                  return Stack(
-                                    children: [
-                                      if (_shown != null)
-                                        AnimatedBuilder(
-                                          animation: _glide,
-                                          builder: (context, _) {
-                                            final target = _shown!;
-                                            final from = _from ?? target;
-                                            final t = _glide.value;
-                                            final i =
-                                                from + (target - from) * t;
-                                            return Positioned(
-                                              left: inset + cellW * i,
-                                              top: inset,
-                                              width: cellW,
-                                              height: bar.maxHeight - inset * 2,
-                                              child: _Highlight(
-                                                width: cellW,
-                                                height:
-                                                    bar.maxHeight - inset * 2,
-                                                radius:
-                                                    (bar.maxHeight -
-                                                        inset * 2) /
-                                                    2,
-                                                lightHeight: phone
-                                                    ? (MediaQuery.sizeOf(
-                                                                context,
-                                                              ).width <=
-                                                              320
-                                                          ? 4
-                                                          : 6)
-                                                    : 9,
-                                              ),
-                                            );
-                                          },
-                                        ),
-                                    ],
-                                  );
-                                },
-                              ),
-                            ),
-                            Positioned.fill(
-                              child: Row(
-                                children: [
-                                  for (var i = 0; i < orbitNavStops.length; i++)
-                                    Expanded(
-                                      child: Padding(
-                                        padding: EdgeInsets.all(inset),
-                                        child: SizedBox(
-                                          height: height - inset * 2,
-                                          child: OrbitNavTab(
-                                            stop: orbitNavStops[i],
-                                            selected:
-                                                widget.page ==
-                                                orbitNavStops[i].id,
-                                            focusNode: widget.focusNodes?[i],
-                                            stack: phone,
-                                            showLabel: showNames,
-                                            textHeight: compact ? 14 : null,
-                                            badge:
-                                                orbitNavStops[i].id ==
-                                                    'cores' &&
-                                                widget.badge,
-                                            badgeLabel: _spokenBadge,
-                                            onPressed: () => widget.onGo(
-                                              orbitNavStops[i].id,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                SizedBox(
+                  height: height,
+                  width: capsuleWidth,
+                  child: RepaintBoundary(
+                    child: OrbitGlass(
+                      radius: height / 2,
+                      highContrast: widget.highContrast,
+                      child: _barBody(context, cell: cell),
                     ),
                   ),
                 ),
-                SizedBox(width: gap),
+                const SizedBox(width: OrbitNavMetrics.addGap),
                 SizedBox(
                   width: addWidth,
                   height: height,
-                  child: _addButton(context, phone: phone, round: addRound),
+                  child: Tooltip(
+                    message: 'Add games',
+                    child: _addButton(context, round: addRound, size: height),
+                  ),
                 ),
               ],
             ),
@@ -782,12 +638,71 @@ class _OrbitNavState extends State<OrbitNav> with TickerProviderStateMixin {
     );
   }
 
+  /// The capsule's inside: the gliding highlight behind, the stops in front.
+  /// Every stop is [cell] wide, so the highlight can glide from one to the
+  /// next by index.
+  Widget _barBody(BuildContext context, {required double cell}) {
+    final selected = _shown;
+    return Padding(
+      padding: const EdgeInsets.all(6),
+      // The highlight and the stops are siblings of one Stack, so the
+      // highlight can glide under the stops by index. AnimatedPositioned is
+      // the Stack's own child: nothing that lays out between them.
+      child: Stack(
+        children: [
+          if (selected != null)
+            AnimatedPositioned(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 550),
+              curve: Tokens.ease,
+              left: selected * cell,
+              top: 0,
+              width: cell,
+              bottom: 0,
+              child: IgnorePointer(
+                child: _Highlight(radius: 26, lightHeight: 9),
+              ),
+            ),
+          Row(
+            children: [
+              for (var i = 0; i < orbitNavStops.length; i++)
+                SizedBox(
+                  width: cell,
+                  child: _stop(context, i, horizontal: true),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _stop(BuildContext context, int i, {required bool horizontal}) {
+    final stop = orbitNavStops[i];
+    // An upright phone stacks icon over name; the wide bar and a tablet keep
+    // them side by side.
+    final phone =
+        !horizontal ||
+        (widget.placement == OrbitNavPlacement.bottom &&
+            MediaQuery.sizeOf(context).width < Tokens.bpCompact);
+    return OrbitNavTab(
+      stop: stop,
+      selected: widget.page == stop.id,
+      focusNode: widget.focusNodes?[i],
+      stack: phone,
+      badge: stop.id == 'cores' && widget.badge,
+      badgeLabel: _spokenBadge,
+      onPressed: () => widget.onGo(stop.id),
+    );
+  }
+
   Widget _addButton(
     BuildContext context, {
-    required bool phone,
     required bool round,
+    required double size,
   }) {
-    final semantics = Semantics(
+    return Semantics(
       button: true,
       label: 'Add games',
       child: FocusableActionDetector(
@@ -805,39 +720,37 @@ class _OrbitNavState extends State<OrbitNav> with TickerProviderStateMixin {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onAddGames,
-          child: SizedBox.expand(
-            child: RepaintBoundary(
-              child: OrbitGlass(
-                radius: 32,
-                highContrast: widget.highContrast,
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: round ? 0 : 18),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const OrbitNavGlyph(
-                        OrbitNavIcon.plus,
-                        color: Color(0xFF5AAEFF),
-                      ),
-                      if (!round) ...[
-                        const SizedBox(width: 9),
-                        Flexible(
-                          child: Text(
-                            'Add games',
-                            maxLines: 1,
-                            softWrap: false,
-                            overflow: TextOverflow.fade,
-                            style: Tokens.body(
-                              size: 15,
-                              weight: FontWeight.w700,
-                              color: const Color(0xFFDCEBFF),
-                            ),
+          child: RepaintBoundary(
+            child: OrbitGlass(
+              radius: size / 2,
+              highContrast: widget.highContrast,
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: round ? 0 : 18),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const OrbitNavGlyph(
+                      OrbitNavIcon.plus,
+                      color: Color(0xFF5AAEFF),
+                    ),
+                    if (!round) ...[
+                      const SizedBox(width: 9),
+                      Flexible(
+                        child: Text(
+                          'Add games',
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.fade,
+                          style: Tokens.body(
+                            size: 15,
+                            weight: FontWeight.w700,
+                            color: const Color(0xFFDCEBFF),
                           ),
                         ),
-                      ],
+                      ),
                     ],
-                  ),
+                  ],
                 ),
               ),
             ),
@@ -845,22 +758,21 @@ class _OrbitNavState extends State<OrbitNav> with TickerProviderStateMixin {
         ),
       ),
     );
-    if (!phone) return semantics;
-    return Tooltip(message: 'Add games', child: semantics);
   }
 
   Widget _sideBar(BuildContext context) {
     final nodes = widget.focusNodes;
     final height = MediaQuery.sizeOf(context).height;
-    // Icons only, and the gaps give way before a 48 px target does.
-    final stops = orbitNavStops.length;
+    // Icons only; the gaps give way before a 48 px target does.
+    const stops = 4;
     const pad = 5.0;
     const addSize = 58.0;
-    final addGap = 8.0;
+    const addGap = 8.0;
     final room = height - 36 - pad * 2 - addSize - addGap;
     final perStop = room / stops;
-    final cell = perStop.clamp(OrbitNav.minTarget, 48.0);
+    final cell = perStop.clamp(OrbitNavMetrics.minTarget, 48.0);
     final gap = perStop >= 52 ? (perStop - 48).clamp(0.0, 4.0) : 0.0;
+    final selected = _shown;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -871,51 +783,36 @@ class _OrbitNavState extends State<OrbitNav> with TickerProviderStateMixin {
             highContrast: widget.highContrast,
             child: Padding(
               padding: const EdgeInsets.all(pad),
+              // The glass's hairline ring takes 1 px on each side, so the
+              // column asks for 2 more to keep every stop a full 48.
               child: SizedBox(
-                width: 48,
+                width: OrbitNavMetrics.minTarget + 2,
                 child: Stack(
                   children: [
-                    if (_shown != null)
-                      AnimatedBuilder(
-                        animation: _glide,
-                        builder: (context, _) {
-                          final from = _from ?? _shown!;
-                          final i = from + (_shown! - from) * _glide.value;
-                          return Positioned(
-                            top: i * (cell + gap),
-                            left: 0,
-                            width: 48,
-                            height: cell,
-                            child: IgnorePointer(
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(24),
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    gradient: const LinearGradient(
-                                      begin: Alignment.topCenter,
-                                      end: Alignment.bottomCenter,
-                                      colors: [
-                                        Color(0xE60B4FA6),
-                                        Color(0xE60A3A80),
-                                      ],
-                                    ),
-                                    borderRadius: BorderRadius.circular(24),
-                                    border: Border.all(
-                                      color: const Color(0x8C3F97FF),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          );
-                        },
+                    if (selected != null)
+                      AnimatedPositioned(
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : const Duration(milliseconds: 550),
+                        curve: Tokens.ease,
+                        left: 0,
+                        top: selected * (cell + gap),
+                        width: OrbitNavMetrics.minTarget + 2,
+                        height: cell,
+                        child: IgnorePointer(
+                          child: _Highlight(
+                            radius: 24,
+                            lightHeight: 0,
+                            square: true,
+                          ),
+                        ),
                       ),
                     Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         for (var i = 0; i < stops; i++) ...[
                           SizedBox(
-                            width: 48,
+                            width: OrbitNavMetrics.minTarget,
                             height: cell,
                             child: OrbitNavTab(
                               stop: orbitNavStops[i],
@@ -940,48 +837,13 @@ class _OrbitNavState extends State<OrbitNav> with TickerProviderStateMixin {
             ),
           ),
         ),
-        if (widget.showAdd) ...[
-          SizedBox(height: addGap),
-          RepaintBoundary(
-            child: Tooltip(
-              message: 'Add games',
-              child: Semantics(
-                button: true,
-                label: 'Add games',
-                child: FocusableActionDetector(
-                  focusNode: nodes?[orbitNavStops.length],
-                  includeFocusSemantics: false,
-                  mouseCursor: SystemMouseCursors.click,
-                  actions: {
-                    ActivateIntent: CallbackAction<ActivateIntent>(
-                      onInvoke: (_) {
-                        widget.onAddGames();
-                        return null;
-                      },
-                    ),
-                  },
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: widget.onAddGames,
-                    child: SizedBox.square(
-                      dimension: addSize,
-                      child: OrbitGlass(
-                        radius: addSize / 2,
-                        highContrast: widget.highContrast,
-                        child: const Center(
-                          child: OrbitNavGlyph(
-                            OrbitNavIcon.plus,
-                            color: Color(0xFF5AAEFF),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+        SizedBox(height: addGap),
+        RepaintBoundary(
+          child: SizedBox.square(
+            dimension: addSize,
+            child: _addButton(context, round: true, size: addSize),
           ),
-        ],
+        ),
       ],
     );
   }
@@ -992,69 +854,75 @@ class _OrbitNavState extends State<OrbitNav> with TickerProviderStateMixin {
 /// ice-blue rim), clipped to the pill.
 class _Highlight extends StatelessWidget {
   const _Highlight({
-    required this.width,
-    required this.height,
     required this.radius,
     required this.lightHeight,
+    this.square = false,
   });
 
-  final double width;
-  final double height;
   final double radius;
   final double lightHeight;
 
+  /// The side bar's highlight is a rounded square, with no horizon light.
+  final bool square;
+
   @override
   Widget build(BuildContext context) {
+    final shape = BorderRadius.circular(radius);
     return IgnorePointer(
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Color(0xE60B4FA6), Color(0xE60A3A80)],
-                  ),
-                  borderRadius: BorderRadius.circular(radius),
-                  border: Border.all(color: const Color(0x8C3F97FF)),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x9E007BFF),
-                      blurRadius: 22,
-                      offset: Offset(0, 4),
+        borderRadius: shape,
+        child: LayoutBuilder(
+          builder: (context, c) => Stack(
+            children: [
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0xE60B4FA6), Color(0xE60A3A80)],
                     ),
-                  ],
+                    borderRadius: shape,
+                    border: Border.all(color: const Color(0x8C3F97FF)),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x9E007BFF),
+                        blurRadius: 22,
+                        offset: Offset(0, 4),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            Positioned(
-              left: width / 2 - width,
-              top: height - lightHeight,
-              width: width * 2,
-              height: width * 2,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: const RadialGradient(
-                    center: Alignment(0, -1),
-                    radius: 0.6,
-                    colors: [Color(0xFF2F8DFF), Color(0xFF0B57C4)],
-                  ),
-                  boxShadow: const [
-                    BoxShadow(color: Color(0xFFD8E8FF), spreadRadius: 0.5),
-                    BoxShadow(
-                      color: Color(0xFF6DB1FF),
-                      blurRadius: 12,
-                      spreadRadius: 1,
+              // The horizon light: the top of a large circle, clipped to the
+              // highlight, with an ice-blue rim.
+              if (lightHeight > 0)
+                Positioned(
+                  left: c.maxWidth / 2 - c.maxWidth,
+                  top: c.maxHeight - lightHeight,
+                  width: c.maxWidth * 2,
+                  height: c.maxWidth * 2,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: const RadialGradient(
+                        center: Alignment(0, -1),
+                        radius: 0.6,
+                        colors: [Color(0xFF2F8DFF), Color(0xFF0B57C4)],
+                      ),
+                      boxShadow: const [
+                        BoxShadow(color: Color(0xFFD8E8FF), spreadRadius: 0.5),
+                        BoxShadow(
+                          color: Color(0xFF6DB1FF),
+                          blurRadius: 12,
+                          spreadRadius: 1,
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

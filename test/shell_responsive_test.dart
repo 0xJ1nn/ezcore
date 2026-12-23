@@ -14,7 +14,8 @@ import 'package:ezcore/screens/vault_screen.dart';
 import 'package:ezcore/state/app_state.dart';
 import 'package:ezcore/state/input_mode.dart';
 import 'package:ezcore/theme/tokens.dart';
-import 'package:ezcore/widgets/orbit_widgets.dart';
+import 'package:ezcore/widgets/nav_slot.dart';
+import 'package:ezcore/widgets/orbit_nav.dart';
 import 'package:ezcore/widgets/collection_view.dart';
 import 'package:ezcore/widgets/library_looks/grid_look.dart';
 import 'package:ezcore/widgets/library_looks/library_cover.dart';
@@ -183,29 +184,26 @@ void main() {
   testWidgets('every destination is present at every size', (tester) async {
     for (final size in viewports.values) {
       await pumpShell(tester, size);
-      final phone = find.byType(OrbitRail).evaluate().isEmpty;
-      final nav = find.byType(phone ? OrbitBottomNav : OrbitRail);
+      final nav = find.byType(OrbitNav);
+      expect(nav, findsOneWidget, reason: '$size');
       for (final label in ['Library', 'Systems', 'Capsule', 'Settings']) {
-        // The compact rail is icons only (its 72 px cannot hold a whole
-        // word), so there the destination is checked by its spoken name.
-        final drawn = find.descendant(of: nav, matching: find.text(label));
+        // The bar's stops are all named for a screen reader; the side bar
+        // and a slimmed phone bar draw icons only, so the spoken name is the
+        // check everywhere.
         final named = find.descendant(
           of: nav,
-          matching: find.bySemanticsLabel(label),
+          matching: find.bySemanticsLabel(RegExp('^$label')),
         );
-        expect(
-          drawn.evaluate().isNotEmpty || named.evaluate().isNotEmpty,
-          isTrue,
-          reason: '$label at $size',
-        );
+        expect(named, findsOneWidget, reason: '$label at $size');
       }
-      if (phone) {
-        expect(
-          find.descendant(of: nav, matching: find.text('Add')),
-          findsOneWidget,
-          reason: 'Add at $size',
-        );
-      }
+      expect(
+        find.descendant(
+          of: nav,
+          matching: find.bySemanticsLabel(RegExp('^Add games')),
+        ),
+        findsOneWidget,
+        reason: 'Add games at $size',
+      );
       for (final gone in ['Cores', 'Continue', 'Favorites']) {
         expect(
           find.descendant(of: nav, matching: find.text(gone)),
@@ -220,54 +218,57 @@ void main() {
     tester,
   ) async {
     await pumpShell(tester, const Size(390, 844));
-    final nav = find.byType(OrbitBottomNav);
+    final nav = find.byType(OrbitNav);
     expect(nav, findsOneWidget);
-    final box = tester.renderObject<RenderBox>(nav);
-    expect(box.size.height, Tokens.bottomBarHeight);
-    // The plate's 26 px inset is added below the measured row, not carved
-    // out of it, so the row keeps its full touch targets and gesture room.
-    final inset = tester.renderObject<RenderBox>(
-      find.ancestor(of: nav, matching: find.byType(SafeArea)).first,
+    expect(
+      tester.widget<OrbitNav>(nav).placement,
+      OrbitNavPlacement.bottom,
+      reason: 'an upright phone floats the bar at the bottom',
     );
-    expect(inset.size.height, Tokens.bottomBarHeight + 26);
-    for (final label in ['Library', 'Systems', 'Capsule', 'Settings', 'Add']) {
+    // The bar keeps its own 68 px row and stands 18 px above the edge (or
+    // the gesture area, whichever is more) instead of touching it.
+    final box = tester.renderObject<RenderBox>(nav);
+    expect(box.size.height, OrbitNavMetrics.phoneBarHeight);
+    final screen = tester.getSize(find.byType(Scaffold).first);
+    final bottomInset = tester.view.padding.bottom;
+    expect(
+      tester.getRect(nav).bottom,
+      lessThanOrEqualTo(
+        screen.height - math.max(OrbitNavMetrics.bottomGap, bottomInset),
+      ),
+      reason: 'the bar floats above the edge and the gesture area',
+    );
+    for (final label in ['Library', 'Systems', 'Capsule', 'Settings']) {
       expect(
         find.descendant(of: nav, matching: find.text(label)),
         findsOneWidget,
         reason: label,
       );
     }
-    final addIcon = find.descendant(
-      of: nav,
-      matching: find.byIcon(Icons.add_circle_outline),
-    );
-    expect(addIcon, findsOneWidget);
-    expect(tester.widget<Icon>(addIcon).size, 24);
-    final addLabel = find.descendant(of: nav, matching: find.text('Add'));
-    final style = tester.widget<Text>(addLabel).style!;
-    expect(style.fontSize, 12);
-    expect(style.fontWeight, FontWeight.w600);
     expect(find.byType(ImportScreen), findsNothing);
-    await tester.tap(find.descendant(of: nav, matching: find.text('Add')));
+    await tester.tap(
+      find.descendant(
+        of: nav,
+        matching: find.bySemanticsLabel(RegExp('^Add games')),
+      ),
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byType(ImportScreen), findsOneWidget);
   });
 
-  // The plate measures the bar's content row at 64 px and draws a 26 px inset
-  // under it. A phone cannot change the row: the row is what keeps the five
-  // 24 px icons and their 12 px labels at full touch size. What varies by
-  // device is only the room reserved beneath it, which is the larger of the
-  // plate's 26 px and the device's own gesture area. Measured here on a small
-  // phone, a common one and a large one, with no gesture bar, a shallow one
-  // and the deepest one iOS draws.
+  // The bar floats: its own row stays whole (the five stops at full touch
+  // size) and the room below it is the larger of the design's 18 px gap and
+  // the device's gesture area. Measured on a small phone, a common one and a
+  // large one, with no gesture bar, a shallow one and the deepest one iOS
+  // draws.
   for (final phone in const <String, Size>{
     'small phone (360x640)': Size(360, 640),
     'common phone (390x844)': Size(390, 844),
     'large phone (430x932)': Size(430, 932),
   }.entries) {
     for (final gesture in const [0.0, 20.0, 34.0]) {
-      testWidgets('phone bar keeps its 64 px row and reserves room below: '
+      testWidgets('phone bar keeps its row and floats above the edge: '
           '${phone.key}, gesture ${gesture.toInt()}', (tester) async {
         tester.view.viewPadding = FakeViewPadding(bottom: gesture);
         tester.view.padding = FakeViewPadding(bottom: gesture);
@@ -282,49 +283,49 @@ void main() {
           reason: 'overflow at ${phone.value} with gesture $gesture',
         );
 
-        final nav = find.byType(OrbitBottomNav);
+        final nav = find.byType(OrbitNav);
         expect(nav, findsOneWidget);
         final row = tester.renderObject<RenderBox>(nav);
-        expect(row.size.height, Tokens.bottomBarHeight);
+        expect(row.size.height, OrbitNavMetrics.phoneBarHeight);
+
+        // Nothing of the page hides under the bar: the shell passes the
+        // bar's room on as the MediaQuery's bottom padding, so a list
+        // inside the page ends above it.
+        final pagePadding = tester
+            .widgetList<MediaQuery>(
+              find.descendant(
+                of: find.byType(Shell),
+                matching: find.byType(MediaQuery),
+              ),
+            )
+            .map((m) => m.data.padding.bottom)
+            .reduce(math.max);
         expect(
-          row.size.width,
-          phone.value.width,
-          reason: 'the bar spans the screen, not a part of it',
+          pagePadding,
+          greaterThanOrEqualTo(OrbitNavMetrics.phoneBarHeight),
         );
 
-        final reserved = tester.renderObject<RenderBox>(
-          find.ancestor(of: nav, matching: find.byType(SafeArea)).first,
-        );
-        expect(
-          reserved.size.height,
-          Tokens.bottomBarHeight + math.max(26.0, gesture),
-          reason: 'the plate inset, or the device gesture area if deeper',
-        );
-
-        // Five icons and five labels still fit inside the row at every size:
-        // a 360 dp phone gives each cell 72 dp, which is the floor.
-        for (final label in const [
-          'Library',
-          'Systems',
-          'Capsule',
-          'Settings',
-          'Add',
-        ]) {
-          final text = find.descendant(of: nav, matching: find.text(label));
-          expect(text, findsOneWidget, reason: '$label at ${phone.value}');
+        // Every stop keeps a 48 x 48 target inside the row.
+        for (final stop in orbitNavStops) {
+          final tab = find.byWidgetPredicate(
+            (w) => w is OrbitNavTab && w.stop.id == stop.id,
+          );
+          final box = tester.getSize(
+            find
+                .descendant(of: tab, matching: find.byType(GestureDetector))
+                .first,
+          );
           expect(
-            tester.renderObject<RenderBox>(text).size.width,
-            lessThanOrEqualTo(row.size.width / 5),
-            reason: '$label overflows its cell at ${phone.value}',
+            box.height,
+            greaterThanOrEqualTo(48),
+            reason: '${stop.label} at ${phone.value}',
           );
         }
       });
     }
   }
 
-  testWidgets('a deeper gesture inset is added below the measured bar', (
-    tester,
-  ) async {
+  testWidgets('the bar clears a deep gesture area', (tester) async {
     tester.view.viewPadding = const FakeViewPadding(bottom: 34);
     tester.view.padding = const FakeViewPadding(bottom: 34);
     addTearDown(() {
@@ -332,15 +333,16 @@ void main() {
       tester.view.resetPadding();
     });
     await pumpShell(tester, const Size(390, 844));
-    final nav = find.byType(OrbitBottomNav);
+    final nav = find.byType(OrbitNav);
     expect(
       tester.renderObject<RenderBox>(nav).size.height,
-      Tokens.bottomBarHeight,
+      OrbitNavMetrics.phoneBarHeight,
     );
-    final inset = tester.renderObject<RenderBox>(
-      find.ancestor(of: nav, matching: find.byType(SafeArea)).first,
+    expect(
+      tester.getRect(nav).bottom,
+      lessThanOrEqualTo(844 - 34),
+      reason: 'the bar sits above the 34 px gesture area',
     );
-    expect(inset.size.height, Tokens.bottomBarHeight + 34);
   });
 
   testWidgets('digit 5 opens Add games', (tester) async {
@@ -352,21 +354,30 @@ void main() {
     expect(find.byType(ImportScreen), findsOneWidget);
   });
 
-  testWidgets('wide screens use the rail, phones in portrait the bottom bar', (
-    tester,
-  ) async {
-    for (final size in const [
-      Size(1600, 1000),
-      Size(1024, 768),
-      Size(844, 390),
+  testWidgets('the bar takes the place the window has for it', (tester) async {
+    for (final (size, place) in [
+      (const Size(1600, 1000), OrbitNavPlacement.top),
+      (const Size(1024, 768), OrbitNavPlacement.top),
+      (const Size(844, 390), OrbitNavPlacement.side),
     ]) {
       await pumpShell(tester, size);
-      expect(find.byType(OrbitRail), findsOneWidget, reason: '$size');
-      expect(find.byType(OrbitBottomNav), findsNothing, reason: '$size');
+      expect(
+        tester.widget<OrbitNav>(find.byType(OrbitNav)).placement,
+        place,
+        reason: '$size',
+      );
     }
     await pumpShell(tester, const Size(390, 844));
-    expect(find.byType(OrbitBottomNav), findsOneWidget);
-    expect(find.byType(OrbitRail), findsNothing);
+    expect(
+      tester.widget<OrbitNav>(find.byType(OrbitNav)).placement,
+      OrbitNavPlacement.bottom,
+    );
+    await pumpShell(tester, const Size(820, 1180));
+    expect(
+      tester.widget<OrbitNav>(find.byType(OrbitNav)).placement,
+      OrbitNavPlacement.bottom,
+      reason: 'a tablet in portrait floats the bar too',
+    );
   });
 
   // The status corner shows only what is true: no controller, no P1.
@@ -381,20 +392,23 @@ void main() {
     expect(find.byType(BrandLockup), findsWidgets);
   });
 
-  testWidgets('short rail keeps accessible touch targets', (tester) async {
+  testWidgets('the side bar keeps accessible touch targets', (tester) async {
     await pumpShell(tester, const Size(640, 320));
-    final rail = find.byType(OrbitRail);
+    final bar = find.byType(OrbitNav);
+    expect(tester.widget<OrbitNav>(bar).placement, OrbitNavPlacement.side);
     for (final label in ['Library', 'Systems', 'Capsule', 'Settings']) {
       final target = find.descendant(
-        of: rail,
-        matching: find.bySemanticsLabel(label),
+        of: bar,
+        matching: find.bySemanticsLabel(RegExp('^$label')),
       );
       expect(target, findsOneWidget, reason: label);
-      expect(
-        tester.getSize(target).height,
-        greaterThanOrEqualTo(48),
-        reason: '$label target',
+      final box = tester.getSize(
+        find
+            .descendant(of: target, matching: find.byType(GestureDetector))
+            .first,
       );
+      expect(box.height, greaterThanOrEqualTo(48), reason: '$label target');
+      expect(box.width, greaterThanOrEqualTo(48), reason: '$label target');
     }
   });
 
@@ -427,10 +441,19 @@ void main() {
     await pumpShell(tester, const Size(1280, 720));
     for (final space in ['Systems', 'Capsule', 'Settings', 'Library']) {
       await tester.tap(
-        find.descendant(of: find.byType(OrbitRail), matching: find.text(space)),
+        find.descendant(
+          of: find.byType(OrbitNav),
+          matching: find.bySemanticsLabel(RegExp('^$space')),
+        ),
       );
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
       expect(find.byType(BrandLockup), findsWidgets, reason: space);
+      // The bar reports which stop is current, so the tap really switched.
+      final tab = tester
+          .widgetList<OrbitNavTab>(find.byType(OrbitNavTab))
+          .firstWhere((t) => t.stop.label == space);
+      expect(tab.selected, isTrue, reason: space);
     }
   });
 

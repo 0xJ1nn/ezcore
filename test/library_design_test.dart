@@ -9,7 +9,8 @@ import 'package:ezcore/widgets/cover_flow.dart';
 import 'package:ezcore/widgets/game_dock.dart';
 import 'package:ezcore/widgets/library_header.dart';
 import 'package:ezcore/widgets/orbit_chrome.dart';
-import 'package:ezcore/widgets/orbit_widgets.dart';
+import 'package:ezcore/widgets/nav_slot.dart';
+import 'package:ezcore/widgets/orbit_nav.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -115,12 +116,9 @@ void main() {
     expect(find.text('1 game'), findsOneWidget);
   });
 
-  // The phone command bar belongs to the shell (task T02). The library must
-  // fit against the shell's own 64 px bar without pulling that widget into
-  // this task's files.
-  testWidgets('phone library fits the shell bottom bar unchanged', (
-    tester,
-  ) async {
+  // The bar belongs to the shell. The library must fit beside the shell's
+  // own floating bar without pulling that widget into this task's files.
+  testWidgets('phone library fits the shell bar unchanged', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(() {
@@ -136,10 +134,10 @@ void main() {
     );
     await tester.pump();
 
-    final nav = find.byType(OrbitBottomNav);
+    final nav = find.byType(OrbitNav);
     expect(nav, findsOneWidget);
     final box = tester.renderObject<RenderBox>(nav);
-    expect(box.size.height, Tokens.bottomBarHeight);
+    expect(box.size.height, OrbitNavMetrics.phoneBarHeight);
     expect(
       find.descendant(
         of: find.byType(LibraryTitle),

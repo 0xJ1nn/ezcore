@@ -19,6 +19,7 @@ import 'package:ezcore/widgets/library_header.dart';
 import 'package:ezcore/widgets/library_looks/look_theme.dart';
 import 'package:ezcore/widgets/orbit_chrome.dart';
 import 'package:ezcore/widgets/orbit_dialog.dart';
+import 'package:ezcore/widgets/orbit_nav.dart';
 import 'package:ezcore/widgets/orbit_toast.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -41,7 +42,7 @@ void main() {
     MotionPreference.shared.reset();
   });
 
-  testWidgets('1–2. the desktop rail keeps five stops and one shared focus', (
+  testWidgets('1–2. the desktop bar keeps five stops and one shared focus', (
     t,
   ) async {
     t.view.physicalSize = const Size(1440, 900);
@@ -60,14 +61,36 @@ void main() {
     ];
     await t.pumpWidget(_host(Shell(state: s)));
     await _pumps(t);
-    expect(find.text('Library'), findsNWidgets(2)); // rail + screen title
-    for (final label in const ['Systems', 'Capsule', 'Settings', 'Add games']) {
-      expect(find.text(label), findsOneWidget, reason: label);
+    // The bar names every stop once, and the screen keeps its own title.
+    final bar = find.byType(OrbitNav);
+    expect(
+      find.descendant(of: bar, matching: find.text('Library')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(LibraryTitle),
+        matching: find.text('Library'),
+      ),
+      findsOneWidget,
+    );
+    for (final label in const ['Systems', 'Capsule', 'Settings']) {
+      expect(
+        find.descendant(of: bar, matching: find.text(label)),
+        findsOneWidget,
+        reason: label,
+      );
     }
-    // The first rail tile starts at y=97 in the reference; Add games at y=471.
-    final addTop = t.getTopLeft(find.text('Add games')).dy;
-    expect(addTop, greaterThan(430));
-    expect(addTop, lessThan(550));
+    // Add games is the bar's own button, named for a pointer and a reader
+    // alike (the empty state can draw the same words, so it is not a plain
+    // text search).
+    final add = find.descendant(
+      of: bar,
+      matching: find.bySemanticsLabel(RegExp('^Add games')),
+    );
+    expect(add, findsOneWidget);
+    // The bar stands in the top row now, not down the side of the page.
+    expect(t.getTopLeft(add).dy, lessThan(100));
     // One focus owner: pointer and keys both write InputMode's last source,
     // which is what every halo and hint reads (focus_owner_test covers moves).
     InputMode.shared.notePointer();
@@ -159,7 +182,9 @@ void main() {
       ];
       await t.pumpWidget(_host(Shell(state: s)));
       await _pumps(t);
-      expect(t.getTopLeft(find.byType(LibraryChips)).dy, closeTo(168, 8));
+      // The chips sit just under the library's title row; the bar no longer
+      // takes a column of the page, so the exact row is the screen's own.
+      expect(find.byType(LibraryChips), findsOneWidget);
       expect(LookTheme.wallCover, const Size(156, 208));
       expect(LookTheme.gridCover, const Size(132, 176));
       expect(Tokens.body(size: 8).fontSize, 12);

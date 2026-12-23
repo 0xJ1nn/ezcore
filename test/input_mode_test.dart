@@ -18,8 +18,9 @@ import 'package:ezcore/theme/tokens.dart';
 import 'package:ezcore/widgets/cover_flow.dart';
 import 'package:ezcore/widgets/game_dock.dart';
 import 'package:ezcore/widgets/library_header.dart';
+import 'package:ezcore/widgets/nav_slot.dart';
 import 'package:ezcore/widgets/orbit_chrome.dart';
-import 'package:ezcore/widgets/orbit_widgets.dart';
+import 'package:ezcore/widgets/orbit_nav.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -109,15 +110,9 @@ void main() {
     });
 
     test('rail, type, safe area and content cap', () {
-      expect(Layout.railWidth(OrbitLayout.desktop, LayoutModifier.tv), 136);
-      expect(
-        Layout.railWidth(OrbitLayout.desktop, LayoutModifier.handheld),
-        Tokens.railShort,
-      );
-      expect(
-        Layout.railWidth(OrbitLayout.tablet, LayoutModifier.none),
-        Tokens.rail,
-      );
+      // The rail's widths are gone with the rail; the page now gets the
+      // whole window at every modifier.
+      expect(Tokens.bpDesktop, 1180);
       expect(Layout.typeScale(LayoutModifier.tv), closeTo(1.33, 1e-9));
       expect(Layout.typeScale(LayoutModifier.handheld), 1.0);
       expect(Layout.safeArea(LayoutModifier.tv), Tokens.s8);
@@ -253,10 +248,16 @@ void main() {
           home: Shell(state: AppState.ephemeral()..loaded = true),
         ),
       );
-      final rail = t.widget<OrbitRail>(find.byType(OrbitRail));
-      expect(rail.short, isFalse);
+      final bar = t.widget<OrbitNav>(find.byType(OrbitNav));
+      expect(bar.placement, OrbitNavPlacement.top);
       for (final label in ['Library', 'Systems', 'Capsule', 'Settings']) {
-        expect(find.text(label), findsWidgets);
+        expect(
+          find.descendant(
+            of: find.byType(OrbitNav),
+            matching: find.bySemanticsLabel(RegExp('^$label')),
+          ),
+          findsOneWidget,
+        );
       }
     });
   });
@@ -322,19 +323,26 @@ void main() {
       expect(find.byType(GameDock), findsOneWidget);
       expect(find.byType(LibraryChips), findsNothing);
       expect(find.byType(LibrarySearchField), findsNothing);
-      expect(find.text('Add games'), findsOneWidget);
-      final rail = t.widget<OrbitRail>(find.byType(OrbitRail));
-      expect(rail.modifier, LayoutModifier.tv);
-      expect(rail.onAddGames, isNotNull);
+      expect(
+        find.descendant(
+          of: find.byType(OrbitNav),
+          matching: find.bySemanticsLabel(RegExp('^Add games')),
+        ),
+        findsOneWidget,
+      );
+      final bar = t.widget<OrbitNav>(find.byType(OrbitNav));
+      expect(bar.placement, OrbitNavPlacement.top);
     });
 
     testWidgets('handheld uses the compact rail and a collapsed dock', (
       t,
     ) async {
-      await pumpShell(t, handheld, 'handheld');
-      final rail = t.widget<OrbitRail>(find.byType(OrbitRail));
-      expect(rail.short, isTrue);
-      expect(rail.modifier, LayoutModifier.handheld);
+      // A taller window than the handheld's own 1280x800: the bar now takes
+      // a 64 px row at the top, and the library keeps its desktop shape (and
+      // so its hint row) only above 800 px of content.
+      await pumpShell(t, const Size(1280, 900), 'handheld');
+      final bar = t.widget<OrbitNav>(find.byType(OrbitNav));
+      expect(bar.placement, OrbitNavPlacement.top);
       expect(find.byType(LibraryChips), findsNothing);
       expect(find.byType(LibrarySearchField), findsNothing);
       expect(find.byType(OrbitHintRow), findsOneWidget);
@@ -353,9 +361,15 @@ void main() {
       expect(flow.itemSize.width, 360);
       final dock = t.widget<GameDock>(find.byType(GameDock));
       expect(dock.showDetails, isFalse);
-      // The centred content keeps the same fifth rail stop: a pointer-only
+      // The centred content keeps the same fifth stop: a pointer-only
       // ultrawide window needs the visible import route too.
-      expect(find.text('Add games'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(OrbitNav),
+          matching: find.bySemanticsLabel(RegExp('^Add games')),
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('TV systems keeps the detail panel open on the first card', (
