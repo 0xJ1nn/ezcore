@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -11,6 +12,7 @@ import 'package:ezcore/emu/core_session_backend.dart';
 import 'package:ezcore/emu/pcm_output.dart';
 import 'package:ezcore/emu/player_controller.dart';
 import 'package:ezcore/services/gamepad.dart';
+import 'package:ezcore/services/local_data_dir.dart';
 import 'package:ezcore/models/cheat.dart';
 import 'package:ezcore/models/game_entry.dart';
 import 'package:ezcore/emu/play_clock.dart';
@@ -1235,6 +1237,37 @@ void main() {
       Uint8List.fromList([9, 9, 9, 9]),
       reason: 'the pinned slot kept its moment',
     );
+    await _dispose(tester, state);
+  });
+
+  testWidgets('leaving pins the last picture as the library cover', (
+    tester,
+  ) async {
+    final data = Directory.systemTemp.createTempSync('ezcore-leave-cover-');
+    addTearDown(() => data.deleteSync(recursive: true));
+    PlatformLocalDataDirProvider.pinStartupDir(data.path);
+    final saves = _FixedSaves({'lanterns': <SaveSlot>[]});
+    final backend = _SaveBackend();
+    final state = _state(saves: saves);
+    await _pumpPlayer(
+      tester,
+      state: state,
+      backend: backend,
+      previewPlayer: _previewPlayer(backend),
+    );
+    // A running session with a picture: the autosave on leaving keeps both.
+    await _openPause(tester);
+    await tester.tap(find.byKey(const ValueKey('pause-row-quit')));
+    await tester.pump(const Duration(milliseconds: 400));
+    // The dialog's own button, not the menu row behind it.
+    await tester.tap(find.text('Quit to library').last);
+    await _waitUntil(
+      tester,
+      () => File('${data.path}/art/lanterns.png').existsSync(),
+    );
+    expect(File('${data.path}/art/lanterns.png').existsSync(), isTrue);
+    // The autosave the library resumes from carries the same picture.
+    expect(await saves.thumbnail('lanterns', 'auto'), isNotNull);
     await _dispose(tester, state);
   });
 

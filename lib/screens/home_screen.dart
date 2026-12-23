@@ -307,13 +307,20 @@ class _HomeScreenState extends State<HomeScreen> {
     ),
   );
 
-  void _play(GameEntry g) => launchGame(
-    context,
-    state,
-    g,
-    resume: g.lastPlayedMs > 0,
-    onOpenSystems: widget.onOpenCores,
-  );
+  Future<void> _play(GameEntry g) async {
+    // Coming back from a game lands on the cover it was started from, with
+    // its updated picture and play time -- not on whatever was selected
+    // before.
+    setState(() => _selectedId = g.id);
+    await launchGame(
+      context,
+      state,
+      g,
+      resume: g.lastPlayedMs > 0,
+      onOpenSystems: widget.onOpenCores,
+    );
+    if (mounted) setState(() {});
+  }
 
   List<GameEntry> _visible() {
     final q = _search.text.trim().toLowerCase();

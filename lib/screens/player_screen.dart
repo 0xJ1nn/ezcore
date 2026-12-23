@@ -686,10 +686,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         final game = widget.state.games.firstWhere(
           (g) => g.id == widget.gameId,
         );
-        final art = File('${data.path}/art/${game.id}.png');
-        await art.parent.create(recursive: true);
-        await file.copy(art.path);
-        invalidateCoverFile(game.id);
+        await pinCover(game.id, bytes.buffer.asUint8List());
       } catch (_) {
         // Cover pinning is best-effort; the screenshot itself is saved.
       }
@@ -829,6 +826,22 @@ class _PlayerScreenState extends State<PlayerScreen>
     try {
       await player.save(widget.state.saves, widget.gameId, _autoSlot);
       await _refreshStateCount();
+      // The autosave keeps the picture the player leaves on, and the
+      // library's cover follows it: the cover they started from shows where
+      // they got to when they come back.
+      final still = await _captureStill();
+      if (still != null) {
+        try {
+          await widget.state.saves.putThumbnail(
+            widget.gameId,
+            _autoSlot,
+            still,
+          );
+        } catch (_) {
+          // A save without its still is the behaviour before stills existed.
+        }
+        await pinCover(widget.gameId, still);
+      }
     } catch (_) {
       // Autosave is best-effort; explicit saves still report errors.
     }
