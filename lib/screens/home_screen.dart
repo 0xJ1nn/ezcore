@@ -578,46 +578,39 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
-    // Tablets keep the hub-style rows: the measured four looks are drawn for
-    // the desktop reference and the two phone device frames (§10).
+    // Every family draws the look the player picked: the same five looks
+    // exist on a phone, a tablet and a desktop (§8.1, §10). Shelf rows stay
+    // the tablet's reading of the default look only.
     final legacy =
         shape == _LibraryShape.tablet ||
         shape == _LibraryShape.tabletPortrait ||
         shape == _LibraryShape.phoneLandscape;
     final content = switch (look) {
       LibraryLook.flow => _coverFlow(shape, visible, modifier),
-      LibraryLook.wall => legacy
-          ? _wall(shape, visible)
-          : WallLook(
-              actions: _lookActions(visible),
-              compact: compactLook,
-            ),
+      LibraryLook.wall =>
+        legacy
+            ? _wall(shape, visible)
+            : WallLook(actions: _lookActions(visible), compact: compactLook),
       LibraryLook.shelf =>
-        shape == _LibraryShape.tablet ||
-                shape == _LibraryShape.tabletPortrait
+        shape == _LibraryShape.tablet || shape == _LibraryShape.tabletPortrait
             ? _shelfRows(
                 visible,
                 showHeaders: shape != _LibraryShape.phoneLandscape,
-                continueAspect: shape == _LibraryShape.tabletPortrait ? 0.72 : 1.5,
+                continueAspect: shape == _LibraryShape.tabletPortrait
+                    ? 0.72
+                    : 1.5,
                 deviceFrame: true,
                 landscape: shape == _LibraryShape.tablet,
               )
-            : ShelfLook(
-                actions: _lookActions(visible),
-                compact: compactLook,
-              ),
-      LibraryLook.grid => legacy
-          ? _collectionPage(shape, visible)
-          : GridLook(
-              actions: _lookActions(visible),
-              compact: compactLook,
-            ),
-      LibraryLook.list => legacy
-          ? _collectionPage(shape, visible)
-          : ListLook(
-              actions: _lookActions(visible),
-              compact: compactLook,
-            ),
+            : ShelfLook(actions: _lookActions(visible), compact: compactLook),
+      LibraryLook.grid =>
+        legacy && shape != _LibraryShape.phoneLandscape
+            ? _collectionPage(shape, visible)
+            : GridLook(actions: _lookActions(visible), compact: compactLook),
+      LibraryLook.list =>
+        legacy && shape != _LibraryShape.phoneLandscape
+            ? _collectionPage(shape, visible)
+            : ListLook(actions: _lookActions(visible), compact: compactLook),
     };
 
     return _scaffold(
@@ -920,13 +913,12 @@ class _HomeScreenState extends State<HomeScreen> {
         : handheld || ultrawide
         ? GameDockMode.oneLine
         : switch (shape) {
-          _LibraryShape.desktop => GameDockMode.full,
-          _LibraryShape.phonePortrait => phoneFullScreen
-              ? GameDockMode.oneLine
-              : GameDockMode.stacked,
-          _LibraryShape.mini => GameDockMode.mini,
-          _ => GameDockMode.oneLine,
-        };
+            _LibraryShape.desktop => GameDockMode.full,
+            _LibraryShape.phonePortrait =>
+              phoneFullScreen ? GameDockMode.oneLine : GameDockMode.stacked,
+            _LibraryShape.mini => GameDockMode.mini,
+            _ => GameDockMode.oneLine,
+          };
     final bottomSpace = switch (shape) {
       _LibraryShape.phonePortrait => 14.0,
       _LibraryShape.phoneLandscape => 14.0,
@@ -1071,11 +1063,17 @@ class _HomeScreenState extends State<HomeScreen> {
               showGlyph: shape != _LibraryShape.tablet,
               detailsWithLabel: shape == _LibraryShape.tablet,
               showMeta: !tv,
-              showFavorite: !tv && !handheld && !ultrawide &&
+              showFavorite:
+                  !tv &&
+                  !handheld &&
+                  !ultrawide &&
                   shape != _LibraryShape.phoneLandscape &&
                   shape != _LibraryShape.tabletPortrait,
               showDetails: !handheld && !ultrawide,
-              showMore: !tv && !handheld && !ultrawide &&
+              showMore:
+                  !tv &&
+                  !handheld &&
+                  !ultrawide &&
                   !phoneFullScreen &&
                   shape != _LibraryShape.tablet &&
                   shape != _LibraryShape.tabletPortrait,
@@ -1288,16 +1286,14 @@ class _HomeScreenState extends State<HomeScreen> {
           shortcut: 'E',
         ),
         ContextMenuItem(
-          label: selected.favorite ? 'Remove from favorites' : 'Add to favorites',
+          label: selected.favorite
+              ? 'Remove from favorites'
+              : 'Add to favorites',
           icon: Symbols.favorite,
           value: 'favorite',
           shortcut: 'F',
         ),
-        ContextMenuItem(
-          label: 'Cheats',
-          icon: Symbols.bolt,
-          value: 'cheats',
-        ),
+        ContextMenuItem(label: 'Cheats', icon: Symbols.bolt, value: 'cheats'),
         ContextMenuItem(
           label: 'Show file',
           icon: Symbols.folderOpen,
@@ -1883,7 +1879,6 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     ),
   );
-
 }
 
 /// Where you are on a short shelf: a small run of dots, the current one a
