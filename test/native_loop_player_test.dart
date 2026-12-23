@@ -10,6 +10,7 @@ import 'package:ezcore/emu/core_session_backend.dart';
 import 'package:ezcore/emu/native_loop_session.dart';
 import 'package:ezcore/emu/pcm_output.dart';
 import 'package:ezcore/emu/player_controller.dart';
+import 'package:ezcore/emu/stuck_game.dart';
 import 'package:ezcore/emu/video_texture.dart';
 import 'package:ezcore/models/cheat.dart';
 import 'package:ezcore/models/memory_region.dart';
@@ -112,12 +113,16 @@ class _FakeBackend implements CoreSessionBackend {
   Future<List<Map<String, String>>> coreOptions() async => const [];
   @override
   Future<bool> setCoreOption(String key, String value) async => true;
+  int closes = 0;
   @override
-  Future<void> close() async {}
+  Future<void> close() async => closes++;
 }
 
 class _FakeBinding implements NativeLoopBinding {
   bool symbols = true;
+
+  /// Set for a core that never finishes its frame.
+  bool stuck = false;
   bool video = true;
   int starts = 0;
   int stops = 0;
@@ -144,7 +149,11 @@ class _FakeBinding implements NativeLoopBinding {
   }
 
   @override
-  void stop(int loop) => stops++;
+  bool stop(int loop) {
+    stops++;
+    return !stuck;
+  }
+
   @override
   void setButton(int loop, int port, int id, bool pressed) =>
       buttonsWritten.add('$port:$id:$pressed');
@@ -250,6 +259,28 @@ Future<void> _open(PlayerController player) => player.open(
     );
 
 void main() {
+  test('leaving a stuck game ends it without touching its session', () async {
+    PlayerController.forgetStuckGame();
+    addTearDown(PlayerController.forgetStuckGame);
+    final binding = _FakeBinding()..stuck = true;
+    final backend = _FakeBackend();
+    NativeLoopSession probe({
+      required Map<String, String?> runtimeRef,
+      required int sessionAddress,
+      required double fps,
+    }) => NativeLoopSession(binding: binding, sessionAddress: sessionAddress);
+    final player = _player(backend: backend, probe: probe);
+    await _open(player);
+    await expectLater(player.close(), throwsA(isA<StuckGameException>()));
+    expect(backend.closes, 0);
+    player.dispose();
+
+    // The next game would share the process with the stuck one.
+    final next = _player(backend: _FakeBackend(), probe: probe);
+    addTearDown(next.dispose);
+    await expectLater(_open(next), throwsA(isA<StuckGameException>()));
+  });
+
   test('the loop session reads input without waiting for a frame', () async {
     final binding = _FakeBinding();
     final session = NativeLoopSession(

@@ -8,6 +8,7 @@ import '../models/memory_region.dart';
 import '../runtime/ezcore_runtime.dart';
 import 'core_session_backend.dart';
 import 'emulation_service.dart';
+import 'stuck_game.dart';
 
 /// Controller ports the native runtime keeps live (`input_buttons[4]` in the
 /// C bridge). Ports outside this range are rejected before they reach it.
@@ -106,14 +107,22 @@ class EmulationWorker implements CoreSessionBackend {
     }
   }
 
-  Future<dynamic> _request(String command, [dynamic value]) async {
+  Future<dynamic> _request(
+    String command, [
+    dynamic value,
+    Duration limit = const Duration(seconds: 30),
+  ]) async {
     final port = _commands;
     if (port == null) throw StateError('Worker is closed');
     final reply = ReceivePort();
     try {
       port.send([command, value, reply.sendPort]);
       final result =
-          await reply.first.timeout(const Duration(seconds: 30)) as Map;
+          await reply.first.timeout(
+                limit,
+                onTimeout: () => throw const StuckGameException(),
+              )
+              as Map;
       if (result.containsKey('error')) {
         throw StateError(result['error'] as String);
       }
@@ -126,7 +135,7 @@ class EmulationWorker implements CoreSessionBackend {
   @override
   Future<Map<String, dynamic>?> frame({int count = 1}) async {
     if (count < 1 || count > 8) throw RangeError.range(count, 1, 8);
-    final value = await _request('frame', count);
+    final value = await _request('frame', count, const Duration(seconds: 10));
     return value == null ? null : Map<String, dynamic>.from(value as Map);
   }
 
@@ -236,7 +245,10 @@ class EmulationWorker implements CoreSessionBackend {
   @override
   Future<void> close() async {
     try {
-      if (_commands != null) await _request('close');
+      // A core that is still in its frame after this long will not come back.
+      if (_commands != null) {
+        await _request('close', null, const Duration(seconds: 5));
+      }
     } finally {
       _commands = null;
       _isolate?.kill(priority: Isolate.immediate);

@@ -957,6 +957,11 @@ static uint32_t poll_all_ports(void) {
 
 void retro_run(void) {
     frame_thread = current_thread();
+#if defined(EZCORE_SYNTH_STUCK)
+    /* A frame that never ends, as a damaged game can cause. */
+    static volatile bool stuck = true;
+    while (stuck) {}
+#endif
 #if defined(EZCORE_SYNTH_THROTTLE)
     /* Once per frame, like a core's own frame limiter: it asks how fast the
      * frontend wants it to run before deciding whether to wait. */

@@ -969,6 +969,20 @@ void ezcore_loop_stop(ezcore_loop *loop);
 Asks the thread to stop, joins it and frees the loop. Safe after the session's
 core has crashed only if the loop thread is still alive.
 
+#### `ezcore_loop_stop_within`
+
+```c
+bool ezcore_loop_stop_within(ezcore_loop *loop, uint32_t timeout_ms);
+```
+
+Like `ezcore_loop_stop`, for a caller that must not wait forever: a damaged
+game can keep a core inside one frame for good.
+
+**Returns:** `true` when the loop ended and was freed. `false` when the core did
+not finish its frame in time; its sound is muted, but its thread still uses the
+loop, the session and the core. Do not touch any of them again, and do not load
+that core a second time in the same process.
+
 #### `ezcore_loop_frame`
 
 ```c
