@@ -102,13 +102,15 @@ MACOS_APP_ENTITLEMENTS="$ROOT/macos/Runner/Release.entitlements"
 MACOS_CORE_HOST_ENTITLEMENTS="$ROOT/macos/Runner/CoreHost.entitlements"
 
 # Nested code gets a plain signature; only the app and the helper carry
-# entitlements. --timestamp needs Apple's network service and a real
-# identity, so the ad-hoc path (a bare "-" identity) skips it.
+# entitlements. The hardened runtime (and --timestamp, which needs Apple's
+# network service) is for a real identity: with an ad-hoc signature there is
+# no team for library validation to match, so it would refuse the app's own
+# cores, and an ad-hoc build cannot be notarised anyway.
 macos_sign() { # $1 = path, rest = extra codesign args
   local path="$1"; shift
   local id="${EZCORE_CODESIGN_IDENTITY:--}"
-  local args=(--force --options runtime)
-  [ "$id" = "-" ] || args+=(--timestamp)
+  local args=(--force)
+  [ "$id" = "-" ] || args+=(--options runtime --timestamp)
   gate codesign "${args[@]}" -s "$id" "$@" "$path"
 }
 

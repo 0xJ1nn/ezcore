@@ -91,11 +91,22 @@ void main() {
           .readAsStringSync(), contains('com.apple.security.network.server'));
     });
 
-    test('files are granted read-only, as the code needs', () {
-      expect(granted('com.apple.security.files.user-selected.read-only'), isTrue);
-      expect(granted('com.apple.security.files.user-selected.read-write'), isFalse,
-          reason: 'import only reads the picked files; a write grant needs a '
-              'feature that writes into a picked folder');
+    test('a recompiler core may write executable pages', () {
+      // Nine bundled cores run a dynarec on macOS; under the hardened
+      // runtime the JIT is refused without this grant.
+      expect(granted('com.apple.security.cs.allow-jit'), isTrue,
+          reason: 'dynarec cores need a JIT in the release build too');
+      expect(text, isNot(contains('disable-library-validation')),
+          reason: 'the cores are signed by us; validation must stay on');
+    });
+
+    test('files are granted read-write, as the code needs', () {
+      expect(granted('com.apple.security.files.user-selected.read-write'),
+          isTrue,
+          reason: 'exporting a cheat file writes into the picked location');
+      expect(
+          granted('com.apple.security.files.user-selected.read-only'), isFalse,
+          reason: 'read-only and read-write together is the old grant left in');
       expect(granted('com.apple.security.files.bookmarks.app-scope'), isTrue);
     });
   });
