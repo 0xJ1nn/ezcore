@@ -97,6 +97,25 @@ void main() {
     state.dispose();
   });
 
+  testWidgets('the back control has a 48 x 48 hit area', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final state = await stateWithFolder(tester);
+    await pumpHost(tester, state);
+
+    final rect = tester.getRect(find.byKey(const Key('import-back')));
+    expect(rect.width, greaterThanOrEqualTo(48));
+    expect(rect.height, greaterThanOrEqualTo(48));
+    // A tap at the edge of that area, outside the drawn circle, still works.
+    await tester.tapAt(rect.topLeft + const Offset(2, 2));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImportScreen), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    state.dispose();
+  });
+
   testWidgets('the back control answers the keyboard and the pad',
       (tester) async {
     tester.view.physicalSize = const Size(1440, 900);

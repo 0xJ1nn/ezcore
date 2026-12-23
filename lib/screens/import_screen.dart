@@ -1390,6 +1390,8 @@ class _BackButtonState extends State<_BackButton> {
 
   @override
   Widget build(BuildContext context) {
+    // The drawn circle keeps its design size; the target around it is the
+    // 48 x 48 minimum every input (finger, mouse, pad) needs to hit it.
     final size = widget.phone ? 40.0 : 44.0;
     return Semantics(
       button: true,
@@ -1410,19 +1412,26 @@ class _BackButtonState extends State<_BackButton> {
           child: GestureDetector(
             onTap: widget.onTap,
             behavior: HitTestBehavior.opaque,
-            child: AnimatedContainer(
-              duration: Tokens.fastDur,
-              curve: Tokens.ease,
-              width: size,
-              height: size,
-              decoration: Tokens.secondaryButton(
-                state: _hover ? OrbitButtonState.hover : OrbitButtonState.rest,
-                radius: Tokens.radiusPill,
-              ),
-              child: Icon(
-                Symbols.arrowBack,
-                size: size * 0.45,
-                color: Tokens.text,
+            child: SizedBox(
+              width: 48,
+              height: 48,
+              child: Center(
+                child: AnimatedContainer(
+                  duration: Tokens.fastDur,
+                  curve: Tokens.ease,
+                  width: size,
+                  height: size,
+                  decoration: Tokens.secondaryButton(
+                    state:
+                        _hover ? OrbitButtonState.hover : OrbitButtonState.rest,
+                    radius: Tokens.radiusPill,
+                  ),
+                  child: Icon(
+                    Symbols.arrowBack,
+                    size: size * 0.45,
+                    color: Tokens.text,
+                  ),
+                ),
               ),
             ),
           ),

@@ -7,6 +7,7 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- The Add games back control keeps its drawn circle but its hit area is now the 48 x 48 minimum, so a tap near its edge (finger, mouse or pad) still goes back. [ios, android, macos, linux, windows]
 - Add games Review and the stored library title both use the same clean name: what the library already has for a game wins, then the file name without its extension, underscores, region and revision tags, dump flags or version tags, and a cartridge's own header title only when the file name is no title at all (no letters, or just a code) because a header reads worse than a good file name. [ios, android, macos, linux, windows]
 - The Review summary's buttons are pressable again when the list is short: the panel and the list share a row instead of the panel hanging outside a fixed-height stack. [ios, android, macos, linux, windows]
 - Add games shows a back control on every step. It answers a mouse or a finger, a keyboard (focus it and press Enter) and a controller (d-pad to it, A), and during a scan it stops the scan instead of leaving. [ios, android, macos, linux, windows]
