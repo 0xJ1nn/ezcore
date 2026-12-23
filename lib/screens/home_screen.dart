@@ -1989,16 +1989,23 @@ class _RoundToolButton extends StatelessWidget {
           child: InkWell(
             onTap: onPressed,
             customBorder: const CircleBorder(),
-            child: Container(
-              width: 40,
-              height: 40,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: const Color(0x8C060A11),
-                border: Border.all(color: const Color(0x2BFFFFFF)),
+            // The drawn circle is 40; the touch area is the 48 px minimum.
+            child: SizedBox(
+              width: 48,
+              height: 48,
+              child: Center(
+                child: Container(
+                  width: 40,
+                  height: 40,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: const Color(0x8C060A11),
+                    border: Border.all(color: const Color(0x2BFFFFFF)),
+                  ),
+                  child: Icon(icon, size: 20, color: Tokens.text),
+                ),
               ),
-              child: Icon(icon, size: 20, color: Tokens.text),
             ),
           ),
         ),

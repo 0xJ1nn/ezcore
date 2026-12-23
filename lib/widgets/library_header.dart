@@ -329,21 +329,28 @@ class LibraryViewChip extends StatelessWidget {
           child: InkWell(
             onTap: onPressed,
             borderRadius: BorderRadius.circular(13),
-            child: Container(
-              constraints: const BoxConstraints(minWidth: 30),
-              height: 26,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: const Color(0x1ADDE6F4),
-                borderRadius: BorderRadius.circular(13),
-                border: Border.all(color: const Color(0x2BFFFFFF)),
-              ),
-              child: Text(
-                'V',
-                style: Tokens.glyphChip.copyWith(
-                  color: Tokens.text,
-                  fontSize: 11,
+            child: SizedBox(
+              // The chip is drawn 30×26; the touch area is the 48 px minimum.
+              width: 48,
+              height: 48,
+              child: Center(
+                child: Container(
+                  constraints: const BoxConstraints(minWidth: 30),
+                  height: 26,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: const Color(0x1ADDE6F4),
+                    borderRadius: BorderRadius.circular(13),
+                    border: Border.all(color: const Color(0x2BFFFFFF)),
+                  ),
+                  child: Text(
+                    'V',
+                    style: Tokens.glyphChip.copyWith(
+                      color: Tokens.text,
+                      fontSize: 11,
+                    ),
+                  ),
                 ),
               ),
             ),

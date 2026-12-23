@@ -125,25 +125,62 @@ class OrbitRail extends StatelessWidget {
         short ? 8 : 0,
         short ? 14 : 28,
       ),
-      child: Column(
-        children: [
-          for (final it in items) ...[
-            // The design separates Add games from the four destinations by
-            // an extra 18 px, so the route reads as an action, not a tab.
-            if (it.id == 'import' && !short)
-              const SizedBox(height: Tokens.railAddGap),
-            _RailButton(
-              item: it,
-              active: page == it.id,
-              short: short,
-              hideLabel: handheld,
-              height: short ? 52.0 : Tokens.railItemHeight,
-              onTap: () => it.id == 'import' ? onAddGames?.call() : onGo(it.id),
+      child: short
+          ? _shortColumn(context, items)
+          : Column(
+              children: [
+                for (final it in items) ...[
+                  if (it.id == 'import')
+                    const SizedBox(height: Tokens.railAddGap),
+                  _RailButton(
+                    item: it,
+                    active: page == it.id,
+                    short: false,
+                    hideLabel: handheld,
+                    height: Tokens.railItemHeight,
+                    onTap: () =>
+                        it.id == 'import' ? onAddGames?.call() : onGo(it.id),
+                  ),
+                  const SizedBox(height: Tokens.railItemGap),
+                ],
+              ],
             ),
-            SizedBox(height: short ? 4 : Tokens.railItemGap),
-          ],
-        ],
-      ),
+    );
+  }
+
+  /// The compact rail: icons only, each named for a screen reader.
+  ///
+  /// The design's sideways-phone rail is 72 px with no labels (frame 1b), and
+  /// a label under a 24 px icon in that width can only be cut ("Syste…"), so
+  /// it is not drawn at all. The buttons keep their full names in semantics,
+  /// and the whole rail scrolls if the window is too short for five of them.
+  Widget _shortColumn(BuildContext context, List<OrbitNavItem> items) {
+    return LayoutBuilder(
+      builder: (context, c) {
+        final list = <Widget>[];
+        for (final it in items) {
+          if (it.id == 'import') list.add(const SizedBox(height: 10));
+          list
+            ..add(
+              _RailButton(
+                item: it,
+                active: page == it.id,
+                short: true,
+                hideLabel: true,
+                height: 52,
+                onTap: () =>
+                    it.id == 'import' ? onAddGames?.call() : onGo(it.id),
+              ),
+            )
+            ..add(const SizedBox(height: 4));
+        }
+        return SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: c.maxHeight),
+            child: Column(children: list),
+          ),
+        );
+      },
     );
   }
 }
@@ -168,71 +205,90 @@ class _RailButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final foreground = active ? Colors.white : Tokens.muted;
     final radius = BorderRadius.circular(short ? 14 : 16);
+    // Taps go through a FocusableActionDetector so a pad's A also activates
+    // a rail stop, not just a pointer.
     return Semantics(
       button: true,
       selected: active,
       label: item.label,
-      child: AnimatedContainer(
-        duration: Tokens.fastDur,
-        // Set the measured width on this outer box so the 1.2 px focus border
-        // is drawn inside the 80 px item (the CSS sets `width:80px`). Short
-        // rails keep their compact intrinsic width.
-        width: short ? null : Tokens.railItemWidth,
-        decoration: BoxDecoration(
-          borderRadius: radius,
-          gradient: active
-              ? const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Color(0x40007BFF), Color(0x14007BFF)],
-                )
-              : null,
-          border: Border.all(
-            color: active ? const Color(0xB3007BFF) : Colors.transparent,
-            width: 1.2,
+      child: FocusableActionDetector(
+        mouseCursor: SystemMouseCursors.click,
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              onTap();
+              return null;
+            },
           ),
-          boxShadow: active
-              ? const [BoxShadow(color: Color(0x55007BFF), blurRadius: 18)]
-              : null,
-        ),
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            borderRadius: radius,
-            onTap: onTap,
-            child: Container(
-              width: double.infinity,
-              constraints: BoxConstraints(minHeight: height),
-              padding: EdgeInsets.symmetric(
-                vertical: short ? 2 : 10,
-                horizontal: 3,
+        },
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: AnimatedContainer(
+            duration: Tokens.fastDur,
+            // Set the measured width on this outer box so the 1.2 px focus border
+            // is drawn inside the 80 px item (the CSS sets `width:80px`). Short
+            // rails keep their compact intrinsic width.
+            width: short ? null : Tokens.railItemWidth,
+            decoration: BoxDecoration(
+              borderRadius: radius,
+              gradient: active
+                  ? const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0x40007BFF), Color(0x14007BFF)],
+                    )
+                  : null,
+              border: Border.all(
+                color: active ? const Color(0xB3007BFF) : Colors.transparent,
+                width: 1.2,
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    active ? item.filled : item.icon,
-                    size: short ? 24 : 26,
-                    color: foreground,
+              boxShadow: active
+                  ? const [BoxShadow(color: Color(0x55007BFF), blurRadius: 18)]
+                  : null,
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                borderRadius: radius,
+                onTap: onTap,
+                child: Container(
+                  width: double.infinity,
+                  constraints: BoxConstraints(minHeight: height),
+                  padding: EdgeInsets.symmetric(
+                    vertical: short ? 2 : 10,
+                    horizontal: 3,
                   ),
-                  if (!hideLabel) ...[
-                    SizedBox(height: short ? 2 : 7),
-                    ExcludeSemantics(
-                      child: Text(
-                        item.label,
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.ellipsis,
-                        style: Tokens.body(
-                          size: short ? 10 : 12.5,
-                          weight: FontWeight.w600,
-                          color: foreground,
-                        ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        active ? item.filled : item.icon,
+                        size: short ? 24 : 26,
+                        color: foreground,
                       ),
-                    ),
-                  ],
-                ],
+                      // A short rail is icons only: its 72 px cannot hold a whole
+                      // word, and a cut label is worse than none (frame 1b).
+                      if (!hideLabel) ...[
+                        SizedBox(height: short ? 2 : 7),
+                        ExcludeSemantics(
+                          child: Text(
+                            item.label,
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                            style: Tokens.body(
+                              size: short ? 10 : 12.5,
+                              weight: FontWeight.w600,
+                              color: foreground,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -856,13 +912,22 @@ class _BottomNavButton extends StatelessWidget {
               color: active ? Tokens.accent : Tokens.muted,
             ),
             const SizedBox(height: 5),
-            Text(
-              label,
-              style: Tokens.body(
-                size: 12,
-                weight: FontWeight.w600,
-                height: 1,
-                color: active ? Tokens.text : Tokens.muted,
+            // The bar is 64 px; at a large text size the label is the part
+            // that has to give, so it scales down to fit instead of
+            // overflowing, and it never goes below 12 px.
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  style: Tokens.body(
+                    size: 12,
+                    weight: FontWeight.w600,
+                    height: 1,
+                    color: active ? Tokens.text : Tokens.muted,
+                  ),
+                ),
               ),
             ),
           ],
