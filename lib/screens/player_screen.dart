@@ -1035,8 +1035,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       // controls, at 70% of the height so the picture stays above the HUD.
       final pinned = showControls || _menuOpen;
       final top = size.height * 0.0664;
-      if (showControls && !_isBuiltin(layout)) {
-        return _mainPlacement(size, layout, frameWidth, frameHeight, family);
+      if (showControls && !_placesItself(layout, family)) {
+        return _drawnPlacement(size, layout, frameWidth, frameHeight, family);
       }
       final lowest = showControls
           ? _controlsBand(layout, size).top
@@ -1046,7 +1046,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         math.max(0.0, lowest - top - 2.0) / frameHeight,
       );
       if (showControls) {
-        final free = _mainPlacement(
+        final free = _drawnPlacement(
           size,
           layout,
           frameWidth,
@@ -1076,28 +1076,28 @@ class _PlayerScreenState extends State<PlayerScreen>
         ),
       );
     }
-    // Controls on: the picture goes where main puts it, and the touch layer
+    // Controls on: the picture goes where the board puts it, and the touch layer
     // may lie over it. That is the player's own choice when they moved the
     // controls (the layout editor) or when the core ships its own board (a
     // package layout): the automatic placement is tuned to the built-in
     // boards, and a board it was not drawn for can leave no room at all.
-    final auto = _isBuiltin(layout);
+    final auto = _placesItself(layout, family);
     if (showControls && !auto) {
-      return _mainPlacement(size, layout, frameWidth, frameHeight, family);
+      return _drawnPlacement(size, layout, frameWidth, frameHeight, family);
     }
     // Built-in boards, controls on: the picture takes the free middle of
     // them, never a rectangle a control sits on. The design's whole-number
     // scale is kept whenever it fits; otherwise the picture gives way by a
     // smaller scale before a control ever overlaps it. The safety net: if
-    // that would make the picture under 60% of main's size, main's
-    // placement is used instead.
+    // that would make the picture under 60% of the size the board gives it,
+    // the board's own placement is used instead.
     if (showControls) {
       final band = _sideGutters(layout, size);
       final room = math.max(0.0, band.right - band.left);
       final tall = math.max(0.0, band.bottom);
       final fit = math.min(room / frameWidth, tall / frameHeight);
       final scale = _pictureScale(fit);
-      final free = _mainPlacement(
+      final free = _drawnPlacement(
         size,
         layout,
         frameWidth,
@@ -1135,26 +1135,29 @@ class _PlayerScreenState extends State<PlayerScreen>
     return (box: box, screen: specFor(box));
   }
 
-  /// True when [layout] is one of the app's own boards, untouched: the
-  /// automatic placement is drawn for those. A board the player saved or a
-  /// core package supplied is theirs.
-  bool _isBuiltin(ControlLayout layout) {
-    final game = widget.state.games.firstWhere((g) => g.id == widget.gameId);
+  /// Whether the app places the controls and the picture itself. It does for
+  /// its own boards, and on a phone for a core's board too, whose controls
+  /// are moved onto the phone board there. A board the player saved, or one a
+  /// core ships for a larger window, is used exactly as it is drawn.
+  bool _placesItself(ControlLayout layout, OrbitLayout family) {
     if (_layouts.custom(layout.id) != null) return false;
-    return _layouts
-            .defaultFor(
-              game.system,
-              portrait: layout.orientation == LayoutOrientation.portrait,
-              coreId: game.coreId,
-            )
-            .id ==
-        layout.id;
+    if (Layout.isPhone(family)) return true;
+    final game = widget.state.games
+        .where((g) => g.id == widget.gameId)
+        .firstOrNull;
+    if (game == null) return true;
+    return widget.state.packageLayouts.layoutFor(
+          game.coreId,
+          game.system,
+          portrait: layout.orientation == LayoutOrientation.portrait,
+        ) ==
+        null;
   }
 
-  /// Main's placement, for a board the automatic one is not drawn for: the
+  /// The placement a board brings along, used where the automatic one is not: the
   /// layout's own screen rectangle on larger windows, the largest centred fit
   /// on phones. A control may lie over it: the board is the player's.
-  ({Rect box, ScreenSpec screen}) _mainPlacement(
+  ({Rect box, ScreenSpec screen}) _drawnPlacement(
     Size size,
     ControlLayout layout,
     int frameWidth,
@@ -1268,7 +1271,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       portrait: portrait,
       coreId: game.coreId,
     );
-    final controlsLayout = _layouts.custom(layout.id) == null
+    final controlsLayout = _placesItself(layout, family)
         ? phoneControls(layout, portrait: family == OrbitLayout.phonePortrait)
         : layout;
     final showControls =

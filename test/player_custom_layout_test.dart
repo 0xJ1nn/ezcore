@@ -5,7 +5,7 @@
 // The automatic placement (the picture in the middle of the controls) is
 // tuned to the built-in boards. A player who moved their controls, or a core
 // that ships its own board, chose that arrangement: the picture then keeps
-// main's placement (the layout's own screen rectangle on a larger window, the
+// the board's own placement (the layout's own screen rectangle on a larger window, the
 // largest centred fit on a phone) and a control may lie over it.
 //
 // The safety net for every layout: the picture is never smaller than 60% of
@@ -160,9 +160,9 @@ void main() {
             greaterThanOrEqualTo(hidden.width * 0.6),
             reason: 'the picture shrank to $shown from $hidden',
           );
-          // Main's placement: the layout's own screen rectangle where the
+          // The board's own placement: the layout's own screen rectangle where the
           // window is large enough, the centred integer fit on a phone.
-          final large = size.value.width >= Tokens.bpDesktop;
+          final large = size.value.shortestSide >= 600;
           if (large) {
             final expected = mine.screen.rect.resolve(
               size.value.width,
@@ -197,7 +197,7 @@ void main() {
       );
       final layouts = Directory('${core.path}/layouts')
         ..createSync(recursive: true);
-      final board = _layout('wide picture', [
+      final board = _layout('wide_picture', [
         _c('a', 'a', 0.85, 0.6),
         _c('dpad', null, 0.05, 0.6),
       ], screen: const NormRect(0.25, 0.2, 0.5, 0.5));
@@ -207,15 +207,47 @@ void main() {
       final state = _state();
       state.coreRootPath = dir.path;
       state.packageLayouts.invalidate();
+      // An invalid board is skipped without a word: make sure this one is not.
+      expect(
+        state.packageLayouts
+            .layoutFor('advancebit', 'gba', portrait: false)
+            ?.id,
+        'wide_picture',
+      );
       final (shown, hidden) = await _pictures(tester, state);
-      // Main's placement: the board's screen rectangle on a larger window,
+      // The board's own placement: the board's screen rectangle on a larger window,
       // the centred largest fit on a phone (and the same size either way).
-      final expected = size.value.width >= Tokens.bpDesktop
+      final expected = size.value.shortestSide >= 600
           ? board.screen.rect.resolve(size.value.width, size.value.height)
           : hidden;
-      expect(shown.left, closeTo(expected.left, 8));
-      expect(shown.top, closeTo(expected.top, 8));
+      final slack = size.value.shortestSide >= 600 ? 1 : 8;
+      expect(shown.left, closeTo(expected.left, slack));
+      expect(shown.top, closeTo(expected.top, slack));
       expect(shown.width, greaterThanOrEqualTo(hidden.width * 0.6));
+      if (size.value.shortestSide >= 600) {
+        // The core's controls stay where the core drew them.
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: Tokens.theme(),
+            home: PlayerScreen(
+              gameId: 'starfall',
+              state: state,
+              preview: PlayerPreview(
+                frame: await _frame(tester),
+                touchControls: true,
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+        final overlay = tester.widget<ControlOverlay>(
+          find.byType(ControlOverlay),
+        );
+        final a = overlay.layout.controls.firstWhere((c) => c.id == 'a');
+        expect(a.rect.x, closeTo(0.85, 0.001));
+        expect(a.rect.y, closeTo(0.6, 0.001));
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
     });
   }
 
