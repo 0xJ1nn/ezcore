@@ -60,55 +60,55 @@ class InputMode extends ChangeNotifier {
   /// The glyph vocabulary for the last input event. Pointer and keyboard
   /// both use the keyboard labels; a pad uses its family's glyphs.
   OrbitGlyphSet get glyphSet => switch (_lastSource) {
-        OrbitInputSource.pad => switch (_padFamily) {
-            OrbitPadFamily.xbox => OrbitGlyphSet.xbox,
-            OrbitPadFamily.playstation => OrbitGlyphSet.playstation,
-            OrbitPadFamily.nintendo => OrbitGlyphSet.nintendo,
-          },
-        OrbitInputSource.keyboard || OrbitInputSource.pointer =>
-          OrbitGlyphSet.keyboard,
-      };
+    OrbitInputSource.pad => switch (_padFamily) {
+      OrbitPadFamily.xbox => OrbitGlyphSet.xbox,
+      OrbitPadFamily.playstation => OrbitGlyphSet.playstation,
+      OrbitPadFamily.nintendo => OrbitGlyphSet.nintendo,
+    },
+    OrbitInputSource.keyboard ||
+    OrbitInputSource.pointer => OrbitGlyphSet.keyboard,
+  };
 
   /// The glyph for [action] in the current set (§4.3). Nintendo confirms with
   /// the east button (A), matching Nintendo's own convention.
   String glyph(OrbitAction action) => switch (glyphSet) {
-        OrbitGlyphSet.keyboard => switch (action) {
-            OrbitAction.select => 'Enter',
-            OrbitAction.back => 'Esc',
-            OrbitAction.options => 'Q',
-            OrbitAction.details => 'E',
-            OrbitAction.pause => 'P',
-            OrbitAction.switchSystem => '[ ]',
-            OrbitAction.changeLook => 'V',
-          },
-        OrbitGlyphSet.xbox => switch (action) {
-            OrbitAction.select => 'A',
-            OrbitAction.back => 'B',
-            OrbitAction.options => 'X',
-            OrbitAction.details => 'Y',
-            OrbitAction.pause => '≡',
-            OrbitAction.switchSystem => 'LB RB',
-            OrbitAction.changeLook => '⧉',
-          },
-        OrbitGlyphSet.playstation => switch (action) {
-            OrbitAction.select => '✕',
-            OrbitAction.back => '○',
-            OrbitAction.options => '□',
-            OrbitAction.details => '△',
-            OrbitAction.pause => 'OPT',
-            OrbitAction.switchSystem => 'L1 R1',
-            OrbitAction.changeLook => 'CREATE',
-          },
-        OrbitGlyphSet.nintendo => switch (action) {
-            OrbitAction.select => 'A',
-            OrbitAction.back => 'B',
-            OrbitAction.options => 'Y',
-            OrbitAction.details => 'X',
-            OrbitAction.pause => '+',
-            OrbitAction.switchSystem => 'L R',
-            OrbitAction.changeLook => '−',
-          },
-      };
+    OrbitGlyphSet.keyboard => switch (action) {
+      OrbitAction.select => 'Enter',
+      OrbitAction.back => 'Esc',
+      OrbitAction.options => 'Q',
+      OrbitAction.details => 'E',
+      OrbitAction.pause => 'P',
+      OrbitAction.switchSystem => '[ ]',
+      OrbitAction.changeLook => 'V',
+    },
+    OrbitGlyphSet.xbox => switch (action) {
+      OrbitAction.select => 'A',
+      OrbitAction.back => 'B',
+      OrbitAction.options => 'X',
+      OrbitAction.details => 'Y',
+      OrbitAction.pause => '≡',
+      OrbitAction.switchSystem => 'LB RB',
+      OrbitAction.changeLook => '⧉',
+    },
+    OrbitGlyphSet.playstation => switch (action) {
+      OrbitAction.select => '✕',
+      OrbitAction.back => '○',
+      OrbitAction.options => '□',
+      OrbitAction.details => '△',
+      OrbitAction.pause => 'OPT',
+      OrbitAction.switchSystem => 'L1 R1',
+      OrbitAction.changeLook => 'CREATE',
+    },
+    OrbitGlyphSet.nintendo => switch (action) {
+      OrbitAction.select => 'A',
+      OrbitAction.back => 'B',
+      OrbitAction.options => 'Y',
+      OrbitAction.details => 'X',
+      OrbitAction.pause => '+',
+      OrbitAction.switchSystem => 'L R',
+      OrbitAction.changeLook => '−',
+    },
+  };
 
   /// Best-effort family detection from the platform's pad name. Anything
   /// unrecognised is Xbox, the neutral face-button vocabulary.
@@ -206,9 +206,13 @@ class InputMode extends ChangeNotifier {
     final landscape = orientation == Orientation.landscape;
     if (!landscape) return LayoutModifier.none;
 
-    // A very wide window is a 10-foot screen even before a pad is seen:
-    // the extra room exists for a sofa, not for a desk.
-    if (size.width / size.height >= 2.1) return LayoutModifier.ultrawide;
+    // A very wide *desktop* window is a 10-foot screen even before a pad is
+    // seen: the extra room exists for a sofa, not for a desk. A phone held
+    // sideways is also wide, but it is still a phone: its 72 px rail and
+    // compact header belong to the phone family, not to the ultrawide one.
+    if (size.width >= Tokens.bpDesktop && size.width / size.height >= 2.1) {
+      return LayoutModifier.ultrawide;
+    }
 
     final desktop =
         size.width >= Tokens.bpDesktop && size.height >= Tokens.bpShortHeight;
