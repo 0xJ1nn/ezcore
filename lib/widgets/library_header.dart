@@ -252,6 +252,37 @@ class _LookButton extends StatelessWidget {
         height: null,
       ),
     );
+    // The drawn item keeps its measured size; the area around it is the
+    // 48 px minimum every target needs.
+    final item = AnimatedContainer(
+      duration: Tokens.fastDur,
+      curve: Tokens.ease,
+      height: height,
+      constraints: const BoxConstraints(minWidth: 42),
+      padding: EdgeInsets.symmetric(horizontal: active && !iconOnly ? 14 : 0),
+      decoration: BoxDecoration(
+        color: active ? const Color(0x38007BFF) : Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: active ? const Color(0x8C007BFF) : Colors.transparent,
+        ),
+        boxShadow: active
+            ? const [BoxShadow(color: Color(0x38007BFF), blurRadius: 12)]
+            : null,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(
+            look.icon,
+            size: 21,
+            color: active ? Colors.white : Tokens.muted,
+          ),
+          if (active && !iconOnly) ...[const SizedBox(width: 8), label],
+        ],
+      ),
+    );
     return Semantics(
       button: true,
       selected: active,
@@ -263,37 +294,70 @@ class _LookButton extends StatelessWidget {
           child: InkWell(
             onTap: onTap,
             borderRadius: BorderRadius.circular(12),
-            child: AnimatedContainer(
-              duration: Tokens.fastDur,
-              curve: Tokens.ease,
-              height: height,
-              constraints: const BoxConstraints(minWidth: 42),
-              padding: EdgeInsets.symmetric(
-                horizontal: active && !iconOnly ? 14 : 0,
-              ),
-              decoration: BoxDecoration(
-                color: active ? const Color(0x38007BFF) : Colors.transparent,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: active ? const Color(0x8C007BFF) : Colors.transparent,
-                ),
-                boxShadow: active
-                    ? const [
-                        BoxShadow(color: Color(0x38007BFF), blurRadius: 12),
-                      ]
-                    : null,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    look.icon,
-                    size: 21,
-                    color: active ? Colors.white : Tokens.muted,
+            child: ConstrainedBox(
+              // The switch pill is only as tall as its item; the touch area
+              // inside is a full 48 px tall.
+              constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+              child: Center(widthFactor: 1, child: item),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The phone's look pill (design 4a): the current look's icon and name in one
+/// pill, which opens the look picker. It replaces the keyboard "V" chip on a
+/// touch screen, where no key exists to press.
+class LookPill extends StatelessWidget {
+  const LookPill({super.key, required this.value, required this.onPressed});
+
+  final LibraryLook value;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Change look',
+      child: Semantics(
+        button: true,
+        label: 'Look: ${value.label}',
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onPressed,
+            borderRadius: BorderRadius.circular(20),
+            // Drawn as a 34 px pill inside the 48 px touch minimum.
+            child: SizedBox(
+              height: 48,
+              child: Center(
+                child: Container(
+                  height: 34,
+                  padding: const EdgeInsets.fromLTRB(10, 0, 12, 0),
+                  decoration: BoxDecoration(
+                    color: const Color(0x1ADDE6F4),
+                    borderRadius: BorderRadius.circular(17),
+                    border: Border.all(color: const Color(0x2BFFFFFF)),
                   ),
-                  if (active && !iconOnly) ...[const SizedBox(width: 8), label],
-                ],
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(value.icon, size: 18, color: Tokens.text),
+                      const SizedBox(width: 6),
+                      Text(
+                        value.label,
+                        maxLines: 1,
+                        style: Tokens.body(
+                          size: 13,
+                          weight: FontWeight.w600,
+                          color: Tokens.text,
+                          height: null,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),

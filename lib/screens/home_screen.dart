@@ -864,6 +864,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final handheld = Layout.isHandheld(modifier);
     final ultrawide = Layout.isUltrawide(modifier);
     final padFirst = tv || handheld;
+    final keyboard = InputMode.shared.lastSource == OrbitInputSource.keyboard;
     final phone =
         shape == _LibraryShape.phonePortrait ||
         shape == _LibraryShape.phoneLandscape;
@@ -895,6 +896,14 @@ class _HomeScreenState extends State<HomeScreen> {
         (_look == LibraryLook.grid || _look == LibraryLook.list);
     // A 10-foot, ultrawide or handheld window has no mouse to discover tools
     // with: the header stays at the title and count the device frames show.
+    // A sideways phone and a tablet keep one compact row of them (search and
+    // the look), because a thumb or a pointer is what uses those families.
+    final compactTools =
+        !padFirst &&
+        !ultrawide &&
+        (shape == _LibraryShape.phoneLandscape ||
+            shape == _LibraryShape.tablet ||
+            shape == _LibraryShape.tabletPortrait);
     final showChips =
         !mini &&
         !phoneFullScreen &&
@@ -907,7 +916,8 @@ class _HomeScreenState extends State<HomeScreen> {
         !padFirst &&
         !ultrawide &&
         (shape == _LibraryShape.desktop ||
-            shape == _LibraryShape.phonePortrait);
+            shape == _LibraryShape.phonePortrait ||
+            compactTools);
     final dockMode = tv
         ? GameDockMode.full
         : handheld || ultrawide
@@ -975,15 +985,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   }
                 }),
               ),
-              if (!phone) ...[
-                const SizedBox(width: 8),
-                LibraryLookSwitch(
-                  value: _look,
-                  onChanged: _setLook,
-                  height: 40,
-                  iconOnly: true,
-                ),
-              ],
+              // One look button on every compact family: a pill naming the
+              // current look, which opens the picker (design 4a). The five-way
+              // segmented switch is the desktop reference's control.
+              const SizedBox(width: 8),
+              LookPill(value: _look, onPressed: _openViewMenu),
               const SizedBox(width: 8),
               LibraryViewChip(
                 key: _viewChipKey,
@@ -998,26 +1004,54 @@ class _HomeScreenState extends State<HomeScreen> {
       children: [
         Padding(
           padding: EdgeInsets.fromLTRB(pad, top, pad, 0),
-          child: Row(
-            crossAxisAlignment: desktop
-                ? CrossAxisAlignment.start
-                : CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                // The phone look picker holds only the five looks (Devices
-                // 4b); sorting stays in the header through a long press on
-                // the title, so the header itself matches the design.
-                child: GestureDetector(
-                  onLongPress: phone ? _showSortMenu : null,
-                  child: title,
-                ),
-              ),
-              SizedBox(width: phone ? 6 : 16),
-              if (desktop)
-                Padding(padding: const EdgeInsets.only(top: 4), child: tools)
-              else
-                tools,
-            ],
+          child: LayoutBuilder(
+            builder: (context, row) {
+              // A narrow phone cannot fit the title and three controls on one
+              // line: the title keeps the row and the tools take the next one
+              // instead of squeezing the title into "L…". The width a title
+              // needs grows with the text scale.
+              final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+              final narrow = !desktop && row.maxWidth < 300 * scale;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    crossAxisAlignment: desktop
+                        ? CrossAxisAlignment.start
+                        : CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        // The phone look picker holds only the five looks
+                        // (Devices 4b); sorting stays in the header through a
+                        // long press on the title, so the header itself
+                        // matches the design.
+                        child: GestureDetector(
+                          onLongPress: phone ? _showSortMenu : null,
+                          child: title,
+                        ),
+                      ),
+                      SizedBox(width: phone ? 6 : 16),
+                      if (!narrow)
+                        if (desktop)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: tools,
+                          )
+                        else
+                          tools,
+                    ],
+                  ),
+                  if (narrow && showTools)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: tools,
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
         ),
         if (!desktop && _phoneSearchOpen) ...[
@@ -1077,8 +1111,16 @@ class _HomeScreenState extends State<HomeScreen> {
                   !phoneFullScreen &&
                   shape != _LibraryShape.tablet &&
                   shape != _LibraryShape.tabletPortrait,
-              glyphConfirm: padFirst ? 'A' : 'Enter',
-              glyphDetails: padFirst ? 'Y' : 'E',
+              glyphConfirm: padFirst
+                  ? 'A'
+                  : keyboard
+                  ? 'Enter'
+                  : null,
+              glyphDetails: padFirst
+                  ? 'Y'
+                  : keyboard
+                  ? 'E'
+                  : null,
               onResume: () => _play(selected),
               onDetails: () => _openDetail(selected),
               onFavorite: () => state.toggleFavorite(selected.id),
@@ -1131,9 +1173,10 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _openViewMenu() async {
     final size = MediaQuery.sizeOf(context);
     final layout = Layout.ofSize(size, MediaQuery.orientationOf(context));
-    if (layout == OrbitLayout.phonePortrait) {
-      // The picker holds only the five looks (Devices 4b). Sorting stays in
-      // the header's view control: a long press on the V chip opens it.
+    // On a phone (either way up) the looks open as the picker sheet with a
+    // miniature of each one (Devices 4a/4b); everywhere else a menu keeps the
+    // looks and the sorts together so every action stays reachable.
+    if (Layout.isPhone(layout)) {
       final look = await showLookPickerSheet(context, value: _look);
       if (!mounted || look == null) return;
       _setLook(look);
@@ -1394,8 +1437,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 : const Size(270, 360);
           case _LibraryShape.phonePortrait:
             // Frame 1a: one wide featured cover with two neighbours peeking.
+            // The cover fits both the width and the height left above the
+            // dock, including its reflection (a 320x568 phone has little).
             final w = (c.maxWidth * 0.565).clamp(150.0, 250.0);
-            size = Size(w, w / 0.86);
+            final h = w / 0.86;
+            final room = c.maxHeight / 1.11;
+            final fit = room < h ? room : h;
+            size = Size(fit * 0.86, fit);
           case _LibraryShape.phoneLandscape:
             // Frame 1b: a short shelf, about 157×183 on an 844×390 window.
             final h = (c.maxHeight * 0.86).clamp(150.0, 184.0);
