@@ -16,6 +16,9 @@ import 'package:ezcore/state/input_mode.dart';
 import 'package:ezcore/theme/tokens.dart';
 import 'package:ezcore/widgets/orbit_widgets.dart';
 import 'package:ezcore/widgets/collection_view.dart';
+import 'package:ezcore/widgets/library_looks/grid_look.dart';
+import 'package:ezcore/widgets/library_looks/library_cover.dart';
+
 import 'package:ezcore/widgets/empty_library.dart';
 import 'package:ezcore/widgets/game_dock.dart';
 import 'package:ezcore/widgets/library_header.dart';
@@ -433,30 +436,30 @@ void main() {
 
   testWidgets('Resume shows the game played last, on any core', (tester) async {
     await pumpShell(tester, const Size(1280, 720));
-    expect(find.text('RESUME'), findsOneWidget);
+    // The dock itself is the resume affordance now (the separate Resume card
+    // was folded into the look); its title is the game played last.
+    expect(find.text('Deep Orbit'), findsWidgets);
     expect(
       find.descendant(of: find.byType(GameDock), matching: find.text('Resume')),
       findsOneWidget,
     );
     // g1 (Deep Orbit, GameCube) was played after g2.
-    final card = find
-        .ancestor(of: find.text('RESUME'), matching: find.byType(Container))
-        .first;
+    final dock = find.byType(GameDock);
     expect(
-      find.descendant(of: card, matching: find.text('Deep Orbit')),
+      find.descendant(of: dock, matching: find.textContaining('Deep Orbit')),
       findsWidgets,
     );
   });
 
-  testWidgets('Continue lists the other recently played games', (tester) async {
+  testWidgets('the shelf browses the other recently played games', (
+    tester,
+  ) async {
     await pumpShell(tester, const Size(1280, 720));
-    expect(find.text('Continue playing'), findsOneWidget);
-    // Never-played games are not "continue" material.
-    final continueRow = find.ancestor(
-      of: find.text('Meadow Isles').first,
-      matching: find.byType(ListView),
-    );
-    expect(continueRow, findsWidgets);
+    await tester.pump(const Duration(milliseconds: 400));
+    // The Grid look lists every game in the collection, played or not, so
+    // the recently played ones are there beside the rest.
+    expect(find.byType(GridLook), findsOneWidget);
+    expect(find.byType(LibraryCover), findsNWidgets(games.length));
   });
 
   testWidgets('no Resume or Continue before anything is played', (

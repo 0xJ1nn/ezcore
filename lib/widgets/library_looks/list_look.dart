@@ -23,12 +23,18 @@ class ListLook extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // The wide list needs about 900 px for its column grid; a narrower window
-    // (a sideways phone, a tiny desktop window) gets the phone list, whose
-    // two lines fit a thumb width.
+    // The wide list needs about 1000 px for its column grid (the fixed
+    // columns, their gaps and the pads already take 878); a narrower window
+    // (a sideways phone, a tablet, a tiny desktop window) gets the phone
+    // list, whose two lines fit a thumb width.
     return LayoutBuilder(
       builder: (context, c) {
-        if (compact || c.maxWidth < 900) return _PhoneList(actions: actions);
+        // The column grid also needs a readable text size: at 2x, the fixed
+        // columns cannot hold their labels at any window width.
+        final readable = MediaQuery.textScalerOf(context).scale(14) <= 18.2;
+        if (compact || c.maxWidth < 1000 || !readable) {
+          return _PhoneList(actions: actions);
+        }
         // The measured list puts its column header at y=232, 18 px above where
         // the shared content band would otherwise start it.
         return Transform.translate(

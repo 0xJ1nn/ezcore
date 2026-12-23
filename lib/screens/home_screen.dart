@@ -1067,12 +1067,10 @@ class _HomeScreenState extends State<HomeScreen> {
                         // long press on the title, so the header itself
                         // matches the design.
                         child: GestureDetector(
-                          // Sort lives in the look menu; where no look button is
-                          // drawn (a desktop before any key press), the long
-                          // press on the title is its way in.
-                          onLongPress: _viewChipKey.currentContext != null
-                              ? _showSortMenu
-                              : null,
+                          // Sort lives in the look menu, opened by a long press
+                          // on the title; the menu is anchored on the view
+                          // control, or on the title itself when none is drawn.
+                          onLongPress: _showSortMenu,
                           // On the tightest phone the title shares one row
                           // with three 48 px tools: it stops growing before
                           // it would push them off (never below 12 px).
@@ -1323,7 +1321,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _showSortMenu() async {
-    final box = _viewChipKey.currentContext?.findRenderObject() as RenderBox?;
+    final box =
+        (_viewChipKey.currentContext ?? context).findRenderObject()
+            as RenderBox?;
     final overlay =
         Overlay.of(context).context.findRenderObject() as RenderBox?;
     if (box == null || overlay == null) return;
