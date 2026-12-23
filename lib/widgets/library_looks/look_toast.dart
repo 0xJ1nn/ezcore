@@ -85,6 +85,8 @@ class _LookToastState extends State<_LookToast>
             height: 38,
             padding: const EdgeInsets.only(left: 14, right: 18),
             decoration: BoxDecoration(
+              // Opaque enough that the 13.5 px label keeps 4.5:1 over any
+              // content behind it (it sat at 2.9:1 on a cover).
               color: const Color(0xF20E1A24),
               borderRadius: BorderRadius.circular(19),
               border: Border.all(color: const Color(0xFF24384A)),

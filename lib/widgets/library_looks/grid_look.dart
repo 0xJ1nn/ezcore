@@ -67,7 +67,9 @@ class GridLook extends StatelessWidget {
                 favorite: game.favorite,
                 badgeText: badge,
                 badgeColor: lookBadgeColor(badge),
-                width: coverWidth + (actions.selected(game) ? 10 : 0),
+                // The selected ring is drawn inside the same box: widening
+                // the cover for it would break its 132:176 shape.
+                width: coverWidth,
                 height: height,
                 radius: Tokens.radiusCover,
                 selected: actions.selected(game),
