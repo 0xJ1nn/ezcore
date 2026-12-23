@@ -13,9 +13,6 @@ import 'package:ezcore/state/app_state.dart';
 import 'package:ezcore/state/input_mode.dart';
 import 'package:ezcore/theme/accessibility.dart';
 import 'package:ezcore/theme/tokens.dart';
-import 'package:ezcore/widgets/collection_view.dart';
-import 'package:ezcore/widgets/library_header.dart';
-import 'package:ezcore/widgets/search_overlay.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
