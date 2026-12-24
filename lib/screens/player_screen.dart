@@ -550,7 +550,6 @@ class _PlayerScreenState extends State<PlayerScreen>
       if (slot != null && mounted && !leaving) {
         await _action(
           () => player.restore(widget.state.saves, game.id, slot),
-          'Loaded $slot',
         );
       }
       if (mounted) {

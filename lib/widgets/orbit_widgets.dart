@@ -8,22 +8,24 @@ import '../services/system_labels.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
 import 'orbit_cover.dart';
+import 'orbit_toast.dart';
 import 'space_backdrop.dart';
 
 /// Shared Orbit console chrome — final-01.
 /// Topbar, nav rail/dock, ambient, docks, buttons, strips, toggles, toasts.
 
-void orbitToast(BuildContext context, String text) {
-  ScaffoldMessenger.of(context).clearSnackBars();
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(
-      content: Text(text, style: Tokens.body(size: 12, color: Colors.white)),
-      duration: const Duration(seconds: 3),
-      behavior: SnackBarBehavior.floating,
-      margin: const EdgeInsets.only(bottom: 80, left: 24, right: 24),
-    ),
+void orbitToast(BuildContext context, String text, {bool aboveDock = false}) {
+  _toast?.dismiss();
+  _toast = showOrbitToast(
+    context,
+    message: text,
+    duration: const Duration(seconds: 3),
+    aboveDock: aboveDock,
   );
 }
+
+/// The message on screen; a new one replaces it.
+OrbitToastHandle? _toast;
 
 /// Background for the shell. See `SpaceBackdrop` for the scene itself.
 ///

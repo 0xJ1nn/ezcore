@@ -10,6 +10,7 @@ import '../services/gamepad.dart';
 import '../state/app_state.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
+import '../widgets/disc_path.dart';
 import '../widgets/tv_text.dart';
 import '../widgets/collection_view.dart' show libraryViewKey;
 import '../widgets/library_header.dart' show LibraryLook;
@@ -723,13 +724,12 @@ class _FirstRunBackdrop extends CustomPainter {
         ..color = Tokens.planetRim.withValues(alpha: 0.10)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
     );
-    canvas.drawCircle(centre, radius, Paint()..color = Tokens.planetBody);
+    final body = discPath(centre, radius);
+    canvas.drawPath(body, Paint()..color = Tokens.planetBody);
 
     // The lit band just under the limb stays inside the body.
     canvas.save();
-    canvas.clipPath(
-      Path()..addOval(Rect.fromCircle(center: centre, radius: radius)),
-    );
+    canvas.clipPath(body);
     canvas.drawPath(
       arc,
       Paint()

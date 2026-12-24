@@ -52,8 +52,9 @@ class OrbitToast extends StatelessWidget {
       child: Material(
         type: MaterialType.transparency,
         child: Container(
-          height: height,
-          padding: EdgeInsets.only(left: 18, right: _hasUndo ? 10 : 18),
+          // A long message, such as an error, takes more lines.
+          constraints: const BoxConstraints(minHeight: height, maxWidth: 560),
+          padding: EdgeInsets.fromLTRB(18, 6, _hasUndo ? 10 : 18, 6),
           decoration: BoxDecoration(
             color: Tokens.toastBg,
             borderRadius: BorderRadius.circular(radius),
@@ -79,7 +80,7 @@ class OrbitToast extends StatelessWidget {
               Flexible(
                 child: Text(
                   message,
-                  maxLines: 1,
+                  maxLines: 4,
                   overflow: TextOverflow.ellipsis,
                   style: Tokens.body(
                     size: 15,
@@ -229,6 +230,8 @@ OrbitToastHandle showOrbitToast(
 }) {
   final overlay = Overlay.of(context, rootOverlay: true);
   final key = GlobalKey<_OrbitToastLayerState>();
+  // Measured now: the page that asks may close before the toast is drawn.
+  final clearance = bottom ?? toastClearance(context, aboveDock: aboveDock);
   late final OverlayEntry entry;
   entry = OverlayEntry(
     builder: (_) => _OrbitToastLayer(
@@ -239,7 +242,7 @@ OrbitToastHandle showOrbitToast(
       onUndo: onUndo,
       undoLabel: undoLabel,
       undoGlyph: undoGlyph,
-      bottom: bottom ?? toastClearance(context, aboveDock: aboveDock),
+      bottom: clearance,
       duration:
           duration ??
           (onUndo == null
@@ -345,8 +348,8 @@ class _OrbitToastLayerState extends State<_OrbitToastLayer>
       reverseCurve: _reduceMotion ? Curves.linear : Tokens.easeInOut,
     );
     return Positioned(
-      left: 0,
-      right: 0,
+      left: 16,
+      right: 16,
       bottom: widget.bottom,
       child: Center(
         child: AnimatedBuilder(
