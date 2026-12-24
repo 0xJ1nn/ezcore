@@ -217,14 +217,15 @@ void main() {
         ),
       ),
     );
-    final panel = t.widget<Container>(
-      find
-          .byWidgetPredicate(
-            (w) => w is Container && w.decoration == Tokens.sheetDecor,
-          )
-          .first,
+    final panel = t.getRect(
+      find.byWidgetPredicate(
+        (w) => w is Container && w.decoration == Tokens.sheetDecor,
+      ),
     );
-    expect(panel.padding, const EdgeInsets.fromLTRB(20, 14, 20, 76));
+    final row = t.getRect(find.byKey(const ValueKey('orbit-sheet-row-One')));
+    expect(panel.bottom - row.bottom, 76);
+    expect(row.left - panel.left, 20);
+    expect(panel.right - row.right, 20);
   });
 
   testWidgets('desktop lockup renders at the measured height', (t) async {

@@ -47,6 +47,7 @@ void main() {
     id: 'imp-art-test',
     title: 'Lanterns of Vell (USA).zip',
     system: 'nes',
+    catalogName: 'Lanterns of Vell (USA)',
   );
 
   test('normaliseArtTitle folds case, separators, region tags and extensions', () {
@@ -220,5 +221,15 @@ void main() {
       ArtFetchOutcome.failed,
     );
     expect(File(resolver.cachePath(request)).existsSync(), isFalse);
+  });
+
+  test('artFolderHasImages finds images in system sub-folders only', () {
+    File('${media.path}/nes/notes.txt')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('not an image');
+    expect(artFolderHasImages(media.path), isFalse);
+    writeImage('${media.path}/nes/a.png');
+    expect(artFolderHasImages(media.path), isTrue);
+    expect(artFolderHasImages('${media.path}/missing'), isFalse);
   });
 }

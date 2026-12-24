@@ -64,6 +64,16 @@ Notes:
   redistribute a bundled core, keep the license files that ship with its
   build tree (`native/src/<core>/`, produced by `scripts/build_core.sh`).
 
+## Titles and covers
+
+ezCORE contains no list of games and no covers. When you turn on "Look up
+titles and covers", it downloads them to your device from the libretro project:
+
+- Titles, years and genres: [libretro-database](https://github.com/libretro/libretro-database),
+  Creative Commons Attribution-ShareAlike 4.0.
+- Covers: [libretro-thumbnails](https://github.com/libretro-thumbnails). The
+  pictures belong to the makers of each game.
+
 ## 3. Fonts and icons
 
 | Font | Copyright | License |

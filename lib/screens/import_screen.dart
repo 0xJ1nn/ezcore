@@ -565,22 +565,23 @@ class _ImportScreenState extends State<ImportScreen>
     });
     try {
       final ids = state.games.map((g) => g.id).toSet();
-      var added = 0;
+      final added = <String>{};
       for (final result in results) {
         if (_kindOf(result) != _FileKind.ready) continue;
         final game = result.game;
         if (game != null && ids.add(game.id)) {
           state.addGame(game);
-          added++;
+          added.add(game.id);
           // Remember sandboxed access for future sessions (macOS).
           await _scoped.saveBookmark(game.filePath);
         }
       }
       await state.persist();
+      if (state.lookup.enabled) unawaited(state.lookup.run(only: added));
       if (mounted) {
         orbitToast(
           context,
-          added == 1 ? 'Added 1 game' : 'Added $added games',
+          added.length == 1 ? 'Added 1 game' : 'Added ${added.length} games',
           aboveDock: true,
         );
         Navigator.of(context).pop();

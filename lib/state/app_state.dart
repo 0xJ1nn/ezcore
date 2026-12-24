@@ -26,9 +26,12 @@ import '../services/repo_layout.dart';
 import '../services/persistence_service.dart';
 import '../services/content_importer.dart';
 import '../services/game_archive.dart';
+import '../services/game_catalog.dart';
+import '../services/game_titles.dart';
 import '../services/hash_verifier.dart';
 import '../services/native_dirs.dart';
 import '../version.dart';
+import 'game_lookup.dart';
 import 'save_sync.dart';
 
 /// Whether [game]'s file is still here, using the same rule the rescan prune
@@ -614,6 +617,49 @@ class AppState extends ChangeNotifier {
     _persist();
   }
 
+  /// Finds titles and covers for the library, when the user turned that on.
+  late final GameLookup lookup = GameLookup(this);
+
+  /// Takes over what a lookup found, by game id.
+  Future<void> setMatches(Map<String, CatalogGame> found) async {
+    if (found.isEmpty || _disposed) return;
+    games = [
+      for (final g in games)
+        switch (found[g.id]) {
+          final CatalogGame m when !g.matched => g.withMatch(
+            title: m.title,
+            catalogName: m.name,
+            year: m.year,
+            genre: m.genre,
+          ),
+          _ => g,
+        },
+    ];
+    notifyListeners();
+    await _persist();
+  }
+
+  /// The user's own answer to which game [id] is; null keeps the file's name.
+  Future<void> chooseMatch(String id, CatalogGame? match) async {
+    games = [
+      for (final g in games)
+        if (g.id != id)
+          g
+        else
+          g.withMatch(
+            title:
+                match?.title ??
+                gameTitle(filePath: g.filePath, headerTitle: g.headerTitle),
+            catalogName: match?.name ?? '',
+            year: match?.year,
+            genre: match?.genre ?? '',
+            chosen: true,
+          ),
+    ];
+    notifyListeners();
+    await _persist();
+  }
+
   void setCore(String id, String coreId) {
     games = games
         .map((g) => g.id == id ? g.copyWith(coreId: coreId) : g)
@@ -984,7 +1030,7 @@ class AppState extends ChangeNotifier {
       for (final g in games)
         if (GameArchive.holdsGame(g.filePath, g.extension)) g.filePath,
     };
-    var added = 0;
+    final added = <String>{};
     var scanned = 0;
     for (final folder in folders) {
       final scan = await importer.scanDirectory(
@@ -997,7 +1043,7 @@ class AppState extends ChangeNotifier {
         if (result.isSuccess && result.game != null) {
           addGame(result.game!);
           known.add(result.game!.sha1);
-          added++;
+          added.add(result.game!.id);
         }
       }
       scanned++;
@@ -1086,12 +1132,15 @@ class AppState extends ChangeNotifier {
     games = kept;
     pruned += removed;
 
-    if (added > 0 || pruned > 0 || sized > 0 || relabeled > 0) {
+    if (added.isNotEmpty && lookup.enabled) {
+      unawaited(lookup.run(only: added));
+    }
+    if (added.isNotEmpty || pruned > 0 || sized > 0 || relabeled > 0) {
       notifyListeners();
       await _persist();
     }
     return RescanReport(
-      added: added,
+      added: added.length,
       pruned: pruned,
       relabeled: relabeled,
       foldersScanned: scanned,
