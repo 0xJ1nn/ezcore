@@ -23,6 +23,7 @@ import '../widgets/orbit_cover.dart';
 import '../widgets/orbit_dialog.dart';
 import '../widgets/orbit_sheet.dart';
 import '../widgets/snapshot_menu.dart';
+import '../widgets/snapshot_still.dart';
 import '../widgets/orbit_widgets.dart';
 import '../widgets/pad_navigator.dart' show MainControl;
 import 'cheats_screen.dart';
@@ -328,6 +329,14 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
                                 ? () => _chooseCore(game, cores)
                                 : null,
                             snapshotMenu: _snapshotMenu,
+                            picture: (slot, standIn) => SnapshotStill(
+                              // Leaving a game writes a new autosave.
+                              key: ValueKey((slot.id, slot.modified)),
+                              saves: state.saves,
+                              gameId: widget.gameId,
+                              slot: slot.id,
+                              fallback: standIn,
+                            ),
                           ),
                         );
                         final content = _content(
@@ -423,6 +432,9 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
 // Data + actions shared by every family
 // ---------------------------------------------------------------------------
 
+/// A snapshot's own picture, or the given stand-in when it has none.
+typedef _SnapshotPicture = Widget Function(SaveSlot slot, Widget standIn);
+
 class _DetailActions {
   const _DetailActions({
     required this.back,
@@ -432,6 +444,7 @@ class _DetailActions {
     required this.favourite,
     required this.core,
     required this.snapshotMenu,
+    required this.picture,
   });
 
   final VoidCallback back;
@@ -441,6 +454,7 @@ class _DetailActions {
   final VoidCallback favourite;
   final VoidCallback? core;
   final ValueChanged<SaveSlot> snapshotMenu;
+  final _SnapshotPicture picture;
 }
 
 class _DetailData {
@@ -597,6 +611,7 @@ class _WideDetail extends StatelessWidget {
                     fitWholeTiles: true,
                     onLoad: data.actions.playSlot,
                     onMenu: data.actions.snapshotMenu,
+                    picture: data.actions.picture,
                   ),
                 ],
               ),
@@ -705,6 +720,7 @@ class _PortraitStack extends StatelessWidget {
                   compactCaptions: true,
                   onLoad: data.actions.playSlot,
                   onMenu: data.actions.snapshotMenu,
+                  picture: data.actions.picture,
                 ),
               ],
             ),
@@ -795,6 +811,7 @@ class _LandscapeStack extends StatelessWidget {
                         compactCaptions: true,
                         onLoad: data.actions.playSlot,
                         onMenu: data.actions.snapshotMenu,
+                        picture: data.actions.picture,
                       ),
                     ],
                   ),
@@ -1021,6 +1038,7 @@ class _PhonePortrait extends StatelessWidget {
               compactCaptions: true,
               onLoad: data.actions.playSlot,
               onMenu: data.actions.snapshotMenu,
+              picture: data.actions.picture,
               phone: true,
             ),
           ),
@@ -1864,6 +1882,7 @@ class _SnapshotRow extends StatelessWidget {
   const _SnapshotRow({
     required this.system,
     required this.saves,
+    required this.picture,
     required this.width,
     required this.cardWidth,
     required this.thumbHeight,
@@ -1878,6 +1897,7 @@ class _SnapshotRow extends StatelessWidget {
 
   final String system;
   final List<SaveSlot> saves;
+  final _SnapshotPicture picture;
   final double width;
   final double cardWidth;
   final double thumbHeight;
@@ -1928,6 +1948,7 @@ class _SnapshotRow extends StatelessWidget {
                 showSlotTag: showSlotTags,
                 compactCaption: compactCaptions,
                 onLoad: () => onLoad(visible[i].id),
+                picture: picture,
                 onMenu: () => onMenu(visible[i]),
               ),
             ],
@@ -1950,8 +1971,10 @@ class _SnapshotCard extends StatefulWidget {
     required this.compactCaption,
     required this.onLoad,
     required this.onMenu,
+    required this.picture,
   });
 
+  final _SnapshotPicture picture;
   final SaveSlot slot;
   final String system;
   final double width;
@@ -2048,12 +2071,12 @@ class _SnapshotCardState extends State<_SnapshotCard> {
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
-                            CustomPaint(
+                            widget.picture(widget.slot, CustomPaint(
                               painter: _SnapshotStripes(
                                 color: SystemHues.blockFor(widget.system),
                                 period: widget.width >= 160 ? 8.2 : 9.6,
                               ),
-                            ),
+                            ),),
                             if (tag != null)
                               Positioned(
                                 left: widget.width >= 160 ? 12 : 10,

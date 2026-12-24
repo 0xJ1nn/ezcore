@@ -1058,13 +1058,15 @@ class _HomeScreenState extends State<HomeScreen> {
         ? Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _escapeSearch(LibrarySearchField(
-                controller: _search,
-                focusNode: _searchFocus,
-                onChanged: (_) {},
-                width: 240,
-                height: 46,
-              ),),
+              _escapeSearch(
+                LibrarySearchField(
+                  controller: _search,
+                  focusNode: _searchFocus,
+                  onChanged: (_) {},
+                  width: 240,
+                  height: 46,
+                ),
+              ),
               const SizedBox(width: 12),
               LibraryLookSwitch(value: _look, onChanged: _setLook, height: 46),
             ],
@@ -1205,15 +1207,17 @@ class _HomeScreenState extends State<HomeScreen> {
         if (!desktop && _phoneSearchOpen) ...[
           Padding(
             padding: EdgeInsets.fromLTRB(pad, 10, pad, 0),
-            child: _escapeSearch(LibrarySearchField(
-              controller: _search,
-              focusNode: _searchFocus,
-              onChanged: (_) {},
-              width: double.infinity,
-              height: 42,
-              autofocus: true,
-              showShortcut: false,
-            ),),
+            child: _escapeSearch(
+              LibrarySearchField(
+                controller: _search,
+                focusNode: _searchFocus,
+                onChanged: (_) {},
+                width: double.infinity,
+                height: 42,
+                autofocus: true,
+                showShortcut: false,
+              ),
+            ),
           ),
         ],
         if (showChips) ...[
@@ -1622,47 +1626,49 @@ class _HomeScreenState extends State<HomeScreen> {
         final flow = Semantics(
           container: true,
           label: 'Game ${index + 1} of ${games.length}',
-          child: MainControl(child: CoverFlow(
-            count: games.length,
-            index: index,
-            itemSize: size,
-            focusNode: _shelfFocus,
-            reflection: true,
-            autofocus: true,
-            semanticLabel: 'Games',
-            angle: shape == _LibraryShape.phonePortrait
-                ? 50
-                : shape == _LibraryShape.phoneLandscape
-                ? 55
-                : 58,
-            neighbours: modifier != LayoutModifier.none
-                ? Layout.coverNeighbours(modifier)
-                : shape == _LibraryShape.phonePortrait
-                ? 2
-                : shape == _LibraryShape.phoneLandscape
-                ? 3
-                : 6,
-            spread: shape == _LibraryShape.phonePortrait
-                ? 0.19
-                : shape == _LibraryShape.phoneLandscape
-                ? 0.43
-                : 104 / 270,
-            onIndexChanged: (i) {
-              if (i >= 0 && i < games.length) {
-                _select(games[i]);
-              }
-            },
-            onActivate: (i) => _openDetail(games[i]),
-            itemBuilder: (context, i, front) => GameCover(
-              gameId: games[i].id,
-              title: balanceCoverTitle(games[i].title),
-              systemId: games[i].system,
-              year: games[i].year,
-              favorite: games[i].favorite,
-              radius: 7,
-              contentPresent: contentPresentFor(games[i], state.romFolders),
+          child: MainControl(
+            child: CoverFlow(
+              count: games.length,
+              index: index,
+              itemSize: size,
+              focusNode: _shelfFocus,
+              reflection: true,
+              autofocus: true,
+              semanticLabel: 'Games',
+              angle: shape == _LibraryShape.phonePortrait
+                  ? 50
+                  : shape == _LibraryShape.phoneLandscape
+                  ? 55
+                  : 58,
+              neighbours: modifier != LayoutModifier.none
+                  ? Layout.coverNeighbours(modifier)
+                  : shape == _LibraryShape.phonePortrait
+                  ? 2
+                  : shape == _LibraryShape.phoneLandscape
+                  ? 3
+                  : 6,
+              spread: shape == _LibraryShape.phonePortrait
+                  ? 0.19
+                  : shape == _LibraryShape.phoneLandscape
+                  ? 0.43
+                  : 104 / 270,
+              onIndexChanged: (i) {
+                if (i >= 0 && i < games.length) {
+                  _select(games[i]);
+                }
+              },
+              onActivate: (i) => _openDetail(games[i]),
+              itemBuilder: (context, i, front) => GameCover(
+                gameId: games[i].id,
+                title: balanceCoverTitle(games[i].title),
+                systemId: games[i].system,
+                year: games[i].year,
+                favorite: games[i].favorite,
+                radius: 7,
+                contentPresent: contentPresentFor(games[i], state.romFolders),
+              ),
             ),
-          ),),
+          ),
         );
         if (shape != _LibraryShape.phonePortrait) {
           // The fan paints its outer neighbours past the content edges (the
@@ -1700,31 +1706,33 @@ class _HomeScreenState extends State<HomeScreen> {
             : visible
                   .indexWhere((g) => g.id == selected.id)
                   .clamp(0, visible.length - 1);
-        return MainControl(child: CoverFlow(
-          count: visible.length,
-          index: index,
-          itemSize: size,
-          focusNode: _shelfFocus,
-          frontScale: 1.02,
-          angle: 34,
-          spread: 104 / 270,
-          reflection: false,
-          autofocus: true,
-          semanticLabel: 'Games wall',
-          onIndexChanged: (i) {
-            if (i >= 0 && i < visible.length) _select(visible[i]);
-          },
-          onActivate: (i) => _openDetail(visible[i]),
-          itemBuilder: (context, i, front) => GameCover(
-            gameId: visible[i].id,
-            title: balanceCoverTitle(visible[i].title),
-            systemId: visible[i].system,
-            year: visible[i].year,
-            favorite: visible[i].favorite,
-            radius: 7,
-            contentPresent: contentPresentFor(visible[i], state.romFolders),
+        return MainControl(
+          child: CoverFlow(
+            count: visible.length,
+            index: index,
+            itemSize: size,
+            focusNode: _shelfFocus,
+            frontScale: 1.02,
+            angle: 34,
+            spread: 104 / 270,
+            reflection: false,
+            autofocus: true,
+            semanticLabel: 'Games wall',
+            onIndexChanged: (i) {
+              if (i >= 0 && i < visible.length) _select(visible[i]);
+            },
+            onActivate: (i) => _openDetail(visible[i]),
+            itemBuilder: (context, i, front) => GameCover(
+              gameId: visible[i].id,
+              title: balanceCoverTitle(visible[i].title),
+              systemId: visible[i].system,
+              year: visible[i].year,
+              favorite: visible[i].favorite,
+              radius: 7,
+              contentPresent: contentPresentFor(visible[i], state.romFolders),
+            ),
           ),
-        ),);
+        );
       },
     );
   }
@@ -1808,18 +1816,21 @@ class _HomeScreenState extends State<HomeScreen> {
                 childAspectRatio: continueAspect,
               ),
               itemCount: continueGames.length,
-              itemBuilder: (context, i) => actions.focusable(continueGames[i], _ContinueCard(
-                game: continueGames[i],
-                selected: continueGames[i].id == _selectedId,
-                contentPresent: contentPresentFor(
-                  continueGames[i],
-                  state.romFolders,
+              itemBuilder: (context, i) => actions.focusable(
+                continueGames[i],
+                _ContinueCard(
+                  game: continueGames[i],
+                  selected: continueGames[i].id == _selectedId,
+                  contentPresent: contentPresentFor(
+                    continueGames[i],
+                    state.romFolders,
+                  ),
+                  onTap: () {
+                    _select(continueGames[i]);
+                    _play(continueGames[i]);
+                  },
                 ),
-                onTap: () {
-                  _select(continueGames[i]);
-                  _play(continueGames[i]);
-                },
-              ),),
+              ),
             ),
           ),
         ],
@@ -1835,15 +1846,18 @@ class _HomeScreenState extends State<HomeScreen> {
                 childAspectRatio: 0.67,
               ),
               itemCount: handheldGames.length,
-              itemBuilder: (context, i) => actions.focusable(handheldGames[i], _ShelfTile(
-                game: handheldGames[i],
-                selected: handheldGames[i].id == _selectedId,
-                contentPresent: contentPresentFor(
-                  handheldGames[i],
-                  state.romFolders,
+              itemBuilder: (context, i) => actions.focusable(
+                handheldGames[i],
+                _ShelfTile(
+                  game: handheldGames[i],
+                  selected: handheldGames[i].id == _selectedId,
+                  contentPresent: contentPresentFor(
+                    handheldGames[i],
+                    state.romFolders,
+                  ),
+                  onTap: () => _onShelfTap(handheldGames[i]),
                 ),
-                onTap: () => _onShelfTap(handheldGames[i]),
-              ),),
+              ),
             ),
           ),
         ],
@@ -1859,15 +1873,18 @@ class _HomeScreenState extends State<HomeScreen> {
                 childAspectRatio: 0.67,
               ),
               itemCount: consoleGames.length,
-              itemBuilder: (context, i) => actions.focusable(consoleGames[i], _ShelfTile(
-                game: consoleGames[i],
-                selected: consoleGames[i].id == _selectedId,
-                contentPresent: contentPresentFor(
-                  consoleGames[i],
-                  state.romFolders,
+              itemBuilder: (context, i) => actions.focusable(
+                consoleGames[i],
+                _ShelfTile(
+                  game: consoleGames[i],
+                  selected: consoleGames[i].id == _selectedId,
+                  contentPresent: contentPresentFor(
+                    consoleGames[i],
+                    state.romFolders,
+                  ),
+                  onTap: () => _onShelfTap(consoleGames[i]),
                 ),
-                onTap: () => _onShelfTap(consoleGames[i]),
-              ),),
+              ),
             ),
           ),
         ],

@@ -2,7 +2,6 @@
 
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -19,6 +18,7 @@ import '../widgets/orbit_toast.dart';
 import '../widgets/orbit_widgets.dart';
 import 'game_detail_screen.dart' show saveName;
 import '../widgets/snapshot_menu.dart';
+import '../widgets/snapshot_still.dart';
 import 'launch.dart' show autoSlot;
 import 'player_screen.dart';
 
@@ -1316,7 +1316,7 @@ class _VerticalRow extends StatelessWidget {
 
 /// The game's system-hue thumbnail: 45° bands at the design's two darker
 /// shades (`oklch(0.37 .07 H)` / `oklch(0.31 .07 H)`).
-class _SnapshotArt extends StatefulWidget {
+class _SnapshotArt extends StatelessWidget {
   const _SnapshotArt({
     required this.systemId,
     required this.saves,
@@ -1335,59 +1335,21 @@ class _SnapshotArt extends StatefulWidget {
   final String? slot;
 
   @override
-  State<_SnapshotArt> createState() => _SnapshotArtState();
-}
-
-class _SnapshotArtState extends State<_SnapshotArt> {
-  ui.Image? _still;
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_load());
-  }
-
-  Future<void> _load() async {
-    final gameId = widget.gameId, slot = widget.slot;
-    if (gameId == null || slot == null) return;
-    try {
-      final png = await widget.saves.thumbnail(gameId, slot);
-      if (png == null || png.isEmpty) return;
-      final codec = await ui.instantiateImageCodec(png);
-      final frame = await codec.getNextFrame();
-      codec.dispose();
-      if (!mounted) {
-        frame.image.dispose();
-        return;
-      }
-      setState(() => _still = frame.image);
-    } catch (_) {
-      // No still for this slot: the placeholder is the design's fallback.
-    }
-  }
-
-  @override
-  void dispose() {
-    _still?.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final still = _still;
-    if (still != null) {
-      return RawImage(
-        key: ValueKey('snapshot-still-${widget.slot}'),
-        image: still,
-        fit: BoxFit.cover,
-      );
-    }
-    final hue = _snapshotHues[widget.systemId] ?? 250.0;
-    return CustomPaint(
+    final hue = _snapshotHues[systemId] ?? 250.0;
+    final stripes = CustomPaint(
       painter: _ThumbPainter(
         light: _oklch(0.37, 0.07, hue),
         dark: _oklch(0.31, 0.07, hue),
       ),
+    );
+    final gameId = this.gameId, slot = this.slot;
+    if (gameId == null || slot == null) return stripes;
+    return SnapshotStill(
+      saves: saves,
+      gameId: gameId,
+      slot: slot,
+      fallback: stripes,
     );
   }
 }

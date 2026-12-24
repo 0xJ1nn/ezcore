@@ -7,6 +7,10 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- Snapshots, screenshots and the "Continue playing" cards show the game again. On Linux and Windows, and on Android when the game draws straight to the screen, their pictures were saved black. A game's page now shows each snapshot's picture too. [android, linux, windows; page: all]
+- Speed can be changed in the pause menu with left and right on the Speed row, by keyboard or controller, and its 1x, 2x and 4x buttons are wide enough to read. [ios, android, macos, linux, windows]
+- One message at a time: saving no longer shows two, a resumed game no longer adds "Loaded auto", and a message is as wide as its text instead of the whole window. [ios, android, macos, linux, windows]
+- The first screens, the library background and the scan picture no longer show a hard line or box edges around the planet. [linux]
 - Games for home consoles no longer vanish from the library. On a tablet held sideways, and in a desktop window as low as a common laptop screen, NES, Master System and Atari 2600 games were counted but not shown. [ios, android, macos, linux, windows]
 - The library, the empty shelf and a game's page work with only a keyboard or a controller. The first arrow selects the main button or the selected game, Enter uses it, and the bar at the bottom names the outlined game. Focus no longer slips onto controls hidden behind an opened page or the pause menu, and it returns to the game you left. [ios, android, macos, linux, windows]
 - Escape in the library's search field clears it and goes back to the games. [macos, linux, windows]
