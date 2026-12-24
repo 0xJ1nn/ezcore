@@ -125,9 +125,10 @@ void main() {
     expect(find.text('Dreamcast'), findsWidgets);
   });
 
-  testWidgets('cards name the console art they represent', (t) async {
+  testWidgets('cards carry the system code, never a file name', (t) async {
     await pump(t, const Size(1280, 800));
-    expect(find.text('CONSOLE ART\nadvancebit.webp'), findsWidgets);
+    expect(find.text('GBA'), findsWidgets);
+    expect(find.textContaining('.webp'), findsNothing);
   });
 
   testWidgets('cores are named by system, with status and trust', (t) async {
@@ -140,7 +141,7 @@ void main() {
     expect(find.text('Verified'), findsOneWidget);
     // Trust is a detail-panel property, not card decoration.
     expect(find.text('Unverified'), findsNothing);
-    await t.tap(find.text('msx'));
+    await t.tap(find.text('msx').last);
     await t.pump();
     expect(find.text('Unverified'), findsOneWidget, reason: 'user package');
 
@@ -188,8 +189,8 @@ void main() {
     await pump(t, const Size(390, 844));
     expect(find.byType(GridView), findsNothing);
     expect(find.byType(ListView), findsOneWidget);
-    // The 56 px rows carry the placeholder thumb without its technical label.
-    expect(find.textContaining('CONSOLE ART'), findsNothing);
+    // The 56 px rows carry the tile without its code.
+    expect(find.text('GBA'), findsNothing);
     expect(find.text('Game Boy Advance, Game Boy'), findsOneWidget);
     expect(find.text('Ready'), findsWidgets);
     // Installed / Available pills stay under the title on phones.

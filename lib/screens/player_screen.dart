@@ -1101,6 +1101,8 @@ class _PlayerScreenState extends State<PlayerScreen>
           body: Focus(
             focusNode: _stageFocus,
             autofocus: true,
+            // Arrows in the pause menu must not land on the picture behind it.
+            skipTraversal: true,
             onKeyEvent: _onKey,
             child: SafeArea(
               // The 10-foot layout keeps its 64 px title-safe area, so no

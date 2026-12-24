@@ -621,6 +621,7 @@ class _ShellState extends State<Shell> {
       },
       child: Focus(
         autofocus: true,
+        skipTraversal: true,
         child: Scaffold(backgroundColor: Tokens.bg, body: body),
       ),
     );

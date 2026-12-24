@@ -16,6 +16,8 @@ void main() {
       expect(cleanFileName('Vell-Man 2 - The Long Night (Japan).gb'),
           'Vell-Man 2 - The Long Night');
       expect(cleanFileName('Dr. Vell.nes'), 'Dr. Vell');
+      expect(cleanFileName('Vell-Run_2.5.nes'), 'Vell Run 2.5');
+      expect(cleanFileName('vell.run.nes'), 'Vell Run');
       expect(cleanFileName('R.C. Pro Vell.nes'), 'R.C. Pro Vell');
       expect(cleanFileName('Vell 3-D.nes'), 'Vell 3-D');
       // Mixed case is a written name: an acronym inside it stays as it is.

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
 import 'library_looks/library_cover.dart';
+import 'pad_navigator.dart' show MainControl;
 
 /// The empty library (handoff §8.1): five dashed ghost covers standing on a
 /// lit ledge, one sentence explaining why the shelf is bare, and the two ways
@@ -276,7 +277,7 @@ class _ActionButton extends StatelessWidget {
     // LookTile is the app's one focus owner: the empty state's actions stay in
     // the same arrow-key/d-pad traversal as every cover and rail stop, so a
     // newcomer can reach "Add games" without a pointer on desktop or TV.
-    return LookTile(
+    final tile = LookTile(
       onTap: onPressed,
       radius: Tokens.radiusPrimary,
       semanticLabel: label,
@@ -323,5 +324,6 @@ class _ActionButton extends StatelessWidget {
         ),
       ),
     );
+    return primary ? MainControl(child: tile) : tile;
   }
 }

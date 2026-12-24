@@ -378,9 +378,22 @@ void main() {
       ]) {
         expect(findCoverTitle(title), findsWidgets, reason: title);
       }
-      // The short rhythm ends after Handhelds; there is no Home consoles row
-      // under the dock in device frame 1d.
-      expect(find.text('Home consoles'), findsNothing);
+    });
+
+    // The frame's picture ends after Handhelds, and the row was once left out
+    // to match it: NES and Atari games were in the library but not on screen.
+    testWidgets('tablet landscape reaches the home consoles too', (t) async {
+      final games = shelfGames();
+      await pumpLibrary(t, const Size(1024, 768), games: games);
+      await t.scrollUntilVisible(find.text('Home consoles'), 200);
+      expect(find.text('Home consoles'), findsOneWidget);
+    });
+
+    testWidgets('a library with only console games is not empty', (t) async {
+      final only = shelfGames().where((g) => g.system == 'snes').take(1).toList();
+      expect(only, isNotEmpty);
+      await pumpLibrary(t, const Size(1024, 768), games: only);
+      expect(findCoverTitle(only.single.title), findsWidgets);
     });
 
     testWidgets('tablet portrait lists four handhelds including Ember '

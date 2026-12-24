@@ -30,7 +30,7 @@ import '../widgets/library_skeleton.dart';
 import '../widgets/orbit_chrome.dart' show OrbitKeyHints;
 import '../widgets/orbit_overlays.dart';
 import '../widgets/orbit_widgets.dart';
-import '../widgets/pad_navigator.dart' show FocusOwner;
+import '../widgets/pad_navigator.dart' show FocusOwner, MainControl;
 import '../widgets/search_overlay.dart';
 import 'cheats_screen.dart';
 import 'game_detail_screen.dart';
@@ -223,6 +223,10 @@ class _HomeScreenState extends State<HomeScreen> {
     selectedId: _selectedId,
     state: state,
     onTap: _onShelfTap,
+    dockId: _selected(games)?.id,
+    onFocus: (g) {
+      if (g.id != _selectedId) _select(g);
+    },
   );
 
   @override
@@ -301,15 +305,40 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   });
 
+  /// Escape in the search field clears it and goes back to the games.
+  Widget _escapeSearch(Widget field) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.escape): () {
+        _search.clear();
+        setState(() => _phoneSearchOpen = false);
+        _screenFocus.requestFocus();
+        _selectAfterFrame();
+      },
+    },
+    child: field,
+  );
+
+  /// A player on keys or a pad comes back to the game they left. Its cover may
+  /// have moved to another row, and the focus would go to the navigation bar.
+  void _selectAfterFrame() {
+    if (InputMode.shared.lastSource == OrbitInputSource.pointer) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) FocusOwner.shared.focusMain();
+    });
+  }
+
   void _openImport() => Navigator.of(
     context,
   ).push(MaterialPageRoute(builder: (_) => ImportScreen(state: state)));
 
-  void _openDetail(GameEntry g) => Navigator.of(context).push(
-    MaterialPageRoute(
-      builder: (_) => GameDetailScreen(gameId: g.id, state: state),
-    ),
-  );
+  Future<void> _openDetail(GameEntry g) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => GameDetailScreen(gameId: g.id, state: state),
+      ),
+    );
+    if (mounted) _selectAfterFrame();
+  }
 
   void _openCheats(GameEntry g) => Navigator.of(context).push(
     MaterialPageRoute(
@@ -329,7 +358,9 @@ class _HomeScreenState extends State<HomeScreen> {
       resume: g.lastPlayedMs > 0,
       onOpenSystems: widget.onOpenCores,
     );
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    _selectAfterFrame();
   }
 
   List<GameEntry> _visible() {
@@ -534,7 +565,8 @@ class _HomeScreenState extends State<HomeScreen> {
       games: state.games,
       initialQuery: letter ?? '',
     );
-    if (!mounted || picked == null) return;
+    if (!mounted) return;
+    if (picked == null) return _selectAfterFrame();
     _openDetail(picked);
   }
 
@@ -1026,13 +1058,13 @@ class _HomeScreenState extends State<HomeScreen> {
         ? Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              LibrarySearchField(
+              _escapeSearch(LibrarySearchField(
                 controller: _search,
                 focusNode: _searchFocus,
                 onChanged: (_) {},
                 width: 240,
                 height: 46,
-              ),
+              ),),
               const SizedBox(width: 12),
               LibraryLookSwitch(value: _look, onChanged: _setLook, height: 46),
             ],
@@ -1173,7 +1205,7 @@ class _HomeScreenState extends State<HomeScreen> {
         if (!desktop && _phoneSearchOpen) ...[
           Padding(
             padding: EdgeInsets.fromLTRB(pad, 10, pad, 0),
-            child: LibrarySearchField(
+            child: _escapeSearch(LibrarySearchField(
               controller: _search,
               focusNode: _searchFocus,
               onChanged: (_) {},
@@ -1181,7 +1213,7 @@ class _HomeScreenState extends State<HomeScreen> {
               height: 42,
               autofocus: true,
               showShortcut: false,
-            ),
+            ),),
           ),
         ],
         if (showChips) ...[
@@ -1590,7 +1622,7 @@ class _HomeScreenState extends State<HomeScreen> {
         final flow = Semantics(
           container: true,
           label: 'Game ${index + 1} of ${games.length}',
-          child: CoverFlow(
+          child: MainControl(child: CoverFlow(
             count: games.length,
             index: index,
             itemSize: size,
@@ -1630,7 +1662,7 @@ class _HomeScreenState extends State<HomeScreen> {
               radius: 7,
               contentPresent: contentPresentFor(games[i], state.romFolders),
             ),
-          ),
+          ),),
         );
         if (shape != _LibraryShape.phonePortrait) {
           // The fan paints its outer neighbours past the content edges (the
@@ -1668,7 +1700,7 @@ class _HomeScreenState extends State<HomeScreen> {
             : visible
                   .indexWhere((g) => g.id == selected.id)
                   .clamp(0, visible.length - 1);
-        return CoverFlow(
+        return MainControl(child: CoverFlow(
           count: visible.length,
           index: index,
           itemSize: size,
@@ -1692,7 +1724,7 @@ class _HomeScreenState extends State<HomeScreen> {
             radius: 7,
             contentPresent: contentPresentFor(visible[i], state.romFolders),
           ),
-        );
+        ),);
       },
     );
   }
@@ -1761,6 +1793,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ];
     }
 
+    final actions = _lookActions(visible);
     return CustomScrollView(
       slivers: [
         if (continueGames.isNotEmpty) ...[
@@ -1775,7 +1808,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 childAspectRatio: continueAspect,
               ),
               itemCount: continueGames.length,
-              itemBuilder: (context, i) => _ContinueCard(
+              itemBuilder: (context, i) => actions.focusable(continueGames[i], _ContinueCard(
                 game: continueGames[i],
                 selected: continueGames[i].id == _selectedId,
                 contentPresent: contentPresentFor(
@@ -1786,7 +1819,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   _select(continueGames[i]);
                   _play(continueGames[i]);
                 },
-              ),
+              ),),
             ),
           ),
         ],
@@ -1802,7 +1835,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 childAspectRatio: 0.67,
               ),
               itemCount: handheldGames.length,
-              itemBuilder: (context, i) => _ShelfTile(
+              itemBuilder: (context, i) => actions.focusable(handheldGames[i], _ShelfTile(
                 game: handheldGames[i],
                 selected: handheldGames[i].id == _selectedId,
                 contentPresent: contentPresentFor(
@@ -1810,14 +1843,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   state.romFolders,
                 ),
                 onTap: () => _onShelfTap(handheldGames[i]),
-              ),
+              ),),
             ),
           ),
         ],
-        // The short rhythm (handoff §10: tablet landscape) ends after the
-        // Handhelds row so the dock sits below it with clear space, as in
-        // device frame 1d. Upright tablet and desktop keep this row.
-        if (!landscape && consoleGames.isNotEmpty) ...[
+        if (consoleGames.isNotEmpty) ...[
           if (showHeaders) _sectionHeader('Home consoles'),
           SliverPadding(
             padding: const EdgeInsets.symmetric(horizontal: 44),
@@ -1829,7 +1859,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 childAspectRatio: 0.67,
               ),
               itemCount: consoleGames.length,
-              itemBuilder: (context, i) => _ShelfTile(
+              itemBuilder: (context, i) => actions.focusable(consoleGames[i], _ShelfTile(
                 game: consoleGames[i],
                 selected: consoleGames[i].id == _selectedId,
                 contentPresent: contentPresentFor(
@@ -1837,7 +1867,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   state.romFolders,
                 ),
                 onTap: () => _onShelfTap(consoleGames[i]),
-              ),
+              ),),
             ),
           ),
         ],
