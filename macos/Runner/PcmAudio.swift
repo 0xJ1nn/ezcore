@@ -10,6 +10,19 @@ final class PcmAudio {
     private var queued = 0
     private var generation = 0
 
+    /// Changing the sound output stops the engine. Nothing starts it again by
+    /// itself.
+    init() {
+        NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main
+        ) { [weak self] _ in self?.restart() }
+    }
+
+    private func restart() {
+        guard let engine = engine, !engine.isRunning, let format = format else { return }
+        try? start(rate: format.sampleRate)
+    }
+
     func start(rate: Double) throws {
         stop()
         guard rate.isFinite, rate >= 8000, rate <= 192000,
