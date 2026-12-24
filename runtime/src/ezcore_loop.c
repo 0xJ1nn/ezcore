@@ -216,6 +216,7 @@ typedef struct {
   /* 0 free, 1 ready, 2 pinned by a reader, 3 claimed by the producer */
   _Atomic int state;
   _Atomic uint64_t generation;
+  _Atomic bool seen; /* a reader has had it, so replacing it drops nothing */
   uint32_t *pixels;
   unsigned w, h;
   size_t capacity;
@@ -650,7 +651,7 @@ static void publish_frame(ezcore_loop *loop, const ezcore_session *session) {
     }
   }
   if (published) {
-    if (replaced)
+    if (!atomic_exchange_explicit(&target->seen, false, memory_order_relaxed) && replaced)
       atomic_fetch_add_explicit(&loop->dropped_frames, 1, memory_order_relaxed);
     atomic_store_explicit(&target->state, 1, memory_order_release);
     return;
@@ -1043,8 +1044,11 @@ const uint32_t *ezcore_loop_frame(ezcore_loop *loop, unsigned *w, unsigned *h) {
 void ezcore_loop_frame_release(ezcore_loop *loop) {
   if (!loop) return;
   int index = atomic_exchange_explicit(&loop->pinned, -1, memory_order_acq_rel);
-  if (index >= 0 && index < 3)
-    atomic_store_explicit(&loop->slots[index].state, 0, memory_order_release);
+  if (index < 0 || index >= 3) return;
+  /* The slot stays ready. Freeing it would leave an older frame as the newest
+   * one, and the next read would step back in time. */
+  atomic_store_explicit(&loop->slots[index].seen, true, memory_order_relaxed);
+  atomic_store_explicit(&loop->slots[index].state, 1, memory_order_release);
 }
 
 void ezcore_loop_set_button(ezcore_loop *loop, unsigned port, unsigned button,

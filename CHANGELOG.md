@@ -8,6 +8,8 @@ All notable changes to ezCORE are documented here. The format follows
 
 ### Fixed
 - First start: each choice under "Pick a look" shows its own arrangement. When a game needs a system that is not installed, the list says whether you can install it. [ios, android, macos, linux, windows]
+- The small picture of a snapshot, and the picture behind the pause menu, show the last moment of the game instead of one a frame or two older. [linux, windows]
+- New Game Boy Color games open in the Game Boy core instead of the Game Boy Advance one. Games already in the library keep their core, and with it their snapshots. [ios, android, macos, linux, windows]
 - Sound comes back after headphones are plugged in or pulled out during a game, and after a call or an alarm. [ios, macos]
 - Privacy, the terms of use and the DMCA policy open inside the app. On phones and tablets those links did nothing. [ios, android, macos, linux, windows]
 - A game goes on when you come back to ezCORE. Switching to another app or window paused it for good: the picture stood still and "Resume" did nothing. [ios, android, macos, linux, windows]
@@ -63,6 +65,7 @@ All notable changes to ezCORE are documented here. The format follows
 - The Mega Drive / Mega CD core is no longer offered. Its licence requires a source offer that this release does not carry, so it is listed as a hold like the Switch and 3DS cores, and nothing is built, downloaded or bundled for it. Master System, Game Gear and SG-1000 content is unaffected. [ios, android, macos, linux, windows]
 
 ### Added
+- The iPhone app carries Apple's privacy manifest: it tracks nobody and collects nothing. [ios]
 - Full screen on computers: F11 anywhere, "Full screen" in the pause menu, or "Start games in full screen" in Settings. On phones and tablets the system bars hide during a game; a swipe shows them. [ios, android, macos, linux, windows]
 - One BIOS and firmware screen lists, for every core that needs a system file, each file with its state (found, missing or wrong checksum), the folder it goes in, and an Add file button that checks the file you choose and copies it in where the core looks for it. A file whose checksum does not match is refused unless you confirm, and a mismatch is only a warning: it never blocks a launch, while a missing required file still does. The screen opens from Settings and from a blocked launch, which now names the file. Each core's manifest declares these files per system with the MD5 its own documentation publishes, so a dump is checked by content, not only by name. [ios, android, macos, linux, windows]
 - A core that asks the frontend to shut down -- `RETRO_ENVIRONMENT_SHUTDOWN`, which a core sends when its own main loop returns, as ScummVM does after a game is left -- is now heard. The runtime accepts the request, runs no further frame for that session, and reports it through `ezcore_shutdown_requested` (and the run loop's statistics); the game screen closes the way leaving a game does, keeping the save. Before, the request was answered "unsupported" and the core kept being called after its emulation had ended; on Windows the play harness then ended without writing its result. [ios, android, macos, linux, windows]

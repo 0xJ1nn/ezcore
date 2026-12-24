@@ -127,6 +127,24 @@ int main(int argc, char **argv) {
   CHECK(apply(loop, ezcore_loop_control_pause(loop, true), &result) && result,
         "pause control applied between frames");
 
+  /* Nothing new is drawn while paused, so every read must give the same
+   * picture and never one from before it. */
+  pixels = ezcore_loop_frame(loop, &w, &h);
+  REQUIRE(pixels != NULL, "a paused loop still has its last frame");
+  size_t still_size = (size_t)w * h * sizeof(*pixels);
+  uint32_t *still = malloc(still_size);
+  REQUIRE(still != NULL, "memory for the paused frame");
+  memcpy(still, pixels, still_size);
+  ezcore_loop_frame_release(loop);
+  unsigned same = 0;
+  for (unsigned i = 0; i < 4; i++) {
+    pixels = ezcore_loop_frame(loop, &w, &h);
+    if (pixels && memcmp(still, pixels, still_size) == 0) same++;
+    ezcore_loop_frame_release(loop);
+  }
+  free(still);
+  CHECK(same == 4, "reading a paused loop again gives the same frame");
+
   /* A paused loop publishes statistics every millisecond. A reader must get a
    * consistent snapshot even when the writer updates between its retries;
    * an eight-attempt busy loop can give up and lose the caller's wait. */

@@ -344,7 +344,8 @@ void ezcore_loop_stop(ezcore_loop *loop);
 bool ezcore_loop_stop_within(ezcore_loop *loop, uint32_t timeout_ms);
 
 /* Pins the newest complete frame for reading: returns XRGB8888 pixels and
- * their dimensions, or NULL when no frame has been published yet. The slot
+ * their dimensions, or NULL when no frame has been published yet. Reading
+ * again before the next frame gives the same one. The slot
  * cannot be overwritten until ezcore_loop_frame_release. Never free or keep
  * the pointer past the release. */
 const uint32_t *ezcore_loop_frame(ezcore_loop *loop, unsigned *w, unsigned *h);
