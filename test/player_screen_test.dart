@@ -11,6 +11,7 @@ import 'package:ezcore/controls/control_overlay.dart';
 import 'package:ezcore/emu/core_session_backend.dart';
 import 'package:ezcore/emu/pcm_output.dart';
 import 'package:ezcore/emu/player_controller.dart';
+import 'package:ezcore/services/player_window.dart';
 import 'package:ezcore/services/gamepad.dart';
 import 'package:ezcore/services/local_data_dir.dart';
 import 'package:ezcore/models/cheat.dart';
@@ -133,6 +134,9 @@ class _SaveBackend implements CoreSessionBackend {
 
   @override
   Future<void> pause(bool paused) async {}
+
+  @override
+  Future<Map<String, dynamic>?> frame({int count = 1}) async => null;
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -1491,6 +1495,96 @@ void main() {
         greaterThanOrEqualTo(48),
       );
       await _dispose(tester, state);
+    });
+
+    testWidgets('a game goes on when the player comes back to the app', (
+      tester,
+    ) async {
+      final backend = _SaveBackend();
+      final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+      final session = _previewPlayer(backend);
+      await _pumpPlayer(
+        tester,
+        state: state,
+        backend: backend,
+        previewPlayer: session,
+      );
+      Future<void> life(AppLifecycleState to) async {
+        tester.binding.handleAppLifecycleStateChanged(to);
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      await life(AppLifecycleState.inactive);
+      expect(session.paused, isTrue);
+      await life(AppLifecycleState.resumed);
+      expect(session.paused, isFalse);
+
+      // In the pause menu it stays paused until the player resumes.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 500));
+      await life(AppLifecycleState.inactive);
+      await life(AppLifecycleState.resumed);
+      expect(session.paused, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(session.paused, isFalse);
+      await _dispose(tester, state);
+    });
+
+    testWidgets('the display stays on for the game, not for the menu', (
+      tester,
+    ) async {
+      final calls = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        PlayerWindow.channel,
+        (call) async {
+          calls.add('${call.method} ${call.arguments}');
+          return call.method == 'isFullScreen' ? false : null;
+        },
+      );
+      PlayerWindow.debugHasFullScreen = true;
+      addTearDown(() {
+        PlayerWindow.debugHasFullScreen = null;
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          PlayerWindow.channel,
+          null,
+        );
+      });
+      final backend = _SaveBackend();
+      final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+      final session = _previewPlayer(backend);
+      await _pumpPlayer(
+        tester,
+        state: state,
+        backend: backend,
+        previewPlayer: session,
+      );
+      await session.setPaused(false);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(calls, ['keepAwake true']);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      final row = find.byKey(const ValueKey('pause-row-fullscreen'));
+      await tester.ensureVisible(row);
+      await tester.tap(row);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(calls, contains('setFullScreen true'));
+      expect(calls, isNot(contains('keepAwake false')));
+      await tester.pump(const Duration(seconds: 61));
+      expect(calls.last, 'keepAwake false');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(calls.last, 'keepAwake true');
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(calls.last, 'keepAwake false');
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(const Duration(milliseconds: 100));
+      await _dispose(tester, state);
+      expect(calls.last, 'keepAwake false');
     });
 
     testWidgets('the playing pill shows the speed and a tap returns to 1x', (

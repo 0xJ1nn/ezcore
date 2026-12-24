@@ -141,6 +141,17 @@ final class PcmAudioSink {
       default: result(FlutterMethodNotImplemented)
       }
     }
+    // The display stays on while a game runs.
+    let window = FlutterMethodChannel(name: "ezcore/window",
+                                      binaryMessenger: engineBridge.applicationRegistrar.messenger())
+    window.setMethodCallHandler { call, result in
+      switch call.method {
+      case "keepAwake":
+        UIApplication.shared.isIdleTimerDisabled = call.arguments as? Bool ?? false
+        result(nil)
+      default: result(FlutterMethodNotImplemented)
+      }
+    }
     // Save backups use the app's iCloud Documents folder so saves survive
     // deleting the app. When there is no container the locator falls back to
     // an app-local folder and says so, rather than claiming a durable path.

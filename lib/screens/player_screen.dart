@@ -22,6 +22,7 @@ import '../emu/play_clock.dart';
 import '../emu/turbo_pulse.dart';
 import '../emu/process_session_backend.dart';
 import '../models/game_entry.dart';
+import '../services/player_window.dart';
 import '../services/bios_check.dart';
 import '../services/core_discovery.dart';
 import '../services/core_staging.dart';
@@ -229,6 +230,13 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   /// The app is in front. A game left in the background is not being played.
   bool _inFront = true;
+
+  /// The app paused the game because the player looked away, so the app also
+  /// lets it go on. A pause the player chose is left alone.
+  bool _pausedByApp = false;
+  final _awake = ScreenAwake();
+  final _window = const PlayerWindow();
+  bool _fullScreen = false;
   String? launchError;
   bool leaving = false;
   late final Future<void> opening;
@@ -237,7 +245,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       widget.state.addPlaytime(widget.gameId, ms);
 
   /// Starts or stops the play clock to match the session: it runs only while
-  /// the game does.
+  /// the game does, and so does the hold on the display.
   void _syncPlayClock() {
     final live =
         _inFront &&
@@ -247,8 +255,14 @@ class _PlayerScreenState extends State<PlayerScreen>
         launchError == null;
     if (live) {
       _playClock.start();
+      _awake.playing();
     } else {
       unawaited(_playClock.stop());
+      if (_inFront && player.running && !leaving && launchError == null) {
+        _awake.paused();
+      } else {
+        _awake.release();
+      }
     }
   }
 
@@ -293,6 +307,13 @@ class _PlayerScreenState extends State<PlayerScreen>
     final previewBackend = widget.preview?.backend;
     if (previewBackend != null) player.useBackend(previewBackend);
     _restartHudTimer();
+    // A phone's own bars stay away during a game; a swipe shows them.
+    unawaited(
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky),
+    );
+    if (widget.state.settings['startFullScreen'] == true) {
+      unawaited(_window.setFullScreen(true));
+    }
     unawaited(_loadSlots());
     opening = widget.preview != null ? Future<void>.value() : _launch();
     if (widget.preview != null) {
@@ -308,6 +329,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _refresh() {
+    // A game that finished loading behind another app waits for the player.
+    if (!_inFront) _pauseForApp();
     _syncPlayClock();
     if (mounted) setState(() {});
   }
@@ -626,16 +649,28 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (mounted) Navigator.of(context).pop();
   }
 
+  void _pauseForApp() {
+    if (!player.running || player.paused || leaving) return;
+    _pausedByApp = true;
+    unawaited(_action(() => player.setPaused(true)));
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _inFront = state == AppLifecycleState.resumed;
+    if (_inFront && _pausedByApp) {
+      _pausedByApp = false;
+      if (!_menuOpen && !leaving) {
+        unawaited(_action(() => player.setPaused(false)));
+      }
+    }
     _syncPlayClock();
-    if (state != AppLifecycleState.resumed) {
+    if (!_inFront) {
       // The worker's pause path releases every button, so the poller's view
       // of what it has emitted is now stale: forget it here or a control
       // still held on return produces no transition and never re-sent.
       _gamepads.forgetHeld();
-      unawaited(_action(() => player.setPaused(true)));
+      _pauseForApp();
       if (widget.state.settings['autosave'] != false) {
         unawaited(_autoSave());
       }
@@ -656,6 +691,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     _flashTimer?.cancel();
     unawaited(_playClock.stop());
     _playClock.dispose();
+    _awake.release();
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     for (final image in _stills.values) {
       image.dispose();
     }
@@ -963,6 +1000,10 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   KeyEventResult _onKey(FocusNode _, KeyEvent event) {
+    // The app's own key, everywhere in the app; see main.dart.
+    if (event.logicalKey == LogicalKeyboardKey.f11) {
+      return KeyEventResult.handled;
+    }
     final kbFirst = _keyboardFirst;
     final menuKey = kbFirst
         ? LogicalKeyboardKey.f12
@@ -1834,7 +1875,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   int get _sessionMinutes =>
       widget.preview?.sessionMinutes ?? _sessionMs ~/ 60000;
 
-  List<_MenuEntry> _menuEntries(GameEntry game) {
+  List<_MenuEntry> _menuEntries(GameEntry game, {required bool wide}) {
     final on = widget.state.cheatsFor(game.id).where((c) => c.enabled).length;
     final saved = _slots.length;
     // A core with no save states cannot take a snapshot, so the two rows stay
@@ -1881,6 +1922,14 @@ class _PlayerScreenState extends State<PlayerScreen>
         hint: on > 0 ? '$on on' : null,
       ),
       const _MenuEntry('controls', Symbols.tune, 'Controls', 'Controls'),
+      if (wide && PlayerWindow.hasFullScreen)
+        _MenuEntry(
+          'fullscreen',
+          Symbols.resize,
+          'Full screen',
+          'Full screen',
+          hint: _fullScreen ? 'On' : 'Off',
+        ),
       _MenuEntry(
         'restart',
         Symbols.restartAlt,
@@ -2047,7 +2096,10 @@ class _PlayerScreenState extends State<PlayerScreen>
     required bool reduce,
     required bool tv,
   }) {
-    final entries = _menuEntries(game);
+    final entries = _menuEntries(
+      game,
+      wide: metrics.kind == _PauseKind.panel,
+    );
     final system = systemLabels[game.system] ?? game.system;
     final core = _coreName(game);
     final minute = _sessionMinutes;
@@ -2206,13 +2258,16 @@ class _PlayerScreenState extends State<PlayerScreen>
     // goes stale; forget it or a control still held on resume is never
     // re-sent.
     _gamepads.forgetHeld();
-    _menuWasPaused = player.paused;
-    if (player.running && !_menuWasPaused) {
+    _menuWasPaused = player.paused && !_pausedByApp;
+    _pausedByApp = false;
+    if (player.running && !player.paused) {
       await _action(() => player.setPaused(true));
     }
     _syncPlayClock();
-    await _loadSlots();
     if (!mounted) return;
+    // The menu opens at once; the snapshot strip fills in behind it.
+    unawaited(_loadSlots());
+    if (PlayerWindow.hasFullScreen) unawaited(_readFullScreen());
     padNavigationEnabled.value = true;
     _hudTimer?.cancel();
     setState(() {
@@ -2222,6 +2277,11 @@ class _PlayerScreenState extends State<PlayerScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _menuOpen) _resumeFocus.requestFocus();
     });
+  }
+
+  Future<void> _readFullScreen() async {
+    final on = await _window.isFullScreen();
+    if (mounted) setState(() => _fullScreen = on);
   }
 
   /// Closes the pause layer. [resume] false leaves the session paused (the
@@ -2288,6 +2348,9 @@ class _PlayerScreenState extends State<PlayerScreen>
         );
         padNavigationEnabled.value = true;
         if (mounted) setState(() {});
+      case 'fullscreen':
+        await _window.setFullScreen(!_fullScreen);
+        if (mounted) setState(() => _fullScreen = !_fullScreen);
       case 'controls':
         await _controlsSheet(game);
       case 'restart':

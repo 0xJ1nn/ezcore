@@ -9,6 +9,7 @@
 #include "win32_window.h"
 
 class VideoChannel;
+class WindowChannel;
 
 // A window that hosts a Flutter view and its video texture.
 class FlutterWindow : public Win32Window {
@@ -33,6 +34,9 @@ class FlutterWindow : public Win32Window {
 
   // Registers the frame texture once the engine exists.
   std::unique_ptr<VideoChannel> video_;
+
+  // Keeps the display on and fills the screen when the player asks.
+  std::unique_ptr<WindowChannel> window_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

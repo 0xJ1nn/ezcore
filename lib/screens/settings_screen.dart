@@ -3,11 +3,13 @@
 import 'dart:async';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../brand/brand_mark.dart';
 import '../emu/pcm_output.dart';
 import 'bios_screen.dart';
+import '../services/player_window.dart';
 import '../services/art_backfill.dart';
 import '../services/game_art.dart';
 import '../services/gamepad.dart';
@@ -907,6 +909,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onTap: _openButtonEditor,
           ),
         );
+        if (PlayerWindow.hasFullScreen) {
+          add(
+            _row(
+              id: 'play.fullscreen',
+              label: 'Start games in full screen',
+              description: defaultTargetPlatform == TargetPlatform.macOS
+                  ? 'The game fills the screen when it starts. The pause menu '
+                        'switches it at any time.'
+                  : 'The game fills the screen when it starts. F11 or the '
+                        'pause menu switches it at any time.',
+              trailing: _Toggle(
+                value: _pref('startFullScreen', false),
+                label: 'Start games in full screen',
+                reduceMotion: reduceMotion,
+                onChanged: (v) => _toggleSetting('startFullScreen', v),
+              ),
+              onTap: () => _toggleSetting(
+                'startFullScreen',
+                !_pref('startFullScreen', false),
+              ),
+            ),
+          );
+        }
         break;
       case 'Controls':
         add(_remapRow('ctl.a', 'Confirm', input: 'a'));

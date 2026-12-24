@@ -50,6 +50,19 @@ class MainFlutterWindow: NSWindow {
   private var video: EzcoreVideoTextureBridge?
   private var audioChannel: FlutterMethodChannel?
   private var gamepad: GamepadBridge?
+  private var awake: NSObjectProtocol?
+
+  /// The display stays on while a game runs.
+  private func keepAwake(_ on: Bool) {
+    if on, awake == nil {
+      awake = ProcessInfo.processInfo.beginActivity(
+        options: [.idleDisplaySleepDisabled, .userInitiated], reason: "A game is running")
+    } else if !on, let activity = awake {
+      ProcessInfo.processInfo.endActivity(activity)
+      awake = nil
+    }
+  }
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -106,6 +119,23 @@ class MainFlutterWindow: NSWindow {
       case "saveBookmark": result(self.bookmarks.saveBookmark(path: path))
       case "startAccess": result(self.bookmarks.startAccess(path: path))
       case "stopAccess": self.bookmarks.stopAccess(path: path); result(nil)
+      default: result(FlutterMethodNotImplemented)
+      }
+    }
+
+    let window = FlutterMethodChannel(name: "ezcore/window", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    window.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else { return }
+      switch call.method {
+      case "keepAwake":
+        self.keepAwake(call.arguments as? Bool ?? false)
+        result(nil)
+      case "isFullScreen": result(self.styleMask.contains(.fullScreen))
+      case "setFullScreen":
+        if let on = call.arguments as? Bool, on != self.styleMask.contains(.fullScreen) {
+          self.toggleFullScreen(nil)
+        }
+        result(nil)
       default: result(FlutterMethodNotImplemented)
       }
     }
