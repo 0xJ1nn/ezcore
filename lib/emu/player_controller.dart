@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import '../models/cheat.dart';
 import '../models/memory_region.dart';
 import '../state/save_sync.dart';
@@ -70,24 +71,34 @@ class PlayerController extends ChangeNotifier {
   /// Keeps the composited textures current while the runtime owns frame
   /// pacing: the Android surface producer and the desktop bridge both need a
   /// nudge at display rate, while the timer path marks them in [_tick].
-  Timer? _videoTimer;
+  /// A [Ticker] runs once per display refresh, in step with the display
+  /// rather than with the game's rate, so a display at least as fast as the
+  /// game shows every frame.
+  Ticker? _videoTicker;
   void _startVideoPump() {
-    _videoTimer?.cancel();
-    _videoTimer = null;
+    _stopVideoPump();
     if (!_usingNativeLoop || !running || paused ||
         (!usingTexture && videoTexture.textureId == null)) {
       return;
     }
-    _videoTimer = Timer.periodic(
-      Duration(microseconds: (1000000 / _fps).round().clamp(0, 1000000)),
-      (_) {
-        if (_closed || paused || _disposed) return;
-        if (usingTexture) unawaited(video.markFrame());
-        if (videoTexture.textureId != null) {
-          unawaited(videoTexture.frameReady());
-        }
-      },
-    );
+    _videoTicker = Ticker(_onVideoTick, debugLabel: 'ezcore video pump');
+    _videoTicker!.start();
+  }
+
+  void _stopVideoPump() {
+    _videoTicker?.stop();
+    _videoTicker?.dispose();
+    _videoTicker = null;
+  }
+
+  void _onVideoTick(Duration _) {
+    if (_closed || paused || _disposed || !running || !_usingNativeLoop) return;
+    final lifecycle = SchedulerBinding.instance.lifecycleState;
+    if (lifecycle != null && lifecycle != ui.AppLifecycleState.resumed) return;
+    if (usingTexture) unawaited(video.markFrame());
+    if (videoTexture.textureId != null) {
+      unawaited(videoTexture.frameReady());
+    }
   }
 
 
@@ -542,7 +553,7 @@ class PlayerController extends ChangeNotifier {
     if (_closed || !running) return;
     paused = value;
     _timer?.cancel();
-    if (value) _videoTimer?.cancel();
+    if (value) _stopVideoPump();
     await _inFlight;
     if (_usingNativeLoop) {
       final loop = _loop!;
@@ -737,7 +748,7 @@ class PlayerController extends ChangeNotifier {
     coreShutdownRequested = false;
     _onCoreShutdown = null;
     _timer?.cancel();
-    _videoTimer?.cancel();
+    _stopVideoPump();
     // A stuck core never answers; the worker's own limit deals with it.
     await _inFlight?.timeout(const Duration(seconds: 2), onTimeout: () {});
     final loop = _loop;

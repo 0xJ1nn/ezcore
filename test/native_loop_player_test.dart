@@ -243,6 +243,16 @@ class _RunnerTexture extends DesktopVideoTexture {
   Future<bool> frameReady() async => true;
 }
 
+/// Counts how many display refreshes asked the runner for a frame.
+class _CountingRunnerTexture extends _RunnerTexture {
+  int ready = 0;
+  @override
+  Future<bool> frameReady() async {
+    ready++;
+    return true;
+  }
+}
+
 /// The Android surface texture, without a platform channel.
 class _FakeVideo extends VideoTextureController {
   _FakeVideo({this.failCreate = false, List<String>? events})
@@ -809,6 +819,60 @@ void main() {
       expect(binding.starts, 0);
       expect(backend.frames, greaterThan(0));
       expect(audio.started, 1, reason: 'the timer path keeps its Dart sink');
+    } finally {
+      await player.close();
+      player.dispose();
+    }
+  });
+
+  testWidgets('the video pump follows the display and stops when idle',
+      (tester) async {
+    final binding = _FakeBinding();
+    final texture = _CountingRunnerTexture();
+    final player = _player(
+      backend: _FakeBackend(),
+      texture: texture,
+      settings: const {kNativeFrameLoopSetting: 'loop'},
+      probe: ({required runtimeRef, required sessionAddress, required fps}) =>
+          NativeLoopSession(
+        binding: binding,
+        sessionAddress: sessionAddress,
+        fps: fps,
+      ),
+    );
+    try {
+      await tester.runAsync(() => _open(player));
+      expect(player.usingNativeLoop, isTrue);
+      // One request per display refresh, not one per game frame.
+      final start = texture.ready;
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(texture.ready - start, 6);
+
+      // Paused: the display keeps refreshing, the pump is quiet.
+      await player.setPaused(true);
+      final pausedAt = texture.ready;
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(texture.ready, pausedAt);
+
+      // Resumed: it runs again at the display rate.
+      await player.setPaused(false);
+      final resumedAt = texture.ready;
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(texture.ready - resumedAt, 4);
+
+      // Closed: no request after the session is gone.
+      await player.close();
+      final closedAt = texture.ready;
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(texture.ready, closedAt);
     } finally {
       await player.close();
       player.dispose();
