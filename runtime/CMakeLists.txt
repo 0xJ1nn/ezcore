@@ -101,6 +101,19 @@ target_link_libraries(test_video_blit PRIVATE ezcore_runtime)
 target_include_directories(test_video_blit PRIVATE include)
 add_test(NAME video_blit COMMAND test_video_blit)
 
+# The run loop presents into an attached window on its own thread: every frame
+# reaches the window, a mid-game size change is followed, fast-forward stays
+# within the presentation limit, and detach waits for an in-progress present.
+# A fake window table replaces ANativeWindow so this runs on every host.
+add_executable(test_video_loop test/test_video_loop.c)
+target_link_libraries(test_video_loop PRIVATE ezcore_runtime)
+target_include_directories(test_video_loop PRIVATE include src)
+add_dependencies(test_video_loop synth_libretro synth_dynamic_av_libretro)
+add_test(NAME video_loop
+  COMMAND test_video_loop
+    $<TARGET_FILE:synth_libretro>
+    $<TARGET_FILE:synth_dynamic_av_libretro>)
+
 # --- Synthetic test core (deterministic, no ROMs needed) ---
 add_library(synth_libretro SHARED
   test/synth_core/synth_test_core.c

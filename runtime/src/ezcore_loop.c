@@ -852,6 +852,11 @@ static void run_loop(void *arg) {
       unlock_spin(&g_run_lock);
       atomic_fetch_add_explicit(&loop->frames_run, 1, memory_order_relaxed);
       publish_frame(loop, loop->session);
+      /* Present on the core's thread: only it may read the frame pixels.
+       * Fast-forward runs a batch of frames per normal frame period, so the
+       * last frame of the batch is the one shown there; the window lock must
+       * never pace the game faster than the display. */
+      if (i + 1 == count) ezcore_video_present(loop->session);
       if (atomic_load_explicit(&loop->stop, memory_order_acquire)) break;
     }
     double elapsed_ms = (ez_now_seconds() - started) * 1000.0;

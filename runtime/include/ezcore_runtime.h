@@ -220,13 +220,16 @@ const uint32_t *ezcore_frame_pixels(ezcore_session *s, unsigned *w, unsigned *h)
  * A Flutter SurfaceProducer owns an android.view.Surface. Its ANativeWindow is
  * attached to a session here, and each completed frame is blitted into the
  * window (CPU-core path). HW-render cores hand an EGL surface to the bridge in
- * later work; this path is the RGBA blit both use for presentation. The same
- * calls work with a fake window handle on a host for state tests, but only an
- * Android build can present into a real ANativeWindow. */
+ * later work; this path is the RGBA blit both use for presentation. Attach
+ * takes a reference to the handle and detach releases it, so the caller's
+ * reference remains the caller's to release. The same calls work with a fake
+ * window handle on a host for state tests, but only an Android build can
+ * present into a real ANativeWindow. */
 typedef struct {
   uint64_t presents;       /* frames copied into the window */
   uint64_t failed_presents;/* present calls with no frame or no window */
-  unsigned width;          /* geometry set at attach time */
+  uint64_t geometry_changes;/* times present resized the window to a new frame size */
+  unsigned width;          /* current window geometry */
   unsigned height;
   bool attached;
 } ezcore_video_statistics;
