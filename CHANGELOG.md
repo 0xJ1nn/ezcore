@@ -7,6 +7,7 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- Games start on Android phones and on the iPhone. The Android build changed the core files after they were recorded, and the iPhone app lacked the runtime and looked for its cores outside the app, so both refused to play. [ios, android]
 - First start: each choice under "Pick a look" shows its own arrangement. When a game needs a system that is not installed, the list says whether you can install it. [ios, android, macos, linux, windows]
 - The small picture of a snapshot, and the picture behind the pause menu, show the last moment of the game instead of one a frame or two older. [linux, windows]
 - New Game Boy Color games open in the Game Boy core instead of the Game Boy Advance one. Games already in the library keep their core, and with it their snapshots. [ios, android, macos, linux, windows]

@@ -143,19 +143,17 @@ final class PcmAudioSink {
         result(FlutterError(code: "audio", message: error.localizedDescription, details: nil))
       }
     }
-    // Packaged native locations: cores copy into ezcore-cores/ at archive
-    // time (scripts/release.sh); the runtime links statically, so Dart
-    // binds the current process instead of dlopening a path.
+    // Where scripts/ios_copy_cores.sh put the cores and the runtime.
     let native = FlutterMethodChannel(name: "ezcore/native",
                                       binaryMessenger: engineBridge.applicationRegistrar.messenger())
     native.setMethodCallHandler { call, result in
       switch call.method {
       case "bundledCoresDir":
         // Cores ship as framework bundles in Frameworks/ (App Store bundle
-        // rules); the runtime is statically linked.
+        // rules), and so does the runtime.
         result(Bundle.main.bundlePath + "/Frameworks")
       case "runtimeRef":
-        result(["kind": "path", "path": Bundle.main.bundlePath + "/Frameworks/libezcore_runtime.dylib"])
+        result(["kind": "path", "path": Bundle.main.bundlePath + "/Frameworks/ezcore_runtime.framework/libezcore_runtime.dylib"])
       default: result(FlutterMethodNotImplemented)
       }
     }
