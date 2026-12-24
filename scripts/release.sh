@@ -190,6 +190,8 @@ case "$PLATFORM" in
     # x86_64 device support it cannot deliver (no cores for those ABIs).
     # This APK is downloaded, not sold: it links to the sponsorship page.
     gate flutter build apk --release --target-platform android-arm64 --dart-define=EZCORE_BUILD=direct
+    gate python3 "$ROOT/scripts/check_android_cores.py" \
+      "$ROOT/build/app/outputs/flutter-apk/app-release.apk"
     ;;
   ios)
     # No signed iOS release path exists here: no archive, no .ipa and no

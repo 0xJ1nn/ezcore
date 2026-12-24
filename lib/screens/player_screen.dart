@@ -456,6 +456,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         );
       }
       final root =
+          widget.state.coresInApp ??
           widget.state.settings['coreDirectory'] as String? ??
           Platform.environment['EZCORE_CORES_DIR'] ??
           _vaultCoresRoot() ??

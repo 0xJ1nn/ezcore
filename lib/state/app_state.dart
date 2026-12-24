@@ -161,6 +161,13 @@ class AppState extends ChangeNotifier {
   /// packages installed after boot join the same scan.
   String? coreRootPath;
 
+  /// Where the cores are inside the app, on a system that runs native code
+  /// from there and nowhere else (iOS). Null on every other system.
+  String? coresInApp;
+
+  @visibleForTesting
+  static bool runsCoresInApp = Platform.isIOS;
+
   /// Layouts shipped by installed core packages (controls as data), read from the
   /// same core root discovery scans.
   late final packageLayouts = PackageLayouts(() => coreRootPath);
@@ -236,13 +243,13 @@ class AppState extends ChangeNotifier {
       // Load the merged catalog (single file — reliable asset bundling)
       final catalogRaw = await rootBundle.loadString('cores/catalog.json');
       final catalog = json.decode(catalogRaw) as Map<String, dynamic>;
-      // iOS bundles cores as signed frameworks inside the app. Xcode re-signs
-      // them, so their bytes differ from the build-time pin. The app bundle
-      // signature is the trust root here: hash the shipped framework at
-      // startup and use that as the pin for bundled cores. Downloaded and
-      // user cores keep their published sha256 unchanged.
-      if (Platform.isIOS) {
-        final bundleRoot = await createNativeDirs().bundledCoresDir();
+      // iOS bundles cores as signed frameworks inside the app. Signing
+      // changes their bytes, so they differ from the build-time pin. The app
+      // bundle signature is the trust root here: hash the shipped framework
+      // at startup and use that as the pin for bundled cores.
+      if (runsCoresInApp) {
+        final bundleRoot = await MethodChannelNativeDirs().bundledCoresDir();
+        coresInApp = bundleRoot;
         if (bundleRoot != null) {
           const verifier = DartHashVerifier();
           for (final entry in catalog.values) {
@@ -253,7 +260,8 @@ class AppState extends ChangeNotifier {
               '$bundleRoot/${id}_libretro.framework/${id}_libretro.dylib',
             );
             if (!shipped.existsSync()) continue;
-            (m['artifacts'] as Map<String, dynamic>)['ios-arm64'] =
+            (m['artifacts'] as Map<String, dynamic>)[CoreDiscovery
+                    .platformKey] =
                 (await verifier.sha256File(shipped.path)).toLowerCase();
           }
         }
@@ -291,6 +299,7 @@ class AppState extends ChangeNotifier {
         _settings = Map<String, dynamic>.from(persisted.settings);
       }
       final coreRoot =
+          coresInApp ??
           _settings['coreDirectory'] as String? ??
           Platform.environment['EZCORE_CORES_DIR'] ??
           await _stagedVaultRoot() ??
@@ -502,7 +511,15 @@ class AppState extends ChangeNotifier {
       );
     }
     final provider = _coreDirProvider;
-    if (!needsDownload(m) && provider != null) {
+    final inApp = coresInApp;
+    if (inApp != null) {
+      if (await CoreDiscovery(Directory(inApp)).verifiedPath(m) == null) {
+        throw CoreDownloadException(
+          CoreDownloadFailure.noAssetForPlatform,
+          'No verified ${m.name} build exists for this device.',
+        );
+      }
+    } else if (!needsDownload(m) && provider != null) {
       // A bundled core removed earlier has no vault copy left. Re-stage its
       // verified bytes from the app bundle before marking it installed again,
       // or the next launch would fail to find a core.

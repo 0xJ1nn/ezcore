@@ -28,6 +28,11 @@ class CoreDiscovery {
         : Platform.isWindows
         ? '.dll'
         : '.so';
+    final framework = File(
+      '${root.path}/${manifest.id}_libretro.framework/'
+      '${manifest.id}_libretro$suffix',
+    );
+    if (await framework.exists()) return _verified(framework, manifest, pin);
     final dir = Directory('${root.path}/${manifest.id}');
     if (!await dir.exists()) return null;
     final candidates = await dir
@@ -40,7 +45,11 @@ class CoreDiscovery {
         )
         .toList();
     if (candidates.length != 1) return null;
-    final path = candidates.single.absolute.path;
+    return _verified(candidates.single as File, manifest, pin);
+  }
+
+  Future<String> _verified(File file, CoreManifest manifest, String pin) async {
+    final path = file.absolute.path;
     // Sidecar-gated: unchanged files skip re-hashing (mobile startup would
     // otherwise re-hash tens of MB per boot); any change re-verifies fully.
     final ok = await verifyPinnedFile(path, pin, hashes: _hashes);

@@ -63,6 +63,9 @@ android {
     packagingOptions {
         jniLibs {
             useLegacyPackaging = true
+            // The app checks each core against its recorded SHA-256. Gradle
+            // would strip the file once more and change it.
+            keepDebugSymbols += "**/*_libretro.so"
             // arm64-v8a only: the emulator cores ship for arm64 alone. AAR
             // dependencies drag in stray non-arm64 copies (libdartjni.so)
             // that make the APK advertise armeabi-v7a/x86_64 device
