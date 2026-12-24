@@ -40,7 +40,8 @@ enum LibraryLook {
   LibraryLook get next => values[(index + 1) % values.length];
 }
 
-/// One chip in the library's filter row: a system, All games or Favorites.
+/// One chip in the library's filter row: All games, Favorites, one of the
+/// user's collections, or a system.
 class LibraryFilterChip {
   const LibraryFilterChip({
     required this.id,
@@ -464,8 +465,8 @@ class LibraryViewChip extends StatelessWidget {
   }
 }
 
-/// The system chips: All games, Favorites, then one per system present, each
-/// with its count (§8.1). The row scrolls when it cannot fit.
+/// The filter chips: All games, Favorites, the user's collections, then one per
+/// system present, each with its count (§8.1). The row scrolls when it cannot fit.
 class LibraryChips extends StatelessWidget {
   const LibraryChips({
     super.key,
@@ -477,11 +478,15 @@ class LibraryChips extends StatelessWidget {
     this.fontSize = 14,
     this.fade = true,
     this.showCounts = true,
+    this.onMenu,
   });
 
   final List<LibraryFilterChip> chips;
   final String selectedId;
   final ValueChanged<String> onSelected;
+
+  /// A long press or a right click on a chip.
+  final ValueChanged<String>? onMenu;
   final EdgeInsets padding;
   final double height;
   final double fontSize;
@@ -509,6 +514,7 @@ class LibraryChips extends StatelessWidget {
           fontSize: fontSize,
           showCount: showCounts,
           onTap: () => onSelected(chip.id),
+          onMenu: onMenu == null ? null : () => onMenu!(chip.id),
         );
       },
     );
@@ -535,6 +541,7 @@ class _Chip extends StatelessWidget {
     required this.fontSize,
     required this.showCount,
     required this.onTap,
+    this.onMenu,
   });
 
   final LibraryFilterChip chip;
@@ -543,6 +550,7 @@ class _Chip extends StatelessWidget {
   final double fontSize;
   final bool showCount;
   final VoidCallback onTap;
+  final VoidCallback? onMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -555,6 +563,8 @@ class _Chip extends StatelessWidget {
         type: MaterialType.transparency,
         child: InkWell(
           onTap: onTap,
+          onLongPress: onMenu,
+          onSecondaryTap: onMenu,
           borderRadius: BorderRadius.circular(height / 2),
           child: AnimatedContainer(
             duration: Tokens.fastDur,
@@ -617,6 +627,7 @@ class LibraryTitle extends StatelessWidget {
     this.countSize = 16,
     this.showCount = true,
     this.compactCount = false,
+    this.onChoose,
   });
 
   final String title;
@@ -629,16 +640,20 @@ class LibraryTitle extends StatelessWidget {
   /// does; every wider family spells out "12 games".
   final bool compactCount;
 
+  /// Opens the list of what the library can show, where no chips are drawn.
+  final VoidCallback? onChoose;
+
   @override
   Widget build(BuildContext context) {
     final label = compactCount
         ? '$count'
         : (count == 1 ? '1 game' : '$count games');
-    return Column(
+    final block = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         Row(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.baseline,
           textBaseline: TextBaseline.alphabetic,
           children: [
@@ -669,6 +684,26 @@ class LibraryTitle extends StatelessWidget {
           ],
         ),
       ],
+    );
+    if (onChoose == null) return block;
+    return Semantics(
+      button: true,
+      hint: 'Choose what to show',
+      child: InkWell(
+        onTap: onChoose,
+        borderRadius: BorderRadius.circular(12),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(child: block),
+              const SizedBox(width: 6),
+              const Icon(Symbols.expandMore, size: 20, color: Tokens.muted),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

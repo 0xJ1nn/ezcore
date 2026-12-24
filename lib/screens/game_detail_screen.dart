@@ -24,6 +24,7 @@ import '../widgets/orbit_dialog.dart';
 import '../widgets/orbit_sheet.dart';
 import '../widgets/snapshot_menu.dart';
 import '../widgets/snapshot_still.dart';
+import '../widgets/collections_sheet.dart';
 import '../widgets/orbit_widgets.dart';
 import '../widgets/pad_navigator.dart' show MainControl;
 import 'cheats_screen.dart';
@@ -94,6 +95,11 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
           icon: Symbols.favorite,
           value: 'favourite',
         ),
+        const OrbitSheetItem(
+          label: 'Collections',
+          icon: Symbols.folderSpecial,
+          value: 'collections',
+        ),
         if (cores.length > 1)
           const OrbitSheetItem(
             label: 'Change core',
@@ -128,6 +134,8 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
     switch (choice) {
       case 'favourite':
         state.toggleFavorite(g.id);
+      case 'collections':
+        await showGameCollections(context, state: state, game: g);
       case 'core':
         await _chooseCore(g, cores);
       case 'cheats':

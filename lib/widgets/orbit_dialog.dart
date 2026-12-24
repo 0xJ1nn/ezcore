@@ -419,3 +419,101 @@ Future<void> showOrbitErrorDialog(
     ],
   );
 }
+
+/// Asks for a short text, starting from [initial]. [check] says in plain words
+/// what is wrong with it, or null. Null when the user cancels.
+Future<String?> askOrbitText(
+  BuildContext context, {
+  required String title,
+  required String initial,
+  required int maxLength,
+  required String? Function(String value) check,
+  required String confirmLabel,
+  String cancelLabel = 'Cancel',
+  String hint = 'A name you will know',
+}) => showDialog<String>(
+  context: context,
+  builder: (_) => _TextDialog(
+    title: title,
+    initial: initial,
+    maxLength: maxLength,
+    check: check,
+    confirmLabel: confirmLabel,
+    cancelLabel: cancelLabel,
+    hint: hint,
+  ),
+);
+
+class _TextDialog extends StatefulWidget {
+  const _TextDialog({
+    required this.title,
+    required this.initial,
+    required this.maxLength,
+    required this.check,
+    required this.confirmLabel,
+    required this.cancelLabel,
+    required this.hint,
+  });
+
+  final String title;
+  final String initial;
+  final int maxLength;
+  final String? Function(String value) check;
+  final String confirmLabel;
+  final String cancelLabel;
+  final String hint;
+
+  @override
+  State<_TextDialog> createState() => _TextDialogState();
+}
+
+class _TextDialogState extends State<_TextDialog> {
+  late final _text = TextEditingController(text: widget.initial)
+    ..selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: widget.initial.length,
+    );
+  String? _problem;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final value = _text.text.trim();
+    final problem = widget.check(value);
+    if (problem == null) return Navigator.of(context).pop(value);
+    setState(() => _problem = problem);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    backgroundColor: Tokens.panel,
+    scrollable: true,
+    title: Text(widget.title, style: Tokens.body(size: 18)),
+    content: TextField(
+      controller: _text,
+      autofocus: true,
+      maxLength: widget.maxLength,
+      style: Tokens.body(size: 15),
+      decoration: InputDecoration(
+        hintText: widget.hint,
+        errorText: _problem,
+        errorMaxLines: 3,
+      ),
+      onChanged: (_) {
+        if (_problem != null) setState(() => _problem = null);
+      },
+      onSubmitted: (_) => _submit(),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: Text(widget.cancelLabel),
+      ),
+      TextButton(onPressed: _submit, child: Text(widget.confirmLabel)),
+    ],
+  );
+}

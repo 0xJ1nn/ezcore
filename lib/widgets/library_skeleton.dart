@@ -63,7 +63,7 @@ class _LibrarySkeletonState extends State<LibrarySkeleton>
         ),
         const SizedBox(height: 34),
         const Text(
-          'Reading your collection…',
+          'Reading your library…',
           textAlign: TextAlign.center,
           style: TextStyle(
             fontFamily: Tokens.bodyFamily,

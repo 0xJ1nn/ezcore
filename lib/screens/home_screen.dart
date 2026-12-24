@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../models/game_collection.dart';
 import '../models/game_entry.dart';
 import '../services/human_time.dart';
 import '../services/system_labels.dart';
@@ -13,6 +14,7 @@ import '../theme/layout.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
 import '../widgets/collection_view.dart' show libraryViewKey;
+import '../widgets/collections_sheet.dart';
 import '../widgets/context_menu.dart';
 import '../widgets/cover_flow.dart';
 import '../widgets/empty_library.dart';
@@ -82,6 +84,7 @@ enum _Sort {
 /// Filter ids that are not a system id.
 const _favoritesTab = 'favorites';
 const _allTab = 'all';
+const _collectionTab = 'collection:';
 
 /// The id the shelf registers with the single focus owner. A row-end bump and
 /// the dock's "back up to the selected cover" both aim at this node.
@@ -199,7 +202,8 @@ List<GameEntry> _inDeviceOrder(List<GameEntry> games) {
 class _HomeScreenState extends State<HomeScreen> {
   final _search = TextEditingController();
   final _searchFocus = FocusNode(debugLabel: 'library search');
-  String _filter = _allTab; // _allTab, _favoritesTab or a system id
+  // _allTab, _favoritesTab, _collectionTab and an id, or a system id
+  String _filter = _allTab;
   _Sort _sort = _Sort.recent;
   String? _selectedId;
   bool _phoneSearchOpen = false;
@@ -365,12 +369,15 @@ class _HomeScreenState extends State<HomeScreen> {
 
   List<GameEntry> _visible() {
     final q = _search.text.trim().toLowerCase();
+    final collection = _collection;
     final out = state.games.where((g) {
       switch (_filter) {
         case _allTab:
           break;
         case _favoritesTab:
           if (!g.favorite) return false;
+        case _ when collection != null:
+          if (!collection.contains(g.id)) return false;
         default:
           if (g.system != _filter) return false;
       }
@@ -408,6 +415,65 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _select(GameEntry g) => setState(() => _selectedId = g.id);
+
+  /// The collection the library shows, or null.
+  GameCollection? get _collection => state.collections
+      .where((c) => _filter == '$_collectionTab${c.id}')
+      .firstOrNull;
+
+  void _show(String filter) => setState(() {
+    _filter = filter;
+    _selectedId = null;
+  });
+
+  /// A long press or right click on a chip: a collection's own menu.
+  void _openChipMenu(String id) {
+    if (!id.startsWith(_collectionTab)) return;
+    showCollectionMenu(
+      context,
+      state: state,
+      id: id.substring(_collectionTab.length),
+    );
+  }
+
+  /// Everything the library can show, for the families that draw no chips.
+  Future<void> _chooseFilter() async {
+    final choice = await showOrbitOptionsSheet<String>(
+      context,
+      title: 'Show',
+      items: [
+        for (final chip in _chips())
+          OrbitSheetItem(
+            label: chip.label,
+            icon: chip.id == _filter
+                ? Symbols.check
+                : switch (chip.id) {
+                    _allTab => Symbols.apps,
+                    _favoritesTab => Symbols.favorite,
+                    final id when id.startsWith(_collectionTab) =>
+                      Symbols.folderSpecial,
+                    _ => Symbols.videogameAsset,
+                  },
+            value: chip.id,
+            note: '${chip.count}',
+            lit: chip.id == _filter,
+          ),
+        const OrbitSheetItem(
+          label: 'Edit collections',
+          icon: Symbols.tune,
+          value: _editCollections,
+        ),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    if (choice == _editCollections) {
+      await showCollections(context, state: state);
+    } else {
+      _show(choice);
+    }
+  }
+
+  static const _editCollections = 'edit-collections';
 
   List<LibraryFilterChip> _chips({bool phone = false}) {
     final games = state.games;
@@ -459,6 +525,12 @@ class _HomeScreenState extends State<HomeScreen> {
         label: 'Favorites',
         count: games.where((g) => g.favorite).length,
       ),
+      for (final c in state.collections)
+        LibraryFilterChip(
+          id: '$_collectionTab${c.id}',
+          label: c.name,
+          count: state.gamesIn(c).length,
+        ),
       for (final s in systems)
         LibraryFilterChip(id: s, label: systemCode(s), count: counts[s] ?? 0),
     ];
@@ -599,6 +671,10 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _body(double width, double height) {
+    // The collection on show was deleted.
+    if (_filter.startsWith(_collectionTab) && _collection == null) {
+      _filter = _allTab;
+    }
     if (widget.loading) return const LibrarySkeleton();
     final games = state.games;
     if (games.isEmpty) {
@@ -727,7 +803,11 @@ class _HomeScreenState extends State<HomeScreen> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
                 child: LibraryTitle(
-                  count: state.games.length,
+                  title: _filter == _allTab
+                      ? 'Library'
+                      : _chips().firstWhere((c) => c.id == _filter).label,
+                  onChoose: _chooseFilter,
+                  count: visible.length,
                   titleSize: 20,
                   countSize: 12,
                 ),
@@ -1042,8 +1122,13 @@ class _HomeScreenState extends State<HomeScreen> {
     // old shell, with the content band still starting at y=236 (§8.1).
     final gapAfterHeader = mini ? 6.0 : (desktop ? 28.0 : 14.0);
 
+    final shown = chips.where((c) => c.id == _filter).firstOrNull;
     final title = LibraryTitle(
-      count: state.games.length,
+      title: showChips || _filter == _allTab || shown == null
+          ? 'Library'
+          : shown.label,
+      onChoose: showTools && !showChips ? _chooseFilter : null,
+      count: showChips || shown == null ? state.games.length : shown.count,
       titleSize: titleSize,
       countSize: desktop ? 16 : 14,
       showCount: !mini && shape != _LibraryShape.tabletPortrait,
@@ -1225,10 +1310,8 @@ class _HomeScreenState extends State<HomeScreen> {
           LibraryChips(
             chips: chips,
             selectedId: _filter,
-            onSelected: (id) => setState(() {
-              _filter = id;
-              _selectedId = null;
-            }),
+            onSelected: _show,
+            onMenu: _openChipMenu,
             height: desktop ? 38 : (phone ? 32 : 36),
             fontSize: desktop ? 14 : 13,
             showCounts: desktop,
@@ -1454,9 +1537,14 @@ class _HomeScreenState extends State<HomeScreen> {
           icon: Symbols.favorite,
           value: 'favorite',
         ),
+        const OrbitSheetItem(
+          label: 'Collections',
+          icon: Symbols.folderSpecial,
+          value: 'collections',
+        ),
         OrbitSheetItem(label: 'Cheats', icon: Symbols.bolt, value: 'cheats'),
         OrbitSheetItem(
-          label: 'Remove from collection',
+          label: 'Remove from library',
           icon: Symbols.delete,
           value: 'remove',
           danger: true,
@@ -1500,6 +1588,11 @@ class _HomeScreenState extends State<HomeScreen> {
           value: 'favorite',
           shortcut: 'F',
         ),
+        ContextMenuItem(
+          label: 'Collections',
+          icon: Symbols.folderSpecial,
+          value: 'collections',
+        ),
         ContextMenuItem(label: 'Cheats', icon: Symbols.bolt, value: 'cheats'),
         ContextMenuItem(
           label: 'Show file',
@@ -1507,7 +1600,7 @@ class _HomeScreenState extends State<HomeScreen> {
           value: 'file',
         ),
         ContextMenuItem(
-          label: 'Remove from collection',
+          label: 'Remove from library',
           icon: Symbols.delete,
           value: 'remove',
           shortcut: 'Del',
@@ -1528,6 +1621,8 @@ class _HomeScreenState extends State<HomeScreen> {
         _openDetail(game);
       case 'favorite':
         state.toggleFavorite(game.id);
+      case 'collections':
+        await showGameCollections(context, state: state, game: game);
       case 'cheats':
         _openCheats(game);
       case 'file':
@@ -1544,7 +1639,7 @@ class _HomeScreenState extends State<HomeScreen> {
       context,
       title: 'Remove ${game.title}?',
       body:
-          'This removes the game from your collection. The file on this '
+          'This removes the game from your library. The file on this '
           'device is not touched, so you can add it again at any time.',
       confirmLabel: 'Remove',
       cancelLabel: 'Keep it',
@@ -1923,6 +2018,9 @@ class _HomeScreenState extends State<HomeScreen> {
             : switch (_filter) {
                 _favoritesTab =>
                   'No favorites yet. Tap ♡ on a game to keep it here.',
+                _ when _collection != null =>
+                  'No games here yet. Open a game\'s options and choose '
+                      'Collections to add it.',
                 _ => 'No games match. Try another filter or search.',
               },
         style: Tokens.body(size: 14, color: Tokens.muted),

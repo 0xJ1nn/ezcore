@@ -42,6 +42,7 @@ import '../state/save_sync.dart';
 import '../theme/layout.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
+import '../widgets/collections_sheet.dart';
 import '../widgets/controllers_sheet.dart';
 import '../widgets/orbit_overlays.dart';
 import '../widgets/orbit_widgets.dart';
@@ -2516,6 +2517,11 @@ class _PlayerScreenState extends State<PlayerScreen>
           icon: Symbols.sportsEsports,
           value: 'players',
         ),
+        const OrbitSheetItem(
+          label: 'Collections',
+          icon: Symbols.folderSpecial,
+          value: 'collections',
+        ),
         OrbitSheetItem(
           label: padVisible
               ? 'Hide on-screen controls'
@@ -2571,6 +2577,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       case 'players':
         await showControllersSheet(context, gamepads: _gamepads);
         if (mounted) setState(() {});
+      case 'collections':
+        await showGameCollections(context, state: widget.state, game: game);
       case 'touch':
         setState(() => padVisible = !padVisible);
         await widget.state.setSetting('touchOverlay', padVisible);
