@@ -7,6 +7,7 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- Leaving a game can no longer crash the app while its last picture is still being read. [linux, windows]
 - A save made inside a game reaches the disk when the game pauses, when you switch to another app and with every snapshot. It used to be written only when you left the game, so it was lost when a phone closed ezCORE in the background. [ios, android, macos, linux, windows]
 - A crash while a snapshot is written no longer damages the one it replaces. [ios, android, macos, linux, windows]
 - Looking up covers finds them. It asked for the file's name in small letters, which the public collection never has. [ios, android, macos, linux, windows]
