@@ -119,7 +119,7 @@ void main() {
     expect(find.text('Scanning ~/Games'), findsOneWidget);
     expect(find.text('Games/NDS/paper_lunar.nds'), findsOneWidget);
     expect(find.text('New'), findsNWidgets(3));
-    expect(find.text('Already in collection'), findsOneWidget);
+    expect(find.text('Already in library'), findsOneWidget);
     expect(find.text('No system installed'), findsOneWidget);
     expect(find.text('Not a game'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -164,7 +164,7 @@ void main() {
     // The region tag is metadata, not part of the title.
     expect(find.text('Riverlight'), findsOneWidget);
     expect(find.text('riverlight (USA).nes'), findsNothing);
-    expect(find.textContaining('One file was already in your collection'),
+    expect(find.textContaining('One file was already in your library'),
         findsOneWidget);
     expect(tester.takeException(), isNull);
 

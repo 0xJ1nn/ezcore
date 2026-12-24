@@ -67,6 +67,7 @@ All notable changes to ezCORE are documented here. The format follows
 - The Mega Drive / Mega CD core is no longer offered. Its licence requires a source offer that this release does not carry, so it is listed as a hold like the Switch and 3DS cores, and nothing is built, downloaded or bundled for it. Master System, Game Gear and SG-1000 content is unaffected. [ios, android, macos, linux, windows]
 
 ### Added
+- Collections: your own lists of games. Put a game in one from its options, its page or the pause menu; pick a collection beside Favorites, or by tapping the library's title on phones and tablets. Rename, reorder or delete them there too. Deleting a list never removes its games. [ios, android, macos, linux, windows]
 - Up to four controllers, each its own player. "Controllers and players", in the pause menu's Controls and in Settings, shows which one is which, lights the one you press and lets you change it. Each player can have their own buttons. ezCORE says which player a controller is when it connects during a game. [ios, android, macos, linux, windows]
 - The iPhone app carries Apple's privacy manifest: it tracks nobody and collects nothing. [ios]
 - Full screen on computers: F11 anywhere, "Full screen" in the pause menu, or "Start games in full screen" in Settings. On phones and tablets the system bars hide during a game; a swipe shows them. [ios, android, macos, linux, windows]

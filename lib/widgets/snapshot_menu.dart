@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import '../screens/game_detail_screen.dart' show saveName, snapshotWhen;
 import '../state/save_sync.dart';
 import '../theme/symbols.dart';
-import '../theme/tokens.dart';
 import '../widgets/orbit_dialog.dart';
 import '../widgets/orbit_sheet.dart';
 
@@ -59,55 +58,16 @@ Future<SnapshotAction?> showSnapshotMenu(
 /// The name is checked here so the player is told what is wrong in plain
 /// words, and checked again in the provider, which is the one gate that
 /// every rename passes.
-Future<String?> askSnapshotName(BuildContext context, SaveSlot slot) {
-  final controller = TextEditingController(text: saveName(slot.id));
-  return showDialog<String>(
-    context: context,
-    builder: (dialog) => StatefulBuilder(
-      builder: (dialog, setState) {
-        String? problem;
-        void submit(String value) {
-          final name = value.trim();
-          final wrong = checkSnapshotName(name);
-          if (wrong != null) {
-            setState(() => problem = wrong);
-            return;
-          }
-          Navigator.of(dialog).pop(name);
-        }
-
-        return AlertDialog(
-          backgroundColor: Tokens.panel,
-          title: Text('Name this snapshot', style: Tokens.body(size: 18)),
-          content: TextField(
-            controller: controller,
-            autofocus: true,
-            maxLength: maxSnapshotNameLength,
-            style: Tokens.body(size: 15),
-            decoration: InputDecoration(
-              hintText: 'A name you will know',
-              errorText: problem,
-            ),
-            onChanged: (_) {
-              if (problem != null) setState(() => problem = null);
-            },
-            onSubmitted: submit,
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialog).pop(),
-              child: const Text('Keep'),
-            ),
-            TextButton(
-              onPressed: () => submit(controller.text),
-              child: const Text('Rename'),
-            ),
-          ],
-        );
-      },
-    ),
-  ).whenComplete(controller.dispose);
-}
+Future<String?> askSnapshotName(BuildContext context, SaveSlot slot) =>
+    askOrbitText(
+      context,
+      title: 'Name this snapshot',
+      initial: saveName(slot.id),
+      maxLength: maxSnapshotNameLength,
+      check: checkSnapshotName,
+      confirmLabel: 'Rename',
+      cancelLabel: 'Keep',
+    );
 
 /// Asks before a delete, with the safe choice first. True means delete.
 Future<bool> confirmSnapshotDelete(BuildContext context, SaveSlot slot) async {

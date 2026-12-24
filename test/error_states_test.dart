@@ -97,7 +97,7 @@ void main() {
   testWidgets('loading skeleton shows the shimmer and reading note', (t) async {
     await t.pumpWidget(_host(const LibrarySkeleton()));
     expect(find.byKey(const Key('library-skeleton')), findsOneWidget);
-    expect(find.text('Reading your collection…'), findsOneWidget);
+    expect(find.text('Reading your library…'), findsOneWidget);
   });
 
   testWidgets('HomeScreen routes empty and loading to the new states', (t) async {
@@ -225,7 +225,7 @@ void main() {
         items: const [
           ContextMenuItem(label: 'Resume', icon: Symbols.playArrow, value: 'resume', shortcut: 'Enter'),
           ContextMenuItem(label: 'Show file', icon: Symbols.folderOpen, value: 'file'),
-          ContextMenuItem(label: 'Remove from collection', icon: Symbols.delete, value: 'remove', shortcut: 'Del', danger: true),
+          ContextMenuItem(label: 'Remove from library', icon: Symbols.delete, value: 'remove', shortcut: 'Del', danger: true),
         ],
         onSelected: (value) => selected = value,
       )));

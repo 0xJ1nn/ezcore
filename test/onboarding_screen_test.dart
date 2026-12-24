@@ -119,7 +119,7 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 700));
 
-    expect(find.text('Pick a look for your collection'), findsOneWidget);
+    expect(find.text('Pick a look for your library'), findsOneWidget);
     expect(find.byType(OnboardingLookPicker), findsOneWidget);
     for (final look in LibraryLook.values) {
       expect(find.byKey(Key('look-card-${look.value}')), findsOneWidget);

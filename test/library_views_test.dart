@@ -475,14 +475,14 @@ void main() {
     // Beta Run is not a favorite yet, so the row offers to add it.
     expect(find.text('Add to favorites'), findsOneWidget);
     expect(find.text('Cheats'), findsOneWidget);
-    expect(find.text('Remove from collection'), findsOneWidget);
+    expect(find.text('Remove from library'), findsOneWidget);
   });
 
   testWidgets('removal asks first, then Undo restores the game', (t) async {
     final s = await pump(t, view: CollectionView.flow);
     await t.tap(find.byTooltip('More options'));
     await t.pumpAndSettle();
-    await t.tap(find.text('Remove from collection'));
+    await t.tap(find.text('Remove from library'));
     await t.pumpAndSettle();
     // The confirm defaults to the safe choice; remove deliberately.
     expect(find.text('Keep it'), findsOneWidget);

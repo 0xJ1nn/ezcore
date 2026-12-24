@@ -2135,7 +2135,7 @@ class _FileLogRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final (label, colour) = switch (kind) {
       _FileKind.ready => ('New', Tokens.ok),
-      _FileKind.duplicate => ('Already in collection', Tokens.muted),
+      _FileKind.duplicate => ('Already in library', Tokens.muted),
       _FileKind.noCore => (
         phone ? 'No core' : 'No system installed',
         Tokens.warn,
@@ -2424,8 +2424,8 @@ class _ReviewSummary extends StatelessWidget {
     if (duplicate > 0) {
       parts.add(
         duplicate == 1
-            ? 'One file was already in your collection'
-            : '$duplicate files were already in your collection',
+            ? 'One file was already in your library'
+            : '$duplicate files were already in your library',
       );
     }
     if (noCore > 0) {

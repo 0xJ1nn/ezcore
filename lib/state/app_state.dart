@@ -12,6 +12,7 @@ import '../controls/package_layouts.dart';
 import '../cores/core_registry.dart';
 import '../models/cheat.dart';
 import '../models/core_manifest.dart';
+import '../models/game_collection.dart';
 import '../models/game_entry.dart';
 import '../services/local_data_dir.dart';
 import '../services/mirrored_saves.dart';
@@ -260,8 +261,8 @@ class AppState extends ChangeNotifier {
               '$bundleRoot/${id}_libretro.framework/${id}_libretro.dylib',
             );
             if (!shipped.existsSync()) continue;
-            (m['artifacts'] as Map<String, dynamic>)[CoreDiscovery
-                    .platformKey] =
+            (m['artifacts']
+                    as Map<String, dynamic>)[CoreDiscovery.platformKey] =
                 (await verifier.sha256File(shipped.path)).toLowerCase();
           }
         }
@@ -650,6 +651,83 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     _persist();
   }
+
+  // --- collections ---
+  static const collectionsKey = 'collections';
+
+  /// The user's own lists of games, in the user's order.
+  List<GameCollection> get collections {
+    final raw = _settings[collectionsKey];
+    return [
+      if (raw is List)
+        for (final entry in raw) ?GameCollection.fromJson(entry),
+    ];
+  }
+
+  /// The games of [collection] that are in the library now.
+  List<GameEntry> gamesIn(GameCollection collection) => [
+    for (final g in games)
+      if (collection.contains(g.id)) g,
+  ];
+
+  /// What is wrong with [name] for a collection, or null. The collection
+  /// [except] may keep its own name.
+  String? collectionNameProblem(String name, {String? except}) {
+    final wanted = name.trim().toLowerCase();
+    if (wanted.isEmpty) return 'Type a name.';
+    final taken = collections.any(
+      (c) => c.id != except && c.name.toLowerCase() == wanted,
+    );
+    return taken ? 'You already have a collection with this name.' : null;
+  }
+
+  Future<void> _setCollections(Iterable<GameCollection> all) =>
+      setSetting(collectionsKey, [for (final c in all) c.toJson()]);
+
+  /// Makes a collection called [name], with [gameId] in it if one is given.
+  Future<void> addCollection(String name, {String? gameId}) => _setCollections([
+    ...collections,
+    GameCollection(
+      id: DateTime.now().microsecondsSinceEpoch.toRadixString(36),
+      name: name.trim(),
+      gameIds: [?gameId],
+    ),
+  ]);
+
+  Future<void> _changeCollection(
+    String id,
+    GameCollection Function(GameCollection) change,
+  ) => _setCollections([
+    for (final c in collections) c.id == id ? change(c) : c,
+  ]);
+
+  Future<void> renameCollection(String id, String name) =>
+      _changeCollection(id, (c) => c.copyWith(name: name.trim()));
+
+  Future<void> setInCollection(String id, String gameId, bool included) =>
+      _changeCollection(
+        id,
+        (c) => c.copyWith(
+          gameIds: [
+            for (final g in c.gameIds)
+              if (g != gameId) g,
+            if (included) gameId,
+          ],
+        ),
+      );
+
+  /// Moves a collection [by] places in the user's order.
+  Future<void> moveCollection(String id, int by) async {
+    final all = collections;
+    final from = all.indexWhere((c) => c.id == id);
+    if (from < 0) return;
+    final to = (from + by).clamp(0, all.length - 1);
+    all.insert(to, all.removeAt(from));
+    await _setCollections(all);
+  }
+
+  Future<void> deleteCollection(String id) =>
+      _setCollections(collections.where((c) => c.id != id));
 
   void recordPlay(String id) {
     final now = DateTime.now().millisecondsSinceEpoch;

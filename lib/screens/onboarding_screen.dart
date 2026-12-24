@@ -176,7 +176,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Pick a look for your collection',
+                    'Pick a look for your library',
                     style: _titleStyle(false),
                   ),
                   const SizedBox(height: 7),
@@ -304,7 +304,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          'Pick a look for your collection',
+          'Pick a look for your library',
           textAlign: TextAlign.center,
           style: _titleStyle(wide),
         ),
