@@ -315,7 +315,8 @@ typedef struct {
 
 typedef struct {
   uint64_t frames_run;         /* frames completed by the loop thread */
-  uint64_t dropped_frames;     /* frames replaced before a reader pinned them */
+  uint64_t dropped_frames;     /* frames replaced before a reader pinned them;
+                                  fast-forward skips are not counted */
   uint64_t control_applied;    /* controls applied so far */
   uint64_t control_pending;    /* controls waiting at the time of the snapshot */
   uint64_t audio_underruns;    /* device underruns sampled from the audio device */

@@ -4,7 +4,9 @@
 // writes input into its atomics, and reads a slow statistics stream for the
 // display. These tests use fakes so they run without a built runtime.
 
+import 'dart:async';
 import 'dart:typed_data';
+import 'dart:ui' show AppLifecycleState;
 
 import 'package:ezcore/emu/core_session_backend.dart';
 import 'package:ezcore/emu/native_loop_session.dart';
@@ -241,6 +243,27 @@ class _RunnerTexture extends DesktopVideoTexture {
   Future<int?> open(int sessionAddress) async => 7;
   @override
   Future<bool> frameReady() async => true;
+}
+
+/// Counts how many display refreshes asked the runner for a frame.
+class _CountingRunnerTexture extends _RunnerTexture {
+  int ready = 0;
+  @override
+  Future<bool> frameReady() async {
+    ready++;
+    return true;
+  }
+}
+
+/// A runner that is still copying the last picture out of the session.
+class _BusyRunnerTexture extends DesktopVideoTexture {
+  final answer = Completer<bool>();
+  @override
+  int? get textureId => 7;
+  @override
+  Future<int?> open(int sessionAddress) async => 7;
+  @override
+  Future<void> settle() async => answer.future;
 }
 
 /// The Android surface texture, without a platform channel.
@@ -813,6 +836,93 @@ void main() {
       await player.close();
       player.dispose();
     }
+  });
+
+  testWidgets('the video pump follows the display and stops when idle',
+      (tester) async {
+    final binding = _FakeBinding();
+    final texture = _CountingRunnerTexture();
+    final player = _player(
+      backend: _FakeBackend(),
+      texture: texture,
+      settings: const {kNativeFrameLoopSetting: 'loop'},
+      probe: ({required runtimeRef, required sessionAddress, required fps}) =>
+          NativeLoopSession(
+        binding: binding,
+        sessionAddress: sessionAddress,
+        fps: fps,
+      ),
+    );
+    try {
+      await tester.runAsync(() => _open(player));
+      expect(player.usingNativeLoop, isTrue);
+      // One request per display refresh, not one per game frame.
+      final start = texture.ready;
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(texture.ready - start, 6);
+
+      // Another window has the focus: the game is still on screen.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      final unfocusedAt = texture.ready;
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(texture.ready - unfocusedAt, 3);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+
+      // Paused: the display keeps refreshing, the pump is quiet.
+      await tester.runAsync(() => player.setPaused(true));
+      final pausedAt = texture.ready;
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(texture.ready, pausedAt);
+
+      // Resumed: it runs again at the display rate.
+      await tester.runAsync(() => player.setPaused(false));
+      final resumedAt = texture.ready;
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(texture.ready - resumedAt, 4);
+
+      // Closed: no request after the session is gone.
+      await tester.runAsync(player.close);
+      final closedAt = texture.ready;
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(texture.ready, closedAt);
+    } finally {
+      await tester.runAsync(player.close);
+      player.dispose();
+    }
+  });
+
+  test('a session is closed only after the runner has let go of it', () async {
+    final backend = _FakeBackend();
+    final texture = _BusyRunnerTexture();
+    final player = _player(
+      backend: backend,
+      texture: texture,
+      settings: const {kNativeFrameLoopSetting: 'loop'},
+      probe: ({required runtimeRef, required sessionAddress, required fps}) =>
+          NativeLoopSession(
+        binding: _FakeBinding(),
+        sessionAddress: sessionAddress,
+        fps: fps,
+      ),
+    );
+    await _open(player);
+    final closing = player.close();
+    await _pump(80);
+    expect(backend.closes, 0);
+    texture.answer.complete(true);
+    await closing;
+    expect(backend.closes, 1);
+    player.dispose();
   });
 
   test('closing stops the loop before the surface is released', () async {

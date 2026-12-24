@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ezcore/emu/video_texture.dart';
@@ -59,6 +61,23 @@ void main() {
     expect(calls.map((c) => c.method), ['frameReady']);
     publishResult = true;
     expect(await texture.frameReady(), isTrue);
+  });
+
+  test('settle waits for the answer to the last frame request', () async {
+    final texture = DesktopVideoTexture(isDesktop: true);
+    await texture.settle();
+    await texture.open(0x1234);
+    final answer = Completer<bool>();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) => answer.future);
+    unawaited(texture.frameReady());
+    var settled = false;
+    final waiting = texture.settle().then((_) => settled = true);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(settled, isFalse);
+    answer.complete(true);
+    await waiting;
+    expect(settled, isTrue);
   });
 
   test('stats reads the native counters as integers', () async {
