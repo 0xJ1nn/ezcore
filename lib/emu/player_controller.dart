@@ -251,6 +251,9 @@ class PlayerController extends ChangeNotifier {
   int _volume = 80;
   bool _closed = false, _disposed = false, _audioReady = false;
   double _fps = 60, _rate = 44100;
+
+  /// Frames per second the core asks for at normal speed.
+  double get frameRate => _fps;
   Timer? _timer;
   Future<void>? _inFlight;
   Future<void>? _closeFuture;
