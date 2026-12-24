@@ -1,38 +1,87 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
-import 'package:ezcore/support/diamond_tokens.dart';
+import 'dart:io';
+
 import 'package:ezcore/support/entitlement.dart';
 import 'package:ezcore/support/purchase_store.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support_fake_store.dart';
 
 void main() {
   group('Entitlement', () {
-    test('not a member, then buying the yearly plan makes a member', () async {
+    test('buying Supporter once makes a supporter for good', () async {
       final store = FakePurchaseStore();
       final storage = InMemorySupportStorage();
       final entitlement = Entitlement(store: store, storage: storage);
       addTearDown(entitlement.dispose);
-
       await entitlement.start();
-      expect(entitlement.isDiamond, isFalse);
-      expect(entitlement.products, hasLength(9));
+      expect(entitlement.isSupporter, isFalse);
 
-      await entitlement.buy(diamondYearlyId);
-      expect(store.bought, [diamondYearlyId]);
-
+      await entitlement.buy(supporterId);
+      expect(store.bought, [supporterId]);
       await entitlement.applyUpdate(
         const PurchaseUpdate(
-          productId: diamondYearlyId,
+          productId: supporterId,
           state: PurchaseState.success,
         ),
       );
-      expect(entitlement.isDiamond, isTrue);
-      expect(entitlement.activePlan, diamondYearlyId);
-      expect(entitlement.renewDate, isNotNull);
-      expect(store.consumed, [diamondYearlyId]);
-      expect(storage.values['diamond.member'], isTrue);
+      expect(entitlement.isSupporter, isTrue);
+      expect(store.consumed, [supporterId]);
+      expect(storage.values['supporter'], isTrue);
+    });
+
+    test('an old member stays a supporter', () async {
+      final entitlement = Entitlement(
+        store: FakePurchaseStore(),
+        storage: InMemorySupportStorage({'diamond.member': true}),
+      );
+      addTearDown(entitlement.dispose);
+      await entitlement.start();
+      expect(entitlement.isSupporter, isTrue);
+    });
+
+    test('a restored purchase is quiet, a restored tip is not counted', () async {
+      final entitlement = Entitlement(
+        store: FakePurchaseStore(),
+        storage: InMemorySupportStorage(),
+      );
+      addTearDown(entitlement.dispose);
+      final kinds = <SupportEventKind>[];
+      entitlement.events.listen((e) => kinds.add(e.kind));
+      for (final id in [supporterId, 'tip.coffee']) {
+        await entitlement.applyUpdate(
+          PurchaseUpdate(productId: id, state: PurchaseState.restored),
+        );
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(entitlement.isSupporter, isTrue);
+      expect(entitlement.tipTally, isEmpty);
+      expect(kinds, isEmpty);
+
+      await entitlement.restore();
+      await entitlement.applyUpdate(
+        const PurchaseUpdate(
+          productId: supporterId,
+          state: PurchaseState.restored,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(kinds, [SupportEventKind.restored]);
+    });
+
+    test('the start asks the store only where it asks nobody', () async {
+      for (final quiet in [true, false]) {
+        final store = FakePurchaseStore(restoresQuietly: quiet);
+        final entitlement = Entitlement(
+          store: store,
+          storage: InMemorySupportStorage(),
+        );
+        addTearDown(entitlement.dispose);
+        await entitlement.start();
+        expect(store.restores, quiet ? 1 : 0);
+      }
     });
 
     test('a tip bought twice tallies two and is consumed twice', () async {
@@ -50,13 +99,12 @@ void main() {
           ),
         );
       }
-      expect(entitlement.tipCount('tip.coffee'), 2);
-      expect(entitlement.totalTips, 2);
+      expect(entitlement.tipTally, {'tip.coffee': 2});
       expect(store.consumed, ['tip.coffee', 'tip.coffee']);
       expect((storage.values['tip.tally'] as Map)['tip.coffee'], 2);
     });
 
-    test('the tally and membership survive a restart from storage', () async {
+    test('the tally survives a restart from storage', () async {
       final storage = InMemorySupportStorage();
       final first = Entitlement(store: FakePurchaseStore(), storage: storage);
       await first.start();
@@ -71,7 +119,7 @@ void main() {
       final second = Entitlement(store: FakePurchaseStore(), storage: storage);
       addTearDown(second.dispose);
       await second.start();
-      expect(second.tipCount('tip.pizza'), 1);
+      expect(second.tipTally, {'tip.pizza': 1});
     });
 
     test('pending and failed updates emit their notice events', () async {
@@ -85,13 +133,13 @@ void main() {
 
       await entitlement.applyUpdate(
         const PurchaseUpdate(
-          productId: diamondYearlyId,
+          productId: supporterId,
           state: PurchaseState.pending,
         ),
       );
       await entitlement.applyUpdate(
         const PurchaseUpdate(
-          productId: diamondYearlyId,
+          productId: supporterId,
           state: PurchaseState.failed,
         ),
       );
@@ -136,32 +184,34 @@ void main() {
       entitlement.events.listen((e) => kinds.add(e.kind));
 
       await entitlement.restore();
-      await Future<void>.delayed(const Duration(milliseconds: 2100));
+      await Future<void>.delayed(const Duration(milliseconds: 6100));
       expect(kinds, contains(SupportEventKind.nothingToRestore));
     });
   });
 
-  group('Diamond is a supporter tier', () {
-    test('a member gets no capability a free user does not have', () async {
-      final diamond = Entitlement(
-        store: FakePurchaseStore(),
-        storage: InMemorySupportStorage({'diamond.member': true}),
-      );
-      addTearDown(diamond.dispose);
-      await diamond.start();
-      final free = Entitlement(
-        store: FakePurchaseStore(),
-        storage: InMemorySupportStorage(),
-      );
-      addTearDown(free.dispose);
-      await free.start();
+  test('phones sell through their store unless the release says otherwise', () {
+    const ios = TargetPlatform.iOS;
+    const android = TargetPlatform.android;
+    const mac = TargetPlatform.macOS;
+    expect(isStoreBuild(ios, build: 'direct'), isTrue);
+    expect(isStoreBuild(android, build: ''), isTrue);
+    expect(isStoreBuild(android, build: 'direct'), isFalse);
+    expect(isStoreBuild(mac, build: ''), isFalse);
+    expect(isStoreBuild(mac, build: 'store'), isTrue);
+    expect(isStoreBuild(TargetPlatform.linux, build: 'store'), isFalse);
+    expect(isStoreBuild(TargetPlatform.windows, build: 'store'), isFalse);
+  });
 
-      expect(diamond.isDiamond, isTrue);
-      expect(free.isDiamond, isFalse);
-      // Membership changes the badge, the accent and the credit opt-in only.
-      expect(diamond.storeAvailable, free.storeAvailable);
-      expect(diamond.products, free.products);
-      expect(DiamondTokens.sponsorsUrl, contains('github.com/sponsors'));
-    });
+  test('nothing is sold that renews', () {
+    expect(allPurchaseIds, {supporterId, ...tipIds});
+    final sources = Directory('lib')
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.dart'));
+    for (final file in sources) {
+      final text = file.readAsStringSync();
+      expect(text, isNot(contains('ezCORE Diamond')), reason: file.path);
+      expect(text, isNot(contains('/account/subscriptions')), reason: file.path);
+    }
   });
 }

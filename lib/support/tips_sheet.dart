@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
-import 'diamond_tokens.dart';
+import 'support_tokens.dart';
 import 'entitlement.dart';
 import 'purchase_store.dart';
 import 'support_ui.dart';
@@ -126,16 +126,18 @@ class _TipsSheetState extends State<TipsSheet> {
               textAlign: TextAlign.center,
               style: Tokens.body(
                 size: 12,
-                color: DiamondTokens.faint,
+                color: SupportTokens.faint,
                 height: 1.55,
               ),
             ),
-            const SizedBox(height: 14),
-            Center(
-              child: SupportHintBar(
-                hints: const [('Enter', 'Choose'), ('Esc', 'Close')],
+            if (!phone) ...[
+              const SizedBox(height: 14),
+              const Center(
+                child: SupportHintBar(
+                  hints: [('Enter', 'Choose'), ('Esc', 'Close')],
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ),
@@ -209,7 +211,7 @@ class _TipTile extends StatelessWidget {
                 child: Icon(
                   icon,
                   size: 36,
-                  color: DiamondTokens.fg,
+                  color: SupportTokens.fg,
                 ),
                 ),
               ),
@@ -232,7 +234,7 @@ class _TipTile extends StatelessWidget {
                 style: Tokens.body(
                   size: 14,
                   weight: FontWeight.w600,
-                  color: DiamondTokens.blue2,
+                  color: SupportTokens.blue2,
                   height: 1,
                 ),
               ),

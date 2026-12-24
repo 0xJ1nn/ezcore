@@ -8,10 +8,11 @@ import '../state/app_state.dart';
 import 'purchase_store.dart';
 
 // Persisted keys. Stored through the app's existing local settings service.
-const String _memberKey = 'diamond.member';
-const String _planKey = 'diamond.plan';
-const String _renewKey = 'diamond.renew';
+const String _supporterKey = 'supporter';
 const String _tallyKey = 'tip.tally';
+
+/// The membership this purchase replaced. A member stays a supporter.
+const String _oldMemberKey = 'diamond.member';
 
 /// The local persistence seam used by [Entitlement]. Production backs it with
 /// [AppState] settings; tests use [InMemorySupportStorage].
@@ -58,7 +59,7 @@ enum SupportEventKind {
   restored,
   nothingToRestore,
   tip,
-  diamond,
+  supporter,
 }
 
 /// A one-off message for the UI to turn into a toast or thank-you overlay.
@@ -70,7 +71,7 @@ class SupportEvent {
   final int? count;
 }
 
-/// Local membership and tip state. Everything is checked on the device: there
+/// The Supporter purchase and the tips. Everything is checked on the device: there
 /// is no account, server or analytics.
 class Entitlement extends ChangeNotifier {
   Entitlement({required this.store, required this.storage}) {
@@ -92,49 +93,37 @@ class Entitlement extends ChangeNotifier {
 
   Stream<SupportEvent> get events => _events.stream;
 
-  bool _isDiamond = false;
-  String? _activePlan;
-  DateTime? _renewDate;
-  bool _trialEligible = false;
+  bool _isSupporter = false;
   final Map<String, int> _tipTally = <String, int>{};
   bool _started = false;
   bool _restorePending = false;
   Timer? _restoreTimer;
   List<StoreProduct> _products = const [];
 
-  bool get isDiamond => _isDiamond;
-  String? get activePlan => _activePlan;
-  DateTime? get renewDate => _renewDate;
-  bool get trialEligible => _trialEligible;
+  bool get isSupporter => _isSupporter;
   Map<String, int> get tipTally => Map.unmodifiable(_tipTally);
   bool get storeAvailable => store.isAvailable;
   List<StoreProduct> get products => List.unmodifiable(_products);
 
-  int tipCount(String productId) => _tipTally[productId] ?? 0;
-  int get totalTips => _tipTally.values.fold(0, (a, b) => a + b);
+  /// The store's price for [productId]; empty when the store has not answered.
+  String priceOf(String productId) =>
+      _products.where((p) => p.id == productId).firstOrNull?.price ?? '';
 
-  /// Restores membership and the tip tally, subscribes to store updates and
-  /// completes any transaction left pending by an earlier session.
+  /// Reads what this device knows, subscribes to store updates and completes any transaction left pending by an earlier session.
   Future<void> start() async {
     if (_started) return;
     _started = true;
     _loadLocal();
     await store.start();
     _products = await store.loadProducts();
-    _trialEligible = await store.trialEligible(diamondYearlyId);
     notifyListeners();
-    if (store.isAvailable) await store.restore();
+    if (store.isAvailable && store.restoresQuietly) await store.restore();
   }
 
   void _loadLocal() {
     final values = storage.values;
-    _isDiamond = values[_memberKey] == true;
-    final plan = values[_planKey];
-    _activePlan = plan is String ? plan : null;
-    final renew = values[_renewKey];
-    _renewDate = renew is int
-        ? DateTime.fromMillisecondsSinceEpoch(renew)
-        : null;
+    _isSupporter =
+        values[_supporterKey] == true || values[_oldMemberKey] == true;
     final tally = values[_tallyKey];
     if (tally is Map) {
       tally.forEach((key, value) {
@@ -146,12 +135,7 @@ class Entitlement extends ChangeNotifier {
   }
 
   Future<void> _save() async {
-    await storage.write(_memberKey, _isDiamond);
-    await storage.write(_planKey, _activePlan);
-    await storage.write(
-      _renewKey,
-      _renewDate?.millisecondsSinceEpoch,
-    );
+    await storage.write(_supporterKey, _isSupporter);
     await storage.write(_tallyKey, _tipTally);
   }
 
@@ -165,6 +149,8 @@ class Entitlement extends ChangeNotifier {
         break;
       case PurchaseState.success:
         await _succeed(update.productId);
+      case PurchaseState.restored:
+        await _restored(update.productId);
     }
   }
 
@@ -192,25 +178,29 @@ class Entitlement extends ChangeNotifier {
       return;
     }
 
-    if (isDiamondPlanId(productId)) {
-      _isDiamond = true;
-      _activePlan = productId;
-      _renewDate = DateTime.now().add(_period(productId));
+    if (productId == supporterId) {
+      _isSupporter = true;
       await _save();
       await store.finalize(productId);
       if (!_events.isClosed) {
-        _events.add(const SupportEvent(SupportEventKind.diamond));
+        _events.add(const SupportEvent(SupportEventKind.supporter));
       }
-      if (_restorePending) _finishRestore(true);
       notifyListeners();
     }
   }
 
-  Duration _period(String planId) => switch (planId) {
-        diamondWeeklyId => const Duration(days: 7),
-        diamondMonthlyId => const Duration(days: 30),
-        _ => const Duration(days: 365),
-      };
+  /// A purchase the store already knew. Only the Supporter purchase comes back:
+  /// a tip is counted once, when it is made.
+  Future<void> _restored(String productId) async {
+    await store.finalize(productId);
+    if (productId != supporterId) return;
+    if (!_isSupporter) {
+      _isSupporter = true;
+      await _save();
+      notifyListeners();
+    }
+    if (_restorePending) _finishRestore(true);
+  }
 
   Future<void> buy(String productId) => store.buy(productId);
 
@@ -223,7 +213,7 @@ class Entitlement extends ChangeNotifier {
     }
     _restorePending = true;
     _restoreTimer?.cancel();
-    _restoreTimer = Timer(const Duration(seconds: 2), () {
+    _restoreTimer = Timer(const Duration(seconds: 6), () {
       if (_restorePending) _finishRestore(false);
     });
     await store.restore();
@@ -265,13 +255,13 @@ class _NoStore implements PurchaseStore {
   Future<void> buy(String productId) async {}
 
   @override
+  bool get restoresQuietly => false;
+
+  @override
   Future<void> restore() async {}
 
   @override
   Future<void> finalize(String productId) async {}
-
-  @override
-  Future<bool> trialEligible(String productId) async => false;
 
   @override
   void dispose() {}
