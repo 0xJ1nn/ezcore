@@ -9,13 +9,14 @@ import 'package:ezcore/support/purchase_store.dart';
 class FakePurchaseStore implements PurchaseStore {
   FakePurchaseStore({
     this.available = true,
-    bool trialEligible = false,
-    List<StoreProduct>? products,
-  })  : trialEligibleFlag = trialEligible,
-        products = products ?? fakeProducts;
+    this.restoresQuietly = false,
+    this.products = fakeProducts,
+  });
 
   bool available;
-  bool trialEligibleFlag;
+
+  @override
+  bool restoresQuietly;
   List<StoreProduct> products;
   final List<String> consumed = <String>[];
   final List<String> bought = <String>[];
@@ -45,9 +46,6 @@ class FakePurchaseStore implements PurchaseStore {
 
   @override
   @override
-  Future<bool> trialEligible(String productId) async => trialEligibleFlag;
-
-  @override
   void dispose() => _updates.close();
 
   void emit(
@@ -68,27 +66,7 @@ class FakePurchaseStore implements PurchaseStore {
 }
 
 const List<StoreProduct> fakeProducts = <StoreProduct>[
-  StoreProduct(
-    id: diamondWeeklyId,
-    title: 'Weekly',
-    price: r'$0.99',
-    description: 'Billed every week',
-    period: 'per week',
-  ),
-  StoreProduct(
-    id: diamondMonthlyId,
-    title: 'Monthly',
-    price: r'$2.99',
-    description: 'Billed every month',
-    period: 'per month',
-  ),
-  StoreProduct(
-    id: diamondYearlyId,
-    title: 'Yearly',
-    price: r'$19.99',
-    description: r'$1.67 a month, billed once a year',
-    period: 'per year',
-  ),
+  StoreProduct(id: supporterId, title: 'Supporter', price: r'$9.99'),
   StoreProduct(
     id: 'tip.coffee',
     title: 'Coffee',

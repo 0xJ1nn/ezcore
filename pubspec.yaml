@@ -32,6 +32,9 @@ flutter:
     - assets/core_art/
     - assets/branding/inapp/
     - assets/diamond/
+    - docs/PRIVACY.md
+    - docs/TERMS.md
+    - DMCA.md
 
   fonts:
     - family: SpaceGrotesk

@@ -43,15 +43,14 @@ proprietary first-party core packages. Those packages are not covered by the
 GPL, are not part of this repository, and may not be extracted or
 redistributed. The GPL source of the app itself remains available here.
 
-### Free app and optional membership
+### Free app, optional support
 
 ezCORE is free on every platform, with every feature and every core available
-to everyone. The optional Diamond membership in the App Store and Google Play
-builds supports the project: it adds a badge and accent in the app and the
-option to be named in the credits, and it unlocks nothing.
-Membership does not change the licences in this document: the app stays under
-the GPL with the Core Module Exception, and official builds keep the same
-compatibility rules whatever a person has bought.
+to everyone. The optional Supporter purchase and the tips in the App Store and
+Google Play builds support the project and unlock nothing. They do not change
+the licences in this document: the app stays under the GPL with the Core Module
+Exception, and official builds keep the same compatibility rules whatever a
+person has bought.
 
 ## Compatibility rules (enforced by `scripts/license_audit.py`)
 
