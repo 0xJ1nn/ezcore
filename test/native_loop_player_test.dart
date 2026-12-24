@@ -861,7 +861,7 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
 
       // Paused: the display keeps refreshing, the pump is quiet.
-      await player.setPaused(true);
+      await tester.runAsync(() => player.setPaused(true));
       final pausedAt = texture.ready;
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 16));
@@ -869,7 +869,7 @@ void main() {
       expect(texture.ready, pausedAt);
 
       // Resumed: it runs again at the display rate.
-      await player.setPaused(false);
+      await tester.runAsync(() => player.setPaused(false));
       final resumedAt = texture.ready;
       for (var i = 0; i < 4; i++) {
         await tester.pump(const Duration(milliseconds: 16));
@@ -877,14 +877,14 @@ void main() {
       expect(texture.ready - resumedAt, 4);
 
       // Closed: no request after the session is gone.
-      await player.close();
+      await tester.runAsync(player.close);
       final closedAt = texture.ready;
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 16));
       }
       expect(texture.ready, closedAt);
     } finally {
-      await player.close();
+      await tester.runAsync(player.close);
       player.dispose();
     }
   });
