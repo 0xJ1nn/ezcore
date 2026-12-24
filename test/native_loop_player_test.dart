@@ -5,6 +5,7 @@
 // display. These tests use fakes so they run without a built runtime.
 
 import 'dart:typed_data';
+import 'dart:ui' show AppLifecycleState;
 
 import 'package:ezcore/emu/core_session_backend.dart';
 import 'package:ezcore/emu/native_loop_session.dart';
@@ -849,6 +850,15 @@ void main() {
         await tester.pump(const Duration(milliseconds: 16));
       }
       expect(texture.ready - start, 6);
+
+      // Another window has the focus: the game is still on screen.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      final unfocusedAt = texture.ready;
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(texture.ready - unfocusedAt, 3);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
 
       // Paused: the display keeps refreshing, the pump is quiet.
       await player.setPaused(true);

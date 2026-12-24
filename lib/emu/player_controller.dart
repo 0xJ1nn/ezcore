@@ -93,8 +93,15 @@ class PlayerController extends ChangeNotifier {
 
   void _onVideoTick(Duration _) {
     if (_closed || paused || _disposed || !running || !_usingNativeLoop) return;
-    final lifecycle = SchedulerBinding.instance.lifecycleState;
-    if (lifecycle != null && lifecycle != ui.AppLifecycleState.resumed) return;
+    // An unfocused desktop window is "inactive" and still visible.
+    switch (SchedulerBinding.instance.lifecycleState) {
+      case ui.AppLifecycleState.hidden ||
+            ui.AppLifecycleState.paused ||
+            ui.AppLifecycleState.detached:
+        return;
+      case null || ui.AppLifecycleState.resumed || ui.AppLifecycleState.inactive:
+        break;
+    }
     if (usingTexture) unawaited(video.markFrame());
     if (videoTexture.textureId != null) {
       unawaited(videoTexture.frameReady());

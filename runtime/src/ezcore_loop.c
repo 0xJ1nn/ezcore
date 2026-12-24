@@ -144,6 +144,8 @@ static ezcore_loop *g_registry[EZCORE_MAX_LOOPS];
 /* One clock for every loop in the process: a reader that keeps a frame's
  * generation across a loop restart can still tell a newer frame from it. */
 static _Atomic uint64_t g_frame_clock = 0;
+/* Value of `pinned` while a reader is still choosing its slot. */
+#define EZCORE_PIN_CHOOSING (-2)
 
 #if defined(_WIN32)
 static uintptr_t current_thread_id(void) { return (uintptr_t)GetCurrentThreadId(); }
@@ -1068,7 +1070,11 @@ const uint32_t *ezcore_loop_frame_generation(ezcore_loop *loop,
   if (w) *w = 0;
   if (h) *h = 0;
   if (!loop) return NULL;
-  if (atomic_load_explicit(&loop->pinned, memory_order_acquire) >= 0) return NULL;
+  /* One reader at a time: the pause picture and the texture bridge may ask
+   * together, and the second one gets nothing instead of a lost slot. */
+  int nobody = -1;
+  if (!atomic_compare_exchange_strong(&loop->pinned, &nobody, EZCORE_PIN_CHOOSING))
+    return NULL;
   /* A frame the producer is copying right now will be the newest one. Waiting
    * for it lets a display-rate reader show that frame instead of the one
    * before it and then skipping it at the next refresh. The copy is a memcpy
@@ -1097,7 +1103,10 @@ const uint32_t *ezcore_loop_frame_generation(ezcore_loop *loop,
         newest = value;
       }
     }
-    if (!best || !best->pixels) return NULL;
+    if (!best || !best->pixels) {
+      atomic_store(&loop->pinned, -1);
+      return NULL;
+    }
     int expected = 1;
     if (!atomic_compare_exchange_strong_explicit(&best->state, &expected, 2,
                                                   memory_order_acquire,
