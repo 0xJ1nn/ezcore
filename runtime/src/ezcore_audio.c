@@ -316,6 +316,12 @@ void ezcore_audio_set_input_rate(ezcore_audio *audio, uint32_t input_sample_rate
                                  ma_atomic_memory_order_release);
 }
 
+bool ezcore_audio_hold_device(ezcore_audio *audio, bool hold) {
+  if (!audio || !audio->device_ready) return false;
+  return (hold ? ma_device_stop(&audio->device)
+               : ma_device_start(&audio->device)) == MA_SUCCESS;
+}
+
 bool ezcore_audio_stats(ezcore_audio *audio, ezcore_audio_statistics *out) {
   if (!audio || !out) return false;
   out->frames_written = load64(&audio->frames_written);

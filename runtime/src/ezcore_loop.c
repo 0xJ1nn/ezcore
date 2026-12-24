@@ -739,11 +739,17 @@ static void publish_stats(ezcore_loop *loop) {
   atomic_store_explicit(&loop->stats_seq, seq + 2, memory_order_release);
 }
 
+/* Longer than any device waits between two requests for sound. */
+#define EZCORE_SILENT_DEVICE_SECONDS 0.25
+
 static void run_loop(void *arg) {
   ezcore_loop *loop = (ezcore_loop *)arg;
   ezcore_audio *paced_audio = NULL;
   uint64_t audio_cursor = 0;
   uint64_t mono_deadline = 0;
+  /* When the device last took sound, and when the last frame was due. */
+  uint64_t heard = 0;
+  double heard_at = 0.0, frame_due = 0.0;
   double period = 1.0 / loop->fps;
   /* Publish this thread before the first frame: a host call from another
    * thread reads it to decide whether it must wait for this thread. */
@@ -792,13 +798,28 @@ static void run_loop(void *arg) {
       if (ezcore_audio_stats(paced_audio, &ast) && ast.output_sample_rate > 0) {
         if (!audio_cursor) audio_cursor = ast.frames_played;
         audio_cursor += (uint64_t)((double)ast.output_sample_rate * frame_period + 0.5);
+        bool by_clock = false;
         while (!atomic_load_explicit(&loop->stop, memory_order_acquire) &&
                !atomic_load_explicit(&loop->paused, memory_order_acquire)) {
           if (!ezcore_audio_stats(paced_audio, &ast) ||
               ast.frames_played >= audio_cursor)
             break;
+          double now = ez_now_seconds();
+          if (ast.frames_played != heard || heard_at == 0.0) {
+            heard = ast.frames_played;
+            heard_at = now;
+          } else if (now - heard_at > EZCORE_SILENT_DEVICE_SECONDS &&
+                     now - frame_due >= frame_period) {
+            /* The device stopped asking for sound: a headset that went away, a
+             * phone call, a dead sound server. The game goes on by the clock
+             * and follows the device again as soon as it moves. */
+            audio_cursor = ast.frames_played;
+            by_clock = now - frame_due < 2.0 * frame_period;
+            break;
+          }
           ez_nap_ms(1);
         }
+        frame_due = by_clock ? frame_due + frame_period : ez_now_seconds();
       }
     } else {
       uint64_t now = (uint64_t)(ez_now_seconds() * 1e9);
