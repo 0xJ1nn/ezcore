@@ -88,4 +88,59 @@ void main() {
     expect(await texture.open(0x1234), isNull);
     expect(calls, isEmpty);
   });
+
+  test('Android surface creation failure leaves no window to release', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (call.method == 'create') {
+        throw PlatformException(code: 'video', message: 'no surface');
+      }
+      return null;
+    });
+    final video = VideoTextureController(enabled: true);
+    await video.create(240, 160);
+    expect(video.textureId, isNull);
+    expect(video.window, isNull);
+    expect(video.active, isFalse);
+    expect(video.error, isNotNull);
+    await video.release();
+    // No texture was created, so there is nothing to tell the platform.
+    expect(calls.map((c) => c.method), ['create']);
+  });
+
+  test('Android releases its window handle once and clears it', () async {
+    int releases = 0;
+    Object? releasedId;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (call.method == 'create') {
+        return <String, Object>{
+          'textureId': 42,
+          'window': 99,
+          'width': call.arguments['width'] as int,
+          'height': call.arguments['height'] as int,
+        };
+      }
+      if (call.method == 'release') {
+        releases++;
+        releasedId = call.arguments is Map
+            ? (call.arguments as Map)['textureId']
+            : null;
+        return null;
+      }
+      return null;
+    });
+    final video = VideoTextureController(enabled: true);
+    await video.create(240, 160);
+    expect(video.textureId, 42);
+    expect(video.window, 99);
+    await video.release();
+    expect(video.textureId, isNull);
+    expect(video.window, isNull);
+    await video.release();
+    expect(releases, 1);
+    expect(releasedId, 42);
+  });
 }

@@ -307,12 +307,13 @@ class PlayerController extends ChangeNotifier {
     final address = info['sessionAddress'] as int? ?? 0;
     if (address != 0) await videoTexture.open(address);
 
-    // Linux and Windows run on the runtime-owned thread by default: it paces
-    // itself, publishes through the desktop texture bridge, and owns the audio
-    // device, so the player neither reads frames per tick nor plays PCM. The
-    // explicit `timer` setting keeps the per-frame timer as an escape hatch;
-    // the other targets never take this branch. The loop shows its picture only
-    // through a texture, so without one the timer has to deliver the frames.
+    // Linux, Windows and Android run on the runtime-owned thread by default:
+    // it paces itself, presents through the desktop texture or the Android
+    // surface, and owns the audio device, so the player neither reads frames
+    // per tick nor plays PCM. The explicit `timer` setting keeps the per-frame
+    // timer as an escape hatch; iOS and macOS have no publisher and keep the
+    // timer. The loop shows its picture only through a texture, so without one
+    // the timer has to deliver the frames.
     final hasTexture = usingTexture || videoTexture.textureId != null;
     if (hasTexture && nativeFrameLoopRequested(_settings)) {
       NativeLoopSession? candidate;
@@ -744,6 +745,9 @@ class PlayerController extends ChangeNotifier {
     _usingNativeLoop = false;
     await _loopStatsSub?.cancel();
     _loopStatsSub = null;
+    // The loop is joined before the worker detaches the surface and the
+    // platform texture is released, so no present can still be using the
+    // window when the surface goes away.
     final stopped = loop?.dispose() ?? true;
     try {
       // Closing the session under a thread that is still in the core would
