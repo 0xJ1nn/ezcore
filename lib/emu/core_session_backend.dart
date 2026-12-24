@@ -4,6 +4,9 @@ import 'dart:typed_data';
 
 import '../models/memory_region.dart';
 
+/// One frame's pixels, four bytes each.
+typedef GamePicture = ({int width, int height, Uint8List rgba});
+
 /// What the player needs from whatever runs a core session.
 ///
 /// Two implementations: [EmulationWorker] runs the core in this process (a
@@ -68,6 +71,10 @@ abstract interface class CoreSessionBackend {
   Future<void> pointer(int x, int y, bool pressed);
 
   Future<Uint8List> save();
+
+  /// The newest picture as RGBA, for a session whose frames go straight to
+  /// the screen. Null when there is none yet.
+  Future<GamePicture?> picture();
 
   Future<void> restore(Uint8List bytes);
 

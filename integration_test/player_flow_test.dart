@@ -231,6 +231,8 @@ class _SyntheticBackend implements CoreSessionBackend {
   @override
   Future<void> pointer(int x, int y, bool pressed) async {}
   @override
+  Future<GamePicture?> picture() async => null;
+  @override
   Future<Uint8List> save() async => Uint8List(0);
   @override
   Future<void> restore(Uint8List bytes) async {}

@@ -111,6 +111,8 @@ class _SaveBackend implements CoreSessionBackend {
   Uint8List current = Uint8List.fromList([7, 7, 7, 7]);
 
   @override
+  Future<GamePicture?> picture() async => null;
+  @override
   Future<Uint8List> save() async {
     saves++;
     return current;
@@ -1466,12 +1468,14 @@ void main() {
       );
       await _openPause(tester);
 
-      // Focus the 1x chip, then step right twice: 2x, 4x.
-      final chip = find.byKey(const ValueKey('speed-chip-1'));
-      await tester.tap(chip);
-      await tester.pump(const Duration(milliseconds: 300));
-      Focus.of(tester.element(chip)).requestFocus();
-      await tester.pump();
+      // Down to the Speed row as a player would, then right twice: 2x, 4x.
+      final row = find.byKey(const ValueKey('pause-row-speed'));
+      final speed = Focus.of(tester.element(row));
+      for (var i = 0; i < 4 && !speed.hasPrimaryFocus; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+      expect(speed.hasPrimaryFocus, isTrue);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump(const Duration(milliseconds: 300));
       expect(session.speed, 2);
@@ -1481,6 +1485,11 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
       await tester.pump(const Duration(milliseconds: 300));
       expect(session.speed, 2);
+      expect(speed.hasPrimaryFocus, isTrue, reason: 'the row keeps the focus');
+      expect(
+        tester.getSize(find.byKey(const ValueKey('speed-chip-4'))).width,
+        greaterThanOrEqualTo(48),
+      );
       await _dispose(tester, state);
     });
 

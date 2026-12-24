@@ -99,6 +99,8 @@ class _FakeBackend implements CoreSessionBackend {
   @override
   Future<void> pointer(int x, int y, bool pressed) async {}
   @override
+  Future<GamePicture?> picture() async => null;
+  @override
   Future<Uint8List> save() async => Uint8List(0);
   @override
   Future<void> restore(Uint8List bytes) async {}
@@ -123,6 +125,9 @@ class _FakeBinding implements NativeLoopBinding {
 
   /// Set for a core that never finishes its frame.
   bool stuck = false;
+  GamePicture? newest;
+  @override
+  GamePicture? picture(int loop) => newest;
   bool video = true;
   int starts = 0;
   int stops = 0;
@@ -279,6 +284,33 @@ void main() {
     final next = _player(backend: _FakeBackend(), probe: probe);
     addTearDown(next.dispose);
     await expectLater(_open(next), throwsA(isA<StuckGameException>()));
+  });
+
+  test('a still is the picture on screen, not the black stand-in', () async {
+    final binding = _FakeBinding()
+      ..newest = (
+        width: 1,
+        height: 1,
+        rgba: Uint8List.fromList(const [200, 100, 50, 255]),
+      );
+    final player = _player(
+      backend: _FakeBackend(),
+      settings: const {kNativeFrameLoopSetting: 'loop'},
+      probe: ({required runtimeRef, required sessionAddress, required fps}) =>
+          NativeLoopSession(binding: binding, sessionAddress: sessionAddress),
+    );
+    addTearDown(player.dispose);
+    await _open(player);
+    expect(player.usingNativeLoop, isTrue);
+    // Paused, the core makes no new frame: the second still is the same one.
+    for (var i = 0; i < 2; i++) {
+      final still = (await player.still())!;
+      final bytes = await still.toByteData();
+      expect(bytes!.buffer.asUint8List(), [200, 100, 50, 255]);
+      still.dispose();
+      binding.newest = null;
+    }
+    await player.close();
   });
 
   test('the loop session reads input without waiting for a frame', () async {
