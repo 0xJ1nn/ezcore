@@ -11,6 +11,7 @@ import 'services/game_art.dart';
 import 'services/gamepad.dart';
 import 'services/haptics.dart';
 import 'services/local_data_dir.dart';
+import 'services/player_window.dart';
 import 'services/ui_sounds.dart';
 import 'state/app_state.dart';
 import 'state/input_mode.dart';
@@ -138,9 +139,22 @@ class _EmuAppState extends State<EmuApp> {
   final _navigatorKey = GlobalKey<NavigatorState>();
   void Function()? _cancelPad;
 
+  /// F11 fills the screen from anywhere. macOS keeps its own shortcut.
+  bool _onKey(KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.f11 ||
+        !PlayerWindow.hasFullScreen ||
+        defaultTargetPlatform == TargetPlatform.macOS) {
+      return false;
+    }
+    unawaited(const PlayerWindow().toggleFullScreen());
+    return true;
+  }
+
   @override
   void initState() {
     super.initState();
+    HardwareKeyboard.instance.addHandler(_onKey);
     state = AppState(dirProvider: widget.dirProvider);
     state.addListener(_syncInputMode);
     state.addListener(_syncAccessibility);
@@ -184,6 +198,7 @@ class _EmuAppState extends State<EmuApp> {
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onKey);
     state.removeListener(_syncInputMode);
     state.removeListener(_syncAccessibility);
     Haptics.shared.detach();

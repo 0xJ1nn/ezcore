@@ -13,6 +13,7 @@ import android.provider.DocumentsContract
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -81,6 +82,20 @@ class MainActivity : FlutterActivity() {
                         "kind" to "path",
                         "path" to applicationInfo.nativeLibraryDir +
                             "/libezcore_runtime.so"))
+                    else -> result.notImplemented()
+                }
+            }
+        // The display stays on while a game runs; full screen is a computer's
+        // choice, a phone's player always fills it.
+        MethodChannel(engine.dartExecutor.binaryMessenger, "ezcore/window")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "keepAwake" -> {
+                        val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                        if (call.arguments == true) window.addFlags(flag)
+                        else window.clearFlags(flag)
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }
