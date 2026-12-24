@@ -244,8 +244,7 @@ class EmulationService {
 
   /// Runs the core's visibility callback after a value changed, so options it
   /// hides by context are re-evaluated. Returns true on a visibility change.
-  bool updateCoreOptionDisplay() =>
-      runtime.updateCoreOptionDisplay(_active);
+  bool updateCoreOptionDisplay() => runtime.updateCoreOptionDisplay(_active);
 
   /// Sets one core option on the live session. Returns false when the
   /// key matches no registered option (the caller reports it; nothing
@@ -253,7 +252,13 @@ class EmulationService {
   bool setCoreOption(String key, String value) =>
       runtime.setCoreOption(_active, key, value);
 
-  Uint8List? saveState() => runtime.saveState(_active);
+  Uint8List? saveState() {
+    flushBattery();
+    return runtime.saveState(_active);
+  }
+
+  /// Puts a save made inside the game on disk while it is still open.
+  void flushBattery() => runtime.flushBattery(_active);
 
   /// Whether the loaded core can serialize at all. False for a core whose
   /// `retro_serialize_size` is 0: offering it a snapshot can only fail, so

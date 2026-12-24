@@ -283,6 +283,11 @@ class EzCoreRuntime {
           NativeFunction<Bool Function(Pointer<Void>, Pointer<Uint8>, IntPtr)>
         >('ezcore_unserialize')
         .asFunction<bool Function(Pointer<Void>, Pointer<Uint8>, int)>();
+    _batteryFlush = _lib
+        .lookup<NativeFunction<Void Function(Pointer<Void>)>>(
+          'ezcore_battery_flush',
+        )
+        .asFunction<void Function(Pointer<Void>)>();
     _audioDrain = _lib
         .lookup<
           NativeFunction<IntPtr Function(Pointer<Void>, Pointer<Int16>, IntPtr)>
@@ -527,6 +532,7 @@ class EzCoreRuntime {
   late final int Function(Pointer<Void>) _serializeSize;
   late final bool Function(Pointer<Void>, Pointer<Uint8>, int) _serialize;
   late final bool Function(Pointer<Void>, Pointer<Uint8>, int) _unserialize;
+  late final void Function(Pointer<Void>) _batteryFlush;
   late final int Function(Pointer<Void>, Pointer<Int16>, int) _audioDrain;
   late final int Function(Pointer<Void>) _audioPending;
   late final void Function(Pointer<Void>, int, int, bool) _setButton;
@@ -1091,6 +1097,9 @@ class EzCoreRuntime {
       _free(buf);
     }
   }
+
+  /// Writes the battery save of the running game to disk if it changed.
+  void flushBattery(Pointer<Void> session) => _batteryFlush(session);
 
   bool loadState(Pointer<Void> session, Uint8List bytes) {
     if (bytes.isEmpty) return false;

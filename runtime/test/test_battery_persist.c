@@ -14,7 +14,9 @@
  *      pattern sees that pattern in the core's save RAM, i.e. the restore ran
  *      before the first frame rather than after it;
  *   3. a save file of the wrong size is ignored rather than half-copied;
- *   4. with no save directory there is no file at all -- the runtime does not
+ *   4. a paused game's save is on disk before the game is closed, and so is
+ *      the save that belongs to a snapshot: a phone may end the app then;
+ *   5. with no save directory there is no file at all -- the runtime does not
  *      guess a location.
  *
  * Exit: 0 pass, 1 fail, 9 usage. */
@@ -81,6 +83,64 @@ static int write_bytes(const char *path, const unsigned char *data, size_t len) 
   if (!f) return 1;
   size_t got = fwrite(data, 1, len, f);
   return (got == len && fclose(f) == 0) ? 0 : 1;
+}
+
+static bool file_holds(const char *path, const void *data, size_t len) {
+  unsigned char got[8192];
+  FILE *f = fopen(path, "rb");
+  if (!f) return false;
+  size_t n = fread(got, 1, sizeof(got), f);
+  fclose(f);
+  return n == len && memcmp(got, data, len) == 0;
+}
+
+/* Runs the game on the runtime's own thread and leaves it open. */
+static int check_running(const char *core, const char *work,
+                         const char *content, const char *srm) {
+  remove(srm);
+  ezcore_session *s = open_with(core, work, work);
+  if (!s) return 1;
+  if (play(s, content)) { ezcore_unload(s); return 1; }
+  ezcore_loop_config config;
+  memset(&config, 0, sizeof(config));
+  config.target_fps = 60;
+  config.audio_backend = EZCORE_AUDIO_BACKEND_NONE;
+  ezcore_loop *loop = ezcore_loop_start(s, &config, g_err, sizeof(g_err));
+  if (!loop) {
+    fprintf(stderr, "FAIL: start loop: %s\n", g_err);
+    ezcore_unload(s);
+    return 1;
+  }
+  const char *wrong = NULL;
+  bool done = false;
+  void *mem = NULL;
+  size_t len = 0;
+  size_t state_len = ezcore_serialize_size(s);
+  unsigned char *state = (unsigned char *)malloc(state_len ? state_len : 1);
+  if (!state || !ezcore_loop_control_wait(
+                    loop, ezcore_loop_control_pause(loop, true), 2000, &done) ||
+      !ezcore_get_legacy_memory(s, RETRO_MEMORY_SAVE_RAM, &mem, &len)) {
+    wrong = "the game could not be paused";
+  } else if (!file_holds(srm, mem, len)) {
+    wrong = "a paused game's save is not on disk";
+  } else {
+    ((unsigned char *)mem)[1] ^= 0x5A; /* the game saved again */
+    if (!ezcore_loop_control_wait(
+            loop, ezcore_loop_control_save(loop, state, state_len), 2000,
+            &done))
+      wrong = "no snapshot was taken";
+    else if (!file_holds(srm, mem, len))
+      wrong = "a snapshot was taken without the battery save";
+  }
+  ezcore_loop_stop(loop);
+  ezcore_unload(s);
+  free(state);
+  if (wrong) {
+    fprintf(stderr, "FAIL: %s\n", wrong);
+    return 1;
+  }
+  printf("ok: a running game's save is on disk after a pause and a snapshot\n");
+  return 0;
 }
 
 int main(int argc, char **argv) {
@@ -227,7 +287,9 @@ int main(int argc, char **argv) {
   ezcore_unload(s);
   printf("ok: a battery file smaller than the region is restored at its start\n");
 
-  /* 4. No save directory, no persistence: the host decides where saves live. */
+  if (check_running(core, work, content, srm)) return 1;
+
+  /* 5. No save directory, no persistence: the host decides where saves live. */
   remove(srm);
   s = open_with(core, work, "");
   if (!s) return 1;

@@ -1289,6 +1289,21 @@ Restores a previously saved state. Calls `retro_unserialize`.
 
 ---
 
+#### `ezcore_battery_flush`
+
+```c
+void ezcore_battery_flush(ezcore_session *s);
+```
+
+Writes the battery save of a running game to the save directory, if it changed since the last call. A host that runs frames itself calls this when it pauses and before it takes a save state; the runtime's own loop does both. Without it the save is written only when the session is unloaded.
+
+**Parameters:**
+- `s` — session pointer
+
+**Note:** Cores that save by file are left alone: their files are complete only once the game is closed.
+
+---
+
 #### `ezcore_serialization_flags`
 
 ```c
@@ -1658,6 +1673,7 @@ The Flutter layer checks all return values and surfaces errors to the user.
 | `ezcore_cheat_set` | Not thread-safe |
 | `ezcore_serialize_size` | Not thread-safe |
 | `ezcore_serialize` | Not thread-safe |
+| `ezcore_battery_flush` | Not thread-safe |
 | `ezcore_unserialize` | Not thread-safe |
 | `ezcore_get_core_option_count` | Not thread-safe (reads session-owned storage) |
 | `ezcore_get_core_option` | Not thread-safe (reads session-owned storage) |

@@ -358,6 +358,8 @@ Future<void> _workerMain(SendPort ready) async {
               // Release every button on every port: a pad held by player two
               // would otherwise stay stuck down across the pause.
               clearAllButtons(active.setButton);
+              // A phone may end a paused app without another word to it.
+              active.flushBattery();
             }
           case 'button':
             dispatchButton(active.setButton, value);
