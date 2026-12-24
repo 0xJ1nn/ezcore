@@ -4,6 +4,7 @@
 // writes input into its atomics, and reads a slow statistics stream for the
 // display. These tests use fakes so they run without a built runtime.
 
+import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' show AppLifecycleState;
 
@@ -252,6 +253,17 @@ class _CountingRunnerTexture extends _RunnerTexture {
     ready++;
     return true;
   }
+}
+
+/// A runner that is still copying the last picture out of the session.
+class _BusyRunnerTexture extends DesktopVideoTexture {
+  final answer = Completer<bool>();
+  @override
+  int? get textureId => 7;
+  @override
+  Future<int?> open(int sessionAddress) async => 7;
+  @override
+  Future<void> settle() async => answer.future;
 }
 
 /// The Android surface texture, without a platform channel.
@@ -887,6 +899,30 @@ void main() {
       await tester.runAsync(player.close);
       player.dispose();
     }
+  });
+
+  test('a session is closed only after the runner has let go of it', () async {
+    final backend = _FakeBackend();
+    final texture = _BusyRunnerTexture();
+    final player = _player(
+      backend: backend,
+      texture: texture,
+      settings: const {kNativeFrameLoopSetting: 'loop'},
+      probe: ({required runtimeRef, required sessionAddress, required fps}) =>
+          NativeLoopSession(
+        binding: _FakeBinding(),
+        sessionAddress: sessionAddress,
+        fps: fps,
+      ),
+    );
+    await _open(player);
+    final closing = player.close();
+    await _pump(80);
+    expect(backend.closes, 0);
+    texture.answer.complete(true);
+    await closing;
+    expect(backend.closes, 1);
+    player.dispose();
   });
 
   test('closing stops the loop before the surface is released', () async {

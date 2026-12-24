@@ -767,6 +767,7 @@ class PlayerController extends ChangeNotifier {
     // platform texture is released, so no present can still be using the
     // window when the surface goes away.
     final stopped = loop?.dispose() ?? true;
+    await videoTexture.settle();
     try {
       // Closing the session under a thread that is still in the core would
       // crash the app, so a stuck one is left as it is.

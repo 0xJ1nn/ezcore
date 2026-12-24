@@ -165,6 +165,7 @@ class DesktopVideoTexture {
   final MethodChannel _channel;
   final bool _isDesktop;
   int? _textureId;
+  Future<bool>? _lastRequest;
 
   int? get textureId => _textureId;
   bool get available => _isDesktop;
@@ -193,13 +194,22 @@ class DesktopVideoTexture {
   }
 
   /// Publishes the latest runtime frame and marks the texture dirty.
-  Future<bool> frameReady() async {
+  Future<bool> frameReady() => _lastRequest = _requestFrame();
+
+  Future<bool> _requestFrame() async {
     if (_textureId == null) return false;
     try {
       return await _channel.invokeMethod<bool>('frameReady') ?? false;
     } on Object {
       return false;
     }
+  }
+
+  /// Waits for the runner to answer the last [frameReady]. The runner reads the
+  /// session while it answers, so the session may only be closed after this.
+  Future<void> settle() async {
+    await _lastRequest?.timeout(const Duration(seconds: 1),
+        onTimeout: () => false);
   }
 
   /// Frame counters from the native bridge, for the player's diagnostics.
