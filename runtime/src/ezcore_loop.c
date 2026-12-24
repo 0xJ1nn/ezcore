@@ -18,6 +18,7 @@
  */
 #include "ezcore_runtime.h"
 #include "ezcore_audio_internal.h"
+#include "ezcore_loop_internal.h"
 
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -140,6 +141,9 @@ static void ez_nap_ms(unsigned ms) {
 static atomic_flag g_run_lock = ATOMIC_FLAG_INIT;
 static atomic_flag g_registry_lock = ATOMIC_FLAG_INIT;
 static ezcore_loop *g_registry[EZCORE_MAX_LOOPS];
+/* One clock for every loop in the process: a reader that keeps a frame's
+ * generation across a loop restart can still tell a newer frame from it. */
+static _Atomic uint64_t g_frame_clock = 0;
 
 #if defined(_WIN32)
 static uintptr_t current_thread_id(void) { return (uintptr_t)GetCurrentThreadId(); }
@@ -270,7 +274,9 @@ struct ezcore_loop {
 
   _Atomic uint64_t frames_run;
   _Atomic uint64_t dropped_frames;
-  _Atomic uint64_t frame_clock;
+  /* Counted references: the registry holds one, and a reader that is inside
+   * ezcore_loop_frame keeps its own until it releases the frame. */
+  _Atomic int refs;
   double sum_frame_ms;
   uint64_t frame_samples;
   double frame_last_ms;
@@ -302,6 +308,41 @@ static ezcore_loop *loop_for_session(const ezcore_session *s) {
 
 /* The loop driving [s], for a host call that must serialise with it. */
 ezcore_loop *ezcore_session_loop(ezcore_session *s) { return loop_for_session(s); }
+
+/* The loop driving [s] with a counted reference; the caller must release it.
+ * Reading under the registry lock means a loop being stopped cannot vanish
+ * between the lookup and the increment. */
+ezcore_loop *ezcore_loop_acquire_for_session(ezcore_session *s) {
+  ezcore_loop *loop = NULL;
+  lock_spin(&g_registry_lock);
+  for (unsigned i = 0; i < EZCORE_MAX_LOOPS; i++) {
+    if (g_registry[i] && g_registry[i]->session == s) {
+      loop = g_registry[i];
+      atomic_fetch_add_explicit(&loop->refs, 1, memory_order_relaxed);
+    }
+  }
+  unlock_spin(&g_registry_lock);
+  return loop;
+}
+
+/* Releases a reference taken by ezcore_loop_acquire_for_session or held by
+ * ezcore_loop_start; the last one frees the loop and its frame slots. */
+void ezcore_loop_release(ezcore_loop *loop) {
+  if (!loop) return;
+  if (atomic_fetch_sub_explicit(&loop->refs, 1, memory_order_acq_rel) != 1)
+    return;
+  for (unsigned i = 0; i < 3; i++) free(loop->slots[i].pixels);
+  for (unsigned i = 0; i < EZCORE_CTRL_CAP; i++) {
+    ctrl_slot *slot = &loop->controls[i];
+    if (atomic_load_explicit(&slot->state, memory_order_relaxed) == 1) {
+      if (slot->owns_ptr) free(slot->ptr);
+      free(slot->text);
+      free(slot->text2);
+    }
+  }
+  free(loop->histogram);
+  free(loop);
+}
 
 /* True when the caller is the loop's own run thread: there it may enter the
  * core directly, because it is between frames. */
@@ -636,6 +677,8 @@ static void publish_frame(ezcore_loop *loop, const ezcore_session *session) {
    * exit must hand it back, or the slot is lost for the lifetime of the loop
    * and the picture eventually freezes once all three are gone. */
   bool published = false;
+  bool skipping = atomic_load_explicit(&loop->fast_forward,
+                                        memory_order_relaxed) > 1;
   if (target->capacity < need) {
     uint32_t *bigger = (uint32_t *)realloc(target->pixels, need);
     if (bigger) {
@@ -651,14 +694,20 @@ static void publish_frame(ezcore_loop *loop, const ezcore_session *session) {
       target->w = w;
       target->h = h;
       atomic_store_explicit(&target->generation,
-                            atomic_fetch_add_explicit(&loop->frame_clock, 1,
+                            atomic_fetch_add_explicit(&g_frame_clock, 1,
                                                       memory_order_relaxed) + 1,
                             memory_order_relaxed);
       published = true;
     }
   }
   if (published) {
-    if (!atomic_exchange_explicit(&target->seen, false, memory_order_relaxed) && replaced)
+    /* A frame the reader already saw is not lost when its slot is reused. A
+     * fast-forward batch skips frames on purpose: those never count, and are
+     * marked seen so replacing them after normal speed resumes does not count
+     * either. */
+    bool seen = atomic_exchange_explicit(&target->seen, skipping,
+                                         memory_order_relaxed);
+    if (!seen && replaced && !skipping)
       atomic_fetch_add_explicit(&loop->dropped_frames, 1, memory_order_relaxed);
     atomic_store_explicit(&target->state, 1, memory_order_release);
     return;
@@ -902,6 +951,7 @@ ezcore_loop *ezcore_loop_start(ezcore_session *s, const ezcore_loop_config *conf
   atomic_init(&loop->pinned, -1);
   atomic_init(&loop->volume_milli, 1000);
   atomic_init(&loop->user_muted, 0);
+  atomic_init(&loop->refs, 1);
   atomic_flag_clear(&loop->ctrl_lock);
 
   unsigned fps = config && config->target_fps ? config->target_fps : 0;
@@ -990,18 +1040,9 @@ void ezcore_loop_stop(ezcore_loop *loop) {
     ezcore_audio_close(loop->owned_audio);
     loop->owned_audio = NULL;
   }
-  for (unsigned i = 0; i < 3; i++) free(loop->slots[i].pixels);
-  for (unsigned i = 0; i < EZCORE_CTRL_CAP; i++) {
-    ctrl_slot *slot = &loop->controls[i];
-    if (atomic_load_explicit(&slot->state, memory_order_relaxed) == 1) {
-      if (slot->owns_ptr) free(slot->ptr);
-      free(slot->text);
-      free(slot->text2);
-      atomic_store_explicit(&slot->state, 3, memory_order_release);
-    }
-  }
-  free(loop->histogram);
-  free(loop);
+  /* A reader may still hold a reference while it copies a pinned frame; the
+   * last reference frees the slots and the loop itself. */
+  ezcore_loop_release(loop);
 }
 
 bool ezcore_loop_stop_within(ezcore_loop *loop, uint32_t timeout_ms) {
@@ -1020,21 +1061,40 @@ bool ezcore_loop_stop_within(ezcore_loop *loop, uint32_t timeout_ms) {
   return true;
 }
 
-const uint32_t *ezcore_loop_frame(ezcore_loop *loop, unsigned *w, unsigned *h) {
+const uint32_t *ezcore_loop_frame_generation(ezcore_loop *loop,
+                                             uint64_t *generation, unsigned *w,
+                                             unsigned *h) {
+  if (generation) *generation = 0;
   if (w) *w = 0;
   if (h) *h = 0;
   if (!loop) return NULL;
   if (atomic_load_explicit(&loop->pinned, memory_order_acquire) >= 0) return NULL;
+  /* A frame the producer is copying right now will be the newest one. Waiting
+   * for it lets a display-rate reader show that frame instead of the one
+   * before it and then skipping it at the next refresh. The copy is a memcpy
+   * and realloc on another thread, so a few milliseconds is the most a reader
+   * waits; past that it takes the newest frame that is already complete. */
+  for (unsigned waited = 0; waited < 4; waited++) {
+    bool claimed = false;
+    for (unsigned i = 0; i < 3; i++) {
+      if (atomic_load_explicit(&loop->slots[i].state, memory_order_acquire) == 3) {
+        claimed = true;
+        break;
+      }
+    }
+    if (!claimed) break;
+    ez_nap_ms(1);
+  }
   for (;;) {
     frame_slot *best = NULL;
     uint64_t newest = 0;
     for (unsigned i = 0; i < 3; i++) {
       frame_slot *slot = &loop->slots[i];
       if (atomic_load_explicit(&slot->state, memory_order_acquire) != 1) continue;
-      uint64_t generation = atomic_load_explicit(&slot->generation, memory_order_acquire);
-      if (!best || generation > newest) {
+      uint64_t value = atomic_load_explicit(&slot->generation, memory_order_acquire);
+      if (!best || value > newest) {
         best = slot;
-        newest = generation;
+        newest = value;
       }
     }
     if (!best || !best->pixels) return NULL;
@@ -1047,10 +1107,15 @@ const uint32_t *ezcore_loop_frame(ezcore_loop *loop, unsigned *w, unsigned *h) {
     for (unsigned i = 0; i < 3; i++) {
       if (&loop->slots[i] == best) atomic_store(&loop->pinned, (int)i);
     }
+    if (generation) *generation = newest;
     if (w) *w = best->w;
     if (h) *h = best->h;
     return best->pixels;
   }
+}
+
+const uint32_t *ezcore_loop_frame(ezcore_loop *loop, unsigned *w, unsigned *h) {
+  return ezcore_loop_frame_generation(loop, NULL, w, h);
 }
 
 void ezcore_loop_frame_release(ezcore_loop *loop) {

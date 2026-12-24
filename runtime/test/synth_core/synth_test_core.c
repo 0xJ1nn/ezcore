@@ -1178,12 +1178,25 @@ void retro_run(void) {
 
     if (video_cb) {
         static uint32_t frame_buf[FRAME_CAP];
+#ifdef EZCORE_SYNTH_RESIZING
+        /* A picture that changes size every few frames, each frame a single
+         * flat colour, so a reader of a torn or recycled frame sees two. */
+        static const unsigned sizes[3][2] = {
+            {WIDTH, HEIGHT}, {192, 160}, {224, 192},
+        };
+        unsigned pick = (g_state.frame_counter / 4u) % 3u;
+        unsigned w = sizes[pick][0], h = sizes[pick][1];
+        uint32_t flat = ((g_state.frame_counter * 7919u) & 0xFFFFFFu) | 1u;
+        for (unsigned i = 0; i < w * h; i++) frame_buf[i] = flat;
+        video_cb(frame_buf, w, h, (size_t)w * 4);
+#else
         render_frame(frame_buf);
 #ifdef EZCORE_SYNTH_DYNAMIC_AV
         video_cb(frame_buf, g_dyn_width, g_dyn_height,
                  (size_t)g_dyn_width * 4);
 #else
         video_cb(frame_buf, WIDTH, HEIGHT, (size_t)WIDTH * 4);
+#endif
 #endif
     }
 }
