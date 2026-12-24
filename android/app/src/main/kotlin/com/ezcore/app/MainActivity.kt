@@ -175,9 +175,13 @@ class MainActivity : FlutterActivity() {
         val state = PadState(name, ports.portOf(deviceId))
         pads[deviceId] = state
         gamepadChannel?.invokeMethod(
-            "connection", mapOf("connected" to true, "name" to name))
+            "connection",
+            mapOf("connected" to true, "name" to name, "pads" to padList()))
         return state
     }
+
+    /** Every connected pad, for the app to give each one a player. */
+    private fun padList() = pads.values.map { mapOf("port" to it.port, "name" to it.name) }
 
     private fun emitButton(pad: PadState, code: String, pressed: Boolean) {
         if (pressed) {
@@ -195,8 +199,7 @@ class MainActivity : FlutterActivity() {
     /**
      * One pad left: its held codes are released first (a pad unplugged
      * mid-press never sends its own key-up), then its port is freed. The
-     * other pads keep their own state and the connection only reports
-     * "disconnected" when none is left.
+     * other pads keep their own state, and the app learns who is left.
      */
     private fun dropPad(deviceId: Int) {
         val pad = pads.remove(deviceId) ?: return
@@ -208,11 +211,9 @@ class MainActivity : FlutterActivity() {
         pad.held.clear()
         pad.analogHeld.clear()
         ports.release(deviceId)
-        val remaining = pads.values.firstOrNull()
         gamepadChannel?.invokeMethod(
             "connection",
-            mapOf("connected" to (remaining != null),
-                "name" to (remaining?.name ?: "")))
+            mapOf("connected" to false, "name" to pad.name, "pads" to padList()))
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

@@ -5,6 +5,7 @@ import 'dart:ffi';
 import 'dart:typed_data';
 
 import '../emu/native_mem.dart';
+import 'pad_players.dart';
 
 /// Windows physical gamepads over XInput (`xinput1_4.dll`, Win 8+).
 ///
@@ -18,6 +19,14 @@ class WindowsXInputPoller {
   Timer? _timer;
   final _lastDirs = <int, Set<String>>{};
   final _connected = <int>{};
+
+  /// The controllers that answer now. XInput has no model names.
+  List<ConnectedPad> get pads => [
+    for (final pad in _connected.toList()..sort())
+      ConnectedPad(padPort(pad), _name(pad)),
+  ];
+
+  static String _name(int pad) => 'Controller ${pad + 1}';
   bool _running = false;
 
   /// Stick deadzone, in raw XInput axis units.
@@ -244,10 +253,11 @@ class WindowsXInputPoller {
           onConnection(false, '');
         }
         _lastDirs.remove(pad);
+        _lastAxes.remove(pad);
         return;
       }
       if (_connected.add(pad)) {
-        onConnection(true, 'XInput Pad ${pad + 1}');
+        onConnection(true, _name(pad));
       }
       final view = state.cast<Uint8>().asTypedList(16);
       final data = ByteData.sublistView(view);

@@ -132,6 +132,7 @@ class InputMode extends ChangeNotifier {
     if (n.contains('playstation') ||
         n.contains('dualshock') ||
         n.contains('dualsense') ||
+        n.contains('sony') ||
         n.contains('ps4') ||
         n.contains('ps5')) {
       return OrbitPadFamily.playstation;

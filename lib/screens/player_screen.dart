@@ -42,6 +42,7 @@ import '../state/save_sync.dart';
 import '../theme/layout.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
+import '../widgets/controllers_sheet.dart';
 import '../widgets/orbit_overlays.dart';
 import '../widgets/orbit_widgets.dart';
 import '../widgets/pad_navigator.dart';
@@ -151,6 +152,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   VoidCallback? _cancelAxis;
   VoidCallback? _cancelConnection;
   VoidCallback? _cancelActivity;
+
+  /// The controllers last seen, to say which one came or went.
+  late var _knownPads = _gamepads.players.pads;
 
   /// The player is using a controller right now: one is connected, or one has
   /// sent input since the last touch. Touch controls step aside while it is,
@@ -291,6 +295,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     // unless the player turned that off. Disconnecting brings it back, and so
     // does touching the picture. A platform that only reports the pad's first
     // input counts that input as connected.
+    _gamepads.players
+      ..newGame()
+      ..addListener(_onPadsChanged);
     _padInUse = _gamepads.connectedPad != null;
     _cancelConnection = _gamepads.onConnection((connected, _) {
       if (!mounted) return;
@@ -572,9 +579,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       }
       final slot = widget.initialSlot;
       if (slot != null && mounted && !leaving) {
-        await _action(
-          () => player.restore(widget.state.saves, game.id, slot),
-        );
+        await _action(() => player.restore(widget.state.saves, game.id, slot));
       }
       if (mounted) {
         _showLaunchToast(
@@ -692,6 +697,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _cancelAxis?.call();
     _cancelConnection?.call();
     _cancelActivity?.call();
+    _gamepads.players.removeListener(_onPadsChanged);
     _turboPulse.stop();
     _hudTimer?.cancel();
     _toastTimer?.cancel();
@@ -850,12 +856,13 @@ class _PlayerScreenState extends State<PlayerScreen>
     String message, {
     VoidCallback? undo,
     String undoLabel = 'Undo',
+    IconData icon = Symbols.bookmarkAdded,
   }) {
     if (!mounted) return;
     showOrbitToast(
       context,
       message: message,
-      icon: Symbols.bookmarkAdded,
+      icon: icon,
       onUndo: undo,
       undoLabel: undoLabel,
     );
@@ -901,7 +908,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
-  final _chord = PadChord();
+  /// One per player: Select on one controller and Start on another are two
+  /// people playing, not a call for the menu.
+  final _chords = <int, PadChord>{};
   late final _padMap = PadMapping(
     widget.state,
     coreId:
@@ -920,16 +929,34 @@ class _PlayerScreenState extends State<PlayerScreen>
   /// Repeats a held turbo button on the port it came from.
   late final _turboPulse = TurboPulse(
     turbo: _turbo,
-    release: (code) => _sendTurbo(code, false),
-    press: (code) => _sendTurbo(code, true),
+    release: (code, port) => _sendTurbo(code, port, false),
+    press: (code, port) => _sendTurbo(code, port, true),
   );
 
-  void _sendTurbo(String code, bool pressed) {
-    final id = _padMap.retroIdFor(code);
+  void _sendTurbo(String code, int port, bool pressed) {
+    final id = _padMap.retroIdFor(code, player: port);
     if (id == null) return;
-    _action(
-      () => player.button(id, pressed, port: _turboPulse.portOf(code) ?? 0),
-    );
+    _action(() => player.button(id, pressed, port: port));
+  }
+
+  /// Says which controller arrived, and as which player, or which one left.
+  void _onPadsChanged() {
+    final players = _gamepads.players;
+    final now = players.pads;
+    final came = now.where((p) => !_knownPads.contains(p)).firstOrNull;
+    final left = _knownPads.where((p) => !now.contains(p)).firstOrNull;
+    _knownPads = now;
+    if (!mounted) return;
+    setState(() {});
+    if (came != null) {
+      final number = players.playerOf(came.slot) + 1;
+      _announce(
+        '${players.labelOf(came)} is player $number',
+        icon: Symbols.sportsEsports,
+      );
+    } else if (left != null) {
+      _announce('${left.name} disconnected', icon: Symbols.sportsEsports);
+    }
   }
 
   /// Controller input during play, through the user's button mapping.
@@ -937,10 +964,11 @@ class _PlayerScreenState extends State<PlayerScreen>
   /// event's own port decides which player it drives, so a second pad is
   /// player two instead of a second copy of player one.
   void _onPad(GamepadEvent e) {
-    switch (_chord.feed(e.code, e.pressed)) {
+    final chord = _chords.putIfAbsent(e.port, PadChord.new);
+    switch (chord.feed(e.code, e.pressed)) {
       case ChordResult.openMenu:
         for (final b in PadChord.buttons) {
-          final id = _padMap.retroIdFor(b);
+          final id = _padMap.retroIdFor(b, player: e.port);
           if (id != null) _action(() => player.button(id, false, port: e.port));
         }
         unawaited(_openMenu());
@@ -966,7 +994,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       }
       return;
     }
-    final id = _padMap.retroIdFor(e.code);
+    final id = _padMap.retroIdFor(e.code, player: e.port);
     if (id == null) return;
     if (_turbo.contains(e.code)) {
       // Turbo pulses a held button: the pulse repeats it until the player
@@ -974,7 +1002,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       if (e.pressed) {
         _turboPulse.down(e.code, e.port);
       } else {
-        _turboPulse.up(e.code);
+        _turboPulse.up(e.code, e.port);
       }
       return;
     }
@@ -1928,7 +1956,13 @@ class _PlayerScreenState extends State<PlayerScreen>
         'Cheats',
         hint: on > 0 ? '$on on' : null,
       ),
-      const _MenuEntry('controls', Symbols.tune, 'Controls', 'Controls'),
+      _MenuEntry(
+        'controls',
+        Symbols.tune,
+        'Controls',
+        'Controls',
+        hint: _padsHint,
+      ),
       if (wide && PlayerWindow.hasFullScreen)
         _MenuEntry(
           'fullscreen',
@@ -1946,6 +1980,18 @@ class _PlayerScreenState extends State<PlayerScreen>
       ),
       const _MenuEntry('quit', Symbols.logout, 'Quit to library', 'Quit'),
     ];
+  }
+
+  /// Who plays with what, beside the Controls row.
+  String? get _padsHint {
+    final players = _gamepads.players;
+    final pads = players.pads;
+    return switch (pads.length) {
+      0 => null,
+      1 =>
+        'Player ${players.playerOf(pads.first.slot) + 1} · ${pads.first.name}',
+      final n => '$n controllers',
+    };
   }
 
   /// The speed buttons beside the Speed row: 1x, 2x and 4x, side by side.
@@ -2103,10 +2149,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     required bool reduce,
     required bool tv,
   }) {
-    final entries = _menuEntries(
-      game,
-      wide: metrics.kind == _PauseKind.panel,
-    );
+    final entries = _menuEntries(game, wide: metrics.kind == _PauseKind.panel);
     final system = systemLabels[game.system] ?? game.system;
     final core = _coreName(game);
     final minute = _sessionMinutes;
@@ -2468,6 +2511,11 @@ class _PlayerScreenState extends State<PlayerScreen>
       title: 'Controls',
       subtitle: 'This session',
       items: [
+        const OrbitSheetItem(
+          label: 'Controllers and players',
+          icon: Symbols.sportsEsports,
+          value: 'players',
+        ),
         OrbitSheetItem(
           label: padVisible
               ? 'Hide on-screen controls'
@@ -2520,6 +2568,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
     if (!mounted || choice == null) return;
     switch (choice) {
+      case 'players':
+        await showControllersSheet(context, gamepads: _gamepads);
+        if (mounted) setState(() {});
       case 'touch':
         setState(() => padVisible = !padVisible);
         await widget.state.setSetting('touchOverlay', padVisible);
@@ -2621,7 +2672,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         _turbo.add(choice);
       } else {
         _turbo.remove(choice);
-        _turboPulse.up(choice);
+        _turboPulse.drop(choice);
       }
     });
   }
@@ -2950,35 +3001,47 @@ class _MenuButtonState extends State<_MenuButton> {
             height: widget.height,
             padding: widget.padding,
             decoration: decoration,
-            child: Row(
-              children: [
-                Icon(e.icon, size: widget.iconSize, color: foreground, fill: 1),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Text(
-                    widget.shortLabel ? e.shortLabel : e.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Tokens.body(
-                      size: widget.labelSize,
-                      weight: FontWeight.w500,
-                      color: foreground,
-                      height: null,
+            child: LayoutBuilder(
+              builder: (context, box) => Row(
+                children: [
+                  Icon(
+                    e.icon,
+                    size: widget.iconSize,
+                    color: foreground,
+                    fill: 1,
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Text(
+                      widget.shortLabel ? e.shortLabel : e.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Tokens.body(
+                        size: widget.labelSize,
+                        weight: FontWeight.w500,
+                        color: foreground,
+                        height: null,
+                      ),
                     ),
                   ),
-                ),
-                if (e.hint != null && widget.showHint)
-                  Text(
-                    e.hint!,
-                    style: Tokens.body(
-                      size: widget.hintSize,
-                      weight: FontWeight.w400,
-                      color: const Color(0xFF98A1AF),
-                      height: null,
+                  if (e.hint != null && widget.showHint)
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: box.maxWidth * 0.6),
+                      child: Text(
+                        e.hint!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Tokens.body(
+                          size: widget.hintSize,
+                          weight: FontWeight.w400,
+                          color: const Color(0xFF98A1AF),
+                          height: null,
+                        ),
+                      ),
                     ),
-                  ),
-                if (e.chooser != null) e.chooser!,
-              ],
+                  if (e.chooser != null) e.chooser!,
+                ],
+              ),
             ),
           ),
         ),

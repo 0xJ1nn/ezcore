@@ -12,6 +12,10 @@ import '../state/app_state.dart';
 /// deleting it.
 const padMappingKey = 'padMapping';
 
+/// The buttons of players two to four, as `{"2": {button: input}}` with the
+/// player number people see. A player without an entry uses player one's.
+const playerPadMappingKey = 'padMappingByPlayer';
+
 /// Controller buttons, in the order the Controllers settings lists them.
 const padButtons = [
   'a', 'b', 'x', 'y', 'lb', 'rb', 'lt', 'rt', 'l3', 'r3', //
@@ -35,14 +39,27 @@ class PadMapping {
   final String coreId;
   final String gameId;
 
-  /// The effective mapping: defaults, overlaid with the global map, the
-  /// core's remap and the game's remap (in that order). A saved entry naming
-  /// an unknown button or input is ignored.
-  Map<String, String> get current {
+  Map<String, String> get current => mapOf(0);
+
+  /// The buttons [player] (0-3) set for themselves, or null when they use
+  /// player one's.
+  Map? _own(int player) {
+    final all = state.settings[playerPadMappingKey];
+    final own = player > 0 && all is Map ? all['${player + 1}'] : null;
+    return own is Map ? own : null;
+  }
+
+  bool hasOwn(int player) => _own(player) != null;
+
+  /// The effective mapping of [player] (0-3): defaults, overlaid with the
+  /// player's map, the core's remap and the game's remap (in that order). The
+  /// last two are for everyone who plays. A saved entry naming an unknown
+  /// button or input is ignored.
+  Map<String, String> mapOf(int player) {
     final out = Map.of(defaultPadMapping);
+    final saved = _own(player) ?? state.settings[padMappingKey];
     final layers = <Map>[
-      if (state.settings[padMappingKey] is Map)
-        state.settings[padMappingKey] as Map,
+      if (saved is Map) saved,
       state.inputRemapFor(coreId: coreId, gameId: gameId),
     ];
     for (final saved in layers) {
@@ -59,29 +76,30 @@ class PadMapping {
     return out;
   }
 
-  /// The RetroPad id [button] presses, or null for an unknown button.
-  int? retroIdFor(String button) {
-    final input = current[button];
+  /// The RetroPad id [button] presses for [player], or null for an unknown
+  /// button.
+  int? retroIdFor(String button, {int player = 0}) {
+    final input = mapOf(player)[button];
     return input == null ? null : retroPadId(input);
   }
 
-  /// The controller button that presses [input], if any.
-  String? buttonFor(String input) {
-    for (final e in current.entries) {
+  /// The controller button that presses [input] for [player], if any.
+  String? buttonFor(String input, {int player = 0}) {
+    for (final e in mapOf(player).entries) {
       if (e.value == input) return e.key;
     }
     return null;
   }
 
-  /// Makes [button] press [input]. Whatever button pressed [input] before
+  /// Makes [button] press [input] for [player]. Whatever button pressed [input] before
   /// takes [button]'s old input, so no input is ever left unreachable.
-  Future<void> assign(String button, String input) async {
+  Future<void> assign(String button, String input, {int player = 0}) async {
     if (!padButtons.contains(button) || !retroPadInputs.contains(input)) {
       throw ArgumentError('unknown button "$button" or input "$input"');
     }
-    final next = current;
+    final next = mapOf(player);
     final previous = next[button];
-    final other = buttonFor(input);
+    final other = buttonFor(input, player: player);
     next[button] = input;
     if (other != null && other != button && previous != null) {
       next[other] = previous;
@@ -90,13 +108,27 @@ class PadMapping {
       for (final e in next.entries)
         if (defaultPadMapping[e.key] != e.value) e.key: e.value,
     };
-    await state.setSetting(padMappingKey, changed);
+    await (player == 0
+        ? state.setSetting(padMappingKey, changed)
+        : _setOwn(player, changed));
+  }
+
+  Future<void> _setOwn(int player, Map<String, String>? map) {
+    final all = state.settings[playerPadMappingKey];
+    return state.setSetting(playerPadMappingKey, {
+      if (all is Map)
+        for (final e in all.entries)
+          if (e.key != '${player + 1}') '${e.key}': e.value,
+      '${player + 1}': ?map,
+    });
   }
 
   bool get isDefault => current.entries
       .every((e) => defaultPadMapping[e.key] == e.value);
 
-  Future<void> reset() => state.removeSetting(padMappingKey);
+  /// Player one goes back to the defaults, any other player to player one's.
+  Future<void> reset({int player = 0}) =>
+      player == 0 ? state.removeSetting(padMappingKey) : _setOwn(player, null);
 }
 
 /// How a controller button is named to people.

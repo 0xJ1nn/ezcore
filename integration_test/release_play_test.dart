@@ -26,8 +26,10 @@ import 'package:ezcore/main.dart';
 import 'package:ezcore/screens/game_detail_screen.dart';
 import 'package:ezcore/screens/player_screen.dart';
 import 'package:ezcore/services/content_importer.dart';
+import 'package:ezcore/services/gamepad.dart';
 import 'package:ezcore/services/hash_verifier.dart';
 import 'package:ezcore/services/local_data_dir.dart';
+import 'package:ezcore/services/pad_players.dart';
 import 'package:ezcore/state/app_state.dart';
 import 'package:ezcore/theme/tokens.dart';
 import 'package:flutter/foundation.dart';
@@ -80,12 +82,18 @@ void main() {
         for (final file
             in system.listSync().whereType<File>().toList()
               ..sort((a, b) => a.path.compareTo(b.path)))
-          (system: system.uri.pathSegments.where((s) => s.isNotEmpty).last, file: file),
+          (
+            system: system.uri.pathSegments.where((s) => s.isNotEmpty).last,
+            file: file,
+          ),
     ];
     expect(programs, isNotEmpty, reason: 'EZCORE_PLAY_DIR holds no programs');
 
     await tester.pumpWidget(
-      MaterialApp(theme: Tokens.theme(), home: Shell(state: state)),
+      MaterialApp(
+        theme: Tokens.theme(),
+        home: Shell(state: state),
+      ),
     );
     await _wait(tester, 600);
     for (final p in programs) {
@@ -265,6 +273,7 @@ class _Run {
 
     await picture();
     await sound();
+    await secondPlayer();
     await input();
     await speed();
     await fastForward();
@@ -278,7 +287,9 @@ class _Run {
   Future<void> start(String id, {bool fresh = false}) async {
     PlayerScreen.debugPlayerFactory = () =>
         player = _WatchedPlayer(_WatchedSound());
-    final navigator = tester.state<NavigatorState>(find.byType(Navigator).first);
+    final navigator = tester.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
     // The library has five looks; the game page is the same in all of them.
     unawaited(
       navigator.push(
@@ -312,7 +323,7 @@ class _Run {
       final png = await image.toByteData(format: ui.ImageByteFormat.png);
       final path = '$system-$sha-$name.png';
       File('${out.path}/$path').writeAsBytesSync(png!.buffer.asUint8List());
-      pictures.add(path);
+      if (!pictures.contains(path)) pictures.add(path);
     }
     final picture = _Picture(
       image.width,
@@ -407,6 +418,74 @@ class _Run {
     numbers['picture_noise'] = _round(noise);
     numbers['picture_change'] = _round(best);
     return best > noise * 2 + 0.002;
+  }
+
+  /// Two controllers. The second one alone must change the picture, and not
+  /// into what the first one's same button shows. A menu often offers two
+  /// players one step below or beside one, so those are tried as well. A game
+  /// for one ignores the second controller.
+  Future<void> secondPlayer() async {
+    final start = await player.captureState();
+    if (start == null) {
+      return skip('second_player', 'the core has no snapshots');
+    }
+    final pads = GamepadService.shared
+      ..testPads(const [ConnectedPad(0, 'One'), ConnectedPad(1, 'Two')]);
+    Future<void> tap(int pad, String button) async {
+      pads.testEmit(GamepadEvent(button, true, port: pad));
+      await _wait(tester, 150);
+      pads.testEmit(GamepadEvent(button, false, port: pad));
+      await _wait(tester, 850);
+    }
+
+    var works = false;
+    for (final menu in const [
+      <String>[],
+      ['start'],
+      ['down', 'start'],
+      ['start', 'down', 'start'],
+      ['start', 'down', 'start', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a'],
+      ['select', 'start'],
+    ]) {
+      await player.restoreState(start);
+      for (final button in menu) {
+        await tap(0, button);
+      }
+      if (menu.isNotEmpty) await _wait(tester, 7000);
+      final button = await _secondPadWorks(pads);
+      if (button == null) continue;
+      works = true;
+      numbers['second_player_button'] = button;
+      break;
+    }
+    pads.testPads(const []);
+    await player.restoreState(start);
+    if (works) return check('second_player', true, '');
+    skip('second_player', 'the second controller changed nothing here');
+  }
+
+  Future<String?> _secondPadWorks(GamepadService pads) async {
+    final from = (await player.captureState())!;
+    Future<List<_Picture>> run(int? pad, String button) async {
+      await player.restoreState(from);
+      if (pad != null) pads.testEmit(GamepadEvent(button, true, port: pad));
+      final seen = await stills(6, every: 100);
+      if (pad == 1) await still('second-player');
+      if (pad != null) pads.testEmit(GamepadEvent(button, false, port: pad));
+      return seen;
+    }
+
+    double far(List<_Picture> a, List<_Picture> b) =>
+        a.map((p) => p.nearest(b)).fold(0.0, math.max);
+
+    final idle = [...await run(null, ''), ...await run(null, '')];
+    final noise = far(await run(null, ''), idle) * 2 + 0.0005;
+    for (final button in ['right', 'up', 'down', 'a']) {
+      final second = await run(1, button);
+      if (far(second, idle) <= noise) continue;
+      if (far(second, await run(0, button)) > noise) return button;
+    }
+    return null;
   }
 
   /// Touch where the on-screen buttons show, keys everywhere else.
@@ -650,9 +729,11 @@ Future<void> _until(
   final deadline = DateTime.now().add(Duration(seconds: seconds));
   while (!done()) {
     if (DateTime.now().isAfter(deadline)) {
-      final text = find.byType(Text).evaluate().take(12).map(
-        (e) => (e.widget as Text).data,
-      );
+      final text = find
+          .byType(Text)
+          .evaluate()
+          .take(12)
+          .map((e) => (e.widget as Text).data);
       throw TimeoutException('waiting for $what; on screen: $text');
     }
     await tester.pump(Duration(milliseconds: step));

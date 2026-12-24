@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import 'gamepad_linux.dart';
 import 'gamepad_windows.dart';
+import 'pad_players.dart';
 
 /// Physical gamepad input, normalized to one vocabulary.
 ///
@@ -16,9 +17,15 @@ import 'gamepad_windows.dart';
 /// `ezcore/gamepad` channel:
 ///
 /// ```
-/// button     {code: <code>, pressed: <bool>}
-/// connection {connected: <bool>, name: <String>}
+/// button     {code: <code>, pressed: <bool>, port: <slot>}
+/// axis       {axis: lx|ly|rx|ry, value: <-1..1>, port: <slot>}
+/// connection {connected: <bool>, name: <String>,
+///             pads: [{port: <slot>, name: <String>}, ...]}
 /// ```
+///
+/// `port` is the slot the backend tells its controllers apart by; `pads` lists
+/// every controller that is connected now. [players] turns a slot into a
+/// player, and every event this service sends carries the player.
 ///
 /// Codes: `a b x y up down left right lb rb lt rt start select l3 r3`.
 /// Analog sticks arrive pre-thresholded as directional codes, so every
@@ -35,6 +42,16 @@ class GamepadService {
   /// the input devices again. Subscribe with [onButton]/[onConnection] and
   /// cancel the subscription; never dispose the shared instance.
   static final GamepadService shared = GamepadService();
+
+  /// Which connected controller is which player.
+  final players = PadPlayers();
+
+  /// The player each held button went to, by slot and code, so its release
+  /// reaches the same player after a change of number or a lost connection.
+  final _held = <(int, String), int>{};
+
+  /// The same for each stick axis that is off centre.
+  final _tilted = <(int, String), int>{};
 
   final MethodChannel _channel;
   bool _listening = false;
@@ -56,6 +73,7 @@ class GamepadService {
   /// state, so a release would be a lie and would also mask the re-press.
   /// A no-op on every backend that has no held-set of its own.
   void forgetHeld() {
+    _held.clear();
     _winPoller?.forgetHeld();
     _linuxPads?.forgetHeld();
   }
@@ -186,17 +204,30 @@ class GamepadService {
 
   void _emitAxis(String axis, double value, {int port = 0}) {
     _emitActivity();
-    if (!_axisCtrl.isClosed) {
-      _axisCtrl.add(GamepadAxisEvent(axis, applyDeadZone(value), port: port));
-    }
+    final player = players.playerOf(port);
+    final travel = applyDeadZone(value);
+    final before = _tilted.remove((port, axis));
+    if (before != null && before != player) _sendAxis(axis, 0, before);
+    if (travel != 0) _tilted[(port, axis)] = player;
+    _sendAxis(axis, travel, player);
   }
 
+  void _sendAxis(String axis, double value, int player) {
+    if (_axisCtrl.isClosed) return;
+    _axisCtrl.add(GamepadAxisEvent(axis, value, port: player));
+  }
 
   void _emitButton(String code, bool pressed, {int port = 0}) {
     _emitActivity();
-    if (!_buttonCtrl.isClosed) {
-      _buttonCtrl.add(GamepadEvent(code, pressed, port: port));
-    }
+    final before = _held.remove((port, code));
+    final player = pressed ? players.playerOf(port) : before;
+    if (pressed) _held[(port, code)] = player!;
+    _sendButton(code, pressed, player ?? players.playerOf(port));
+  }
+
+  void _sendButton(String code, bool pressed, int player) {
+    if (_buttonCtrl.isClosed) return;
+    _buttonCtrl.add(GamepadEvent(code, pressed, port: player));
   }
 
   /// Test-only: feeds one button event to every subscriber, the way a
@@ -205,10 +236,35 @@ class GamepadService {
   void testEmit(GamepadEvent event) =>
       _emitButton(event.code, event.pressed, port: event.port);
 
-  void _emitConnection(bool connected, String name) {
-    connectedPad = connected ? name : null;
-    if (!_connectionCtrl.isClosed) _connectionCtrl.add((connected, name));
+  void _emitConnection(bool connected, String name) => _padsChanged(
+    _winPoller?.pads ?? _linuxPads?.pads ?? const [],
+    added: connected ? name : null,
+  );
+
+  /// The set of connected controllers changed. [added] names the one that
+  /// just arrived, if one did. A controller that went away sends nothing more,
+  /// so what it still held is let go here, on every platform alike.
+  void _padsChanged(List<ConnectedPad> pads, {String? added}) {
+    final slots = {for (final p in pads) p.slot};
+    for (final (slot, code) in _held.keys.toList()) {
+      if (slots.contains(slot)) continue;
+      _sendButton(code, false, _held.remove((slot, code))!);
+    }
+    for (final (slot, axis) in _tilted.keys.toList()) {
+      if (slots.contains(slot)) continue;
+      _sendAxis(axis, 0, _tilted.remove((slot, axis))!);
+    }
+    players.update(pads);
+    connectedPad = added ?? players.pads.firstOrNull?.name;
+    if (!_connectionCtrl.isClosed) {
+      _connectionCtrl.add((connectedPad != null, connectedPad ?? ''));
+    }
   }
+
+  /// Test-only: the connected controllers, the way a backend reports them.
+  @visibleForTesting
+  void testPads(List<ConnectedPad> pads, {String? added}) =>
+      _padsChanged(pads, added: added);
 
   Future<void> _onCall(MethodCall call) async {
     final args = (call.arguments as Map?)?.cast<String, dynamic>() ?? {};
@@ -229,8 +285,16 @@ class GamepadService {
       case 'connection':
         final connected = args['connected'] as bool? ?? false;
         final name = args['name'] as String? ?? 'Controller';
-        connectedPad = connected ? name : null;
-        _connectionCtrl.add((connected, name));
+        final pads = args['pads'] as List?;
+        _padsChanged(
+          pads == null
+              ? [if (connected) ConnectedPad(0, name)]
+              : [
+                  for (final pad in pads.cast<Map>())
+                    ConnectedPad(pad['port'] as int, pad['name'] as String),
+                ],
+          added: connected ? name : null,
+        );
     }
   }
 
@@ -269,9 +333,8 @@ class GamepadEvent {
   final String code;
   final bool pressed;
 
-  /// The controller port (0-3) this event came from: player one is port 0.
-  /// The platform runners and pollers stamp it; a caller with one pad leaves
-  /// it at 0.
+  /// The controller port (0-3) this event drives: player one is port 0. See
+  /// [PadPlayers] for how a controller gets its player.
   final int port;
 
   /// Whether this event came from the pad on [port].

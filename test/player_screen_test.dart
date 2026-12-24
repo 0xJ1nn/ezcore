@@ -13,6 +13,7 @@ import 'package:ezcore/emu/pcm_output.dart';
 import 'package:ezcore/emu/player_controller.dart';
 import 'package:ezcore/services/player_window.dart';
 import 'package:ezcore/services/gamepad.dart';
+import 'package:ezcore/services/pad_players.dart';
 import 'package:ezcore/services/local_data_dir.dart';
 import 'package:ezcore/models/cheat.dart';
 import 'package:ezcore/models/game_entry.dart';
@@ -974,6 +975,33 @@ void main() {
       findsOneWidget,
       reason: 'hidden controls must stay reachable by touch',
     );
+    await _dispose(tester, state);
+  });
+
+  testWidgets('two controllers are two players', (tester) async {
+    final pads = GamepadService.shared..testPads(const []);
+    addTearDown(() => pads.testPads(const []));
+    final state = _state();
+    await _pumpPlayer(tester, state: state);
+    pads.testPads(const [ConnectedPad(0, 'Red pad')]);
+    await tester.pump(const Duration(milliseconds: 700));
+    pads.testPads(const [ConnectedPad(0, 'Red pad'), ConnectedPad(1, 'Blue pad')]);
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.text('Blue pad is player 2'), findsOneWidget);
+
+    pads
+      ..testEmit(const GamepadEvent('select', true))
+      ..testEmit(const GamepadEvent('start', true, port: 1));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.text('2 controllers'), findsNothing, reason: 'no menu');
+    pads.testEmit(const GamepadEvent('start', true));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.text('2 controllers'), findsOneWidget);
+    for (final (code, port) in const [('select', 0), ('start', 0), ('start', 1)]) {
+      pads.testEmit(GamepadEvent(code, false, port: port));
+    }
     await _dispose(tester, state);
   });
 
