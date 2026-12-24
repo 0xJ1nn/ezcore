@@ -419,6 +419,12 @@ size_t ezcore_serialize_size(ezcore_session *s);
 bool ezcore_serialize(ezcore_session *s, void *out, size_t size);
 bool ezcore_unserialize(ezcore_session *s, const void *data, size_t size);
 
+/* Writes the battery save of a running game to disk if it changed since the
+ * last call; the runtime's own loop does so on every pause and save state.
+ * Only between two frames, on the thread that runs the core. Cores that save
+ * by file are left alone: their files are complete once the game is closed. */
+void ezcore_battery_flush(ezcore_session *s);
+
 /* The per-game save directory the core was given through
  * RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, inside the location passed to
  * ezcore_set_dirs. Cores that save by file (the SNES core writes <game>.srm)

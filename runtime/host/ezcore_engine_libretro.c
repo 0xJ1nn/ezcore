@@ -105,7 +105,8 @@ static size_t lr_audio_drain(ezh_engine *e, int16_t *dst, size_t frames) {
   return ezcore_audio_drain_copy(lr->session, dst, frames);
 }
 static void lr_pause(ezh_engine *e, int paused) {
-  (void)e; (void)paused; /* the host gates FRAME while paused */
+  /* The host gates FRAME while paused. The app may be ended meanwhile. */
+  if (paused) ezcore_battery_flush(((libretro_engine *)e)->session);
 }
 static void lr_reset(ezh_engine *e) {
   ezcore_reset(((libretro_engine *)e)->session);
@@ -141,7 +142,9 @@ static size_t lr_serialize_size(const ezh_engine *e) {
   return ezcore_serialize_size(((const libretro_engine *)e)->session);
 }
 static int lr_serialize(ezh_engine *e, void *dst, size_t n) {
-  return ezcore_serialize(((libretro_engine *)e)->session, dst, n) ? 1 : 0;
+  ezcore_session *s = ((libretro_engine *)e)->session;
+  ezcore_battery_flush(s);
+  return ezcore_serialize(s, dst, n) ? 1 : 0;
 }
 static int lr_unserialize(ezh_engine *e, const void *src, size_t n) {
   return ezcore_unserialize(((libretro_engine *)e)->session, src, n) ? 1 : 0;

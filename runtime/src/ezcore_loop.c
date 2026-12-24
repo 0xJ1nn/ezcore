@@ -472,6 +472,12 @@ static void process_controls(ezcore_loop *loop) {
       case CTRL_PAUSE:
         atomic_store(&loop->paused, slot->boolean ? 1 : 0);
         publish_throttle(loop);
+        /* A phone may end a paused app without another word to it. */
+        if (slot->boolean) {
+          lock_spin(&g_run_lock);
+          ezcore_battery_flush(loop->session);
+          unlock_spin(&g_run_lock);
+        }
         ok = true;
         break;
       case CTRL_FAST_FORWARD: {
@@ -501,6 +507,7 @@ static void process_controls(ezcore_loop *loop) {
       case CTRL_SAVE:
         lock_spin(&g_run_lock);
         ok = ezcore_serialize(loop->session, slot->ptr, slot->size);
+        ezcore_battery_flush(loop->session);
         unlock_spin(&g_run_lock);
         break;
       case CTRL_LOAD:

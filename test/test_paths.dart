@@ -64,6 +64,11 @@ String? synthNoSaveLib() =>
 String? synthMemoryLib() =>
     _join(runtimeBuildDir(), 'libsynth_memory_libretro.$hostLibExt');
 
+/// Path to the synthetic core with battery memory, which it fills when a
+/// game starts, if present.
+String? synthBatteryLib() =>
+    _join(runtimeBuildDir(), 'libsynth_legacy_sram_libretro.$hostLibExt');
+
 /// Staged core artifact for [id] (dev checkout or platform matrix output).
 String? stagedCoreLib(String id) {
   final roots = <String>['native/cores'];

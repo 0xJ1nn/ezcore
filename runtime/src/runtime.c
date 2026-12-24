@@ -186,6 +186,8 @@ struct ezcore_session {
    * location and the save directory in ezcore_load_game. Empty means no
    * persistence (no save directory, or content loaded without a path). */
   char save_path[1024];
+  unsigned char *battery_flushed; /* what ezcore_battery_flush last wrote */
+  size_t battery_flushed_len;
   /* The per-game save directory handed to the core (GET_SAVE_DIRECTORY).
    * Cores that save by file -- most SNES cores write <game>.srm there and
    * return no SAVE_RAM memory -- put their files in it, so it is one folder
@@ -807,23 +809,46 @@ static void ezcore_battery_restore(ezcore_session *s, const char *path) {
  * caller passes the bytes rather than the core pointer because a core frees
  * its save buffer in retro_unload_game (SameBoy's GB_free releases mbc_ram),
  * so the region cannot be read once teardown has begun. */
-static void ezcore_battery_write(const char *path, const unsigned char *data,
+static bool ezcore_battery_write(const char *path, const unsigned char *data,
                                  size_t len) {
-  if (!path[0] || !data || !len) return;
+  if (!path[0] || !data || !len) return false;
   char tmp[1200];
   int n = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-  if (n < 0 || (size_t)n >= sizeof(tmp)) return;
+  if (n < 0 || (size_t)n >= sizeof(tmp)) return false;
   FILE *f = ezcore_fopen(tmp, "wb");
   if (!f) {
     emit_log(3, "[ezcore] cannot write battery save: %s\n", path);
-    return;
+    return false;
   }
   bool ok = fwrite(data, 1, len, f) == len;
   if (fclose(f) != 0) ok = false;
   if (!ok || !ezcore_file_replace(tmp, path)) {
     ezcore_remove(tmp);
     emit_log(3, "[ezcore] cannot write battery save: %s\n", path);
+    return false;
   }
+  return true;
+}
+
+void ezcore_battery_flush(ezcore_session *s) {
+  void *region;
+  size_t len;
+  if (!s || !s->game_loaded || !s->save_path[0] ||
+      !ezcore_battery_region(s, &region, &len))
+    return;
+  if (s->battery_flushed && s->battery_flushed_len == len &&
+      memcmp(s->battery_flushed, region, len) == 0)
+    return;
+  unsigned char *copy = (unsigned char *)malloc(len);
+  if (!copy) return;
+  memcpy(copy, region, len);
+  if (!ezcore_battery_write(s->save_path, copy, len)) {
+    free(copy); /* tried again next time */
+    return;
+  }
+  free(s->battery_flushed);
+  s->battery_flushed = copy;
+  s->battery_flushed_len = len;
 }
 
 /* ---- File-based battery saves ------------------------------------------
@@ -2845,6 +2870,7 @@ void ezcore_unload(ezcore_session *s) {
   ez_dyn_close(s->handle);
   free(s->frame);
   free(s->audio);
+  free(s->battery_flushed);
   free(s);
 }
 
