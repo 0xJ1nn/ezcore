@@ -14,6 +14,7 @@
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
 		AAAA00000000000000000001 /* EzcoreVideoTexture.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA00000000000000000002 /* EzcoreVideoTexture.swift */; };
 		AAAA00000000000000000003 /* EzcoreGamepad.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA00000000000000000004 /* EzcoreGamepad.swift */; };
+		AAAA000000000000000000E1 /* EzcoreSaveFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA000000000000000000E2 /* EzcoreSaveFolder.swift */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		AAAA00000000000000000005 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AAAA00000000000000000006 /* PrivacyInfo.xcprivacy */; };
@@ -94,6 +95,7 @@
 		C312B5BD88CCDFD8C6F15696 /* Pods-Runner.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.debug.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.debug.xcconfig"; sourceTree = "<group>"; };
 		AAAA00000000000000000002 /* EzcoreVideoTexture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = EzcoreVideoTexture.swift; path = ../apple/EzcoreVideoTexture.swift; sourceTree = SOURCE_ROOT; };
 		AAAA00000000000000000004 /* EzcoreGamepad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = EzcoreGamepad.swift; path = ../apple/EzcoreGamepad.swift; sourceTree = SOURCE_ROOT; };
+		AAAA000000000000000000E2 /* EzcoreSaveFolder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = EzcoreSaveFolder.swift; path = ../apple/EzcoreSaveFolder.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -178,6 +180,7 @@
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				AAAA00000000000000000002 /* EzcoreVideoTexture.swift */,
 				AAAA00000000000000000004 /* EzcoreGamepad.swift */,
+				AAAA000000000000000000E2 /* EzcoreSaveFolder.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
@@ -417,6 +420,7 @@
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				AAAA00000000000000000001 /* EzcoreVideoTexture.swift in Sources */,
 				AAAA00000000000000000003 /* EzcoreGamepad.swift in Sources */,
+				AAAA000000000000000000E1 /* EzcoreSaveFolder.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

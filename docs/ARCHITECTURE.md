@@ -59,9 +59,10 @@ which its CMake build fetches at one commit when a checkout has none.
 
 4. **Save bytes are opaque.** `ezcore_serialize` produces bytes the
    frontend never interprets. `lib/state/save_sync.dart` defines the
-   `SaveSyncProvider` seam: `MemorySaveSyncProvider` (tests),
-   `LocalSaveSyncProvider` (the Time Capsule vault — the v1 default),
-   and future cloud providers implement the same methods.
+   `SaveSyncProvider` seam: `MemorySaveSyncProvider` (tests)
+   and `LocalSaveSyncProvider` (files on the device). `FolderSync`
+   (`lib/state/folder_sync.dart`) keeps these files and the battery saves in
+   step with a folder the user chose; see `docs/SAVE-FOLDER.md`.
 
 5. **Game → Play.** The library resolves a game to a core
    (`CoreRegistry.compatibleCores`); when the user never picked one,
@@ -164,8 +165,6 @@ scripts/
 
 ## What stays out (by design, for now)
 
-Cloud sync, achievements, metadata/artwork services, account sync,
-netplay, rewind, per-game core options (ABI v2) — all have reserved seams
-(`SaveSyncProvider`, `execution`, per-game `coreId`), none is implemented
-ahead of need. Version 1 deliberately
+Achievements, account sync, netplay, rewind, per-game core options (ABI v2):
+none is implemented ahead of need. Version 1 deliberately
 excludes and why.
