@@ -87,6 +87,11 @@ device underruns, frame-time percentiles and the histogram, plus the core's
 current `rotation` and the `fps` the loop is pacing at now -- the only source
 of both when the picture is the runtime's own texture.
 
+When a window is attached with `ezcore_video_attach`, the loop presents each
+completed frame into it on the run thread (at most once per normal frame period
+while fast-forwarding) and resizes the window when the core changes its picture
+size. With no window attached it only publishes frames.
+
 ---
 
 ## Functions
@@ -740,10 +745,11 @@ bool ezcore_video_attach(ezcore_session *s, void *window, unsigned width,
 ```
 
 Attaches the `ANativeWindow` behind a Flutter `SurfaceProducer` surface to a
-session and sets its buffers to `width` × `height` RGBA. The caller must keep
-the window handle valid until `ezcore_video_detach`. Detach releases the
-handle. Returns `false` when any argument is invalid or the window refuses the
-geometry.
+session and sets its buffers to `width` × `height` RGBA. Attach takes its own
+reference to the window handle and keeps it valid until `ezcore_video_detach`,
+which releases that reference; the caller's own reference is still the caller's
+to release. Returns `false` when any argument is invalid or the window refuses
+the geometry (a failed attach drops the reference it took).
 
 ---
 
@@ -753,7 +759,8 @@ geometry.
 void ezcore_video_detach(ezcore_session *s);
 ```
 
-Stops presenting into the window and releases the native handle. Safe to call
+Stops presenting into the window and releases the reference attach took. Waits
+for an in-progress present to finish before releasing the handle. Safe to call
 on a session that is not attached.
 
 ---
@@ -765,8 +772,11 @@ bool ezcore_video_present(ezcore_session *s);
 ```
 
 Copies the session's latest frame into the attached window and posts it. Call
-from the emulation thread after the frame is complete. Returns `false` when no
-window is attached, no frame exists, or the window's buffer is too small.
+from the emulation thread after the frame is complete. When the frame's size
+differs from the window's geometry, the geometry is set again first and the
+change is counted in `geometry_changes`. Returns `false` when no window is
+attached, no frame exists, the geometry is refused, or the window's buffer is
+too small.
 
 ---
 
@@ -776,8 +786,9 @@ window is attached, no frame exists, or the window's buffer is too small.
 bool ezcore_video_stats(ezcore_session *s, ezcore_video_statistics *out);
 ```
 
-Reads the presentation counters and attached geometry. Returns `false` when no
-window is attached. The counters are safe to read while frames are presented.
+Reads the presentation counters (`presents`, `failed_presents`,
+`geometry_changes`) and current geometry. Returns `false` when no window is
+attached. The counters are safe to read while frames are presented.
 
 ---
 

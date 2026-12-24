@@ -64,7 +64,8 @@ class VideoTextureBridge(private val engine: FlutterEngine) {
         }
         producer = next
         window = handle
-        // The runtime owns the window handle until Dart asks us to release it.
+        // Kotlin keeps and releases the reference fromSurface returned; the
+        // runtime takes its own reference while a session has it attached.
         return mapOf(
             "textureId" to next.id(),
             "window" to handle,

@@ -35,7 +35,9 @@ class _SilentAudio implements PcmOutput {
 
 class _FakeBackend implements CoreSessionBackend {
   @override
-  Future<bool> attachVideo(int window, int width, int height) async => false;
+  Future<bool> attachVideo(int window, int width, int height) async =>
+      attachVideoOk;
+  bool attachVideoOk = false;
   int frames = 0;
   int buttons = 0;
   bool paused = false;
@@ -121,6 +123,8 @@ class _FakeBackend implements CoreSessionBackend {
 }
 
 class _FakeBinding implements NativeLoopBinding {
+  _FakeBinding({List<String>? events}) : events = events ?? [];
+  final List<String> events;
   bool symbols = true;
 
   /// Set for a core that never finishes its frame.
@@ -156,6 +160,7 @@ class _FakeBinding implements NativeLoopBinding {
   @override
   bool stop(int loop) {
     stops++;
+    events.add('loop.stop');
     return !stuck;
   }
 
@@ -236,6 +241,45 @@ class _RunnerTexture extends DesktopVideoTexture {
   Future<int?> open(int sessionAddress) async => 7;
   @override
   Future<bool> frameReady() async => true;
+}
+
+/// The Android surface texture, without a platform channel.
+class _FakeVideo extends VideoTextureController {
+  _FakeVideo({this.failCreate = false, List<String>? events})
+      : events = events ?? [],
+        super(enabled: true);
+  final bool failCreate;
+  final List<String> events;
+  int? _id;
+  int? _handle;
+
+  @override
+  int? get textureId => _id;
+  @override
+  int? get window => _handle;
+  @override
+  bool get active => _id != null;
+
+  @override
+  Future<void> create(int width, int height) async {
+    if (failCreate) {
+      error = 'Video texture unavailable';
+      return;
+    }
+    _id = 11;
+    _handle = 0x1000;
+    error = null;
+  }
+
+  @override
+  Future<void> markFrame() async => events.add('markFrame');
+
+  @override
+  Future<void> release() async {
+    events.add('release');
+    _id = null;
+    _handle = null;
+  }
 }
 
 PlayerController _player({
@@ -634,8 +678,8 @@ void main() {
     }
   });
 
-  test('the loop is the default on Linux and Windows', () {
-    for (final target in const ['linux', 'windows']) {
+  test('the loop is the default on Linux, Windows and Android', () {
+    for (final target in const ['linux', 'windows', 'android']) {
       expect(nativeFrameLoopRequested(const {}, target: target), isTrue);
       expect(
         nativeFrameLoopRequested(
@@ -645,7 +689,7 @@ void main() {
         isTrue,
       );
     }
-    for (final target in const ['android', 'ios', 'macos']) {
+    for (final target in const ['ios', 'macos']) {
       expect(nativeFrameLoopRequested(const {}, target: target), isFalse);
       expect(
         nativeFrameLoopRequested(
@@ -681,12 +725,123 @@ void main() {
     final binding = _FakeBinding();
     expect(nativeLoopReady(binding, 'linux'), isTrue);
     expect(nativeLoopReady(binding, 'windows'), isTrue);
-    // Android presents into a surface only when the player drives the frame,
-    // and iOS and macOS have no on-demand publisher, so the loop would render
+    expect(nativeLoopReady(binding, 'android'), isTrue);
+    // iOS and macOS have no on-demand publisher, so the loop would render
     // frames that nothing can show.
-    expect(nativeLoopReady(binding, 'android'), isFalse);
     expect(nativeLoopReady(binding, 'ios'), isFalse);
     expect(nativeLoopReady(binding, 'macos'), isFalse);
+  });
+
+  test('Android runs on the loop by default and keeps the Dart sink off',
+      () async {
+    final backend = _FakeBackend()..attachVideoOk = true;
+    final binding = _FakeBinding();
+    final audio = _SilentAudio();
+    final video = _FakeVideo();
+    expect(nativeLoopReady(binding, 'android'), isTrue);
+    expect(nativeFrameLoopRequested(const {}, target: 'android'), isTrue);
+    final player = PlayerController(
+      audio: audio,
+      video: video,
+      videoTexture: DesktopVideoTexture(isDesktop: false),
+      nativeLoopProbe: ({
+        required runtimeRef,
+        required sessionAddress,
+        required fps,
+      }) =>
+          nativeLoopReady(binding, 'android')
+              ? NativeLoopSession(
+                  binding: binding,
+                  sessionAddress: sessionAddress,
+                  fps: fps,
+                )
+              : null,
+    )..useBackend(backend);
+    try {
+      await _open(player);
+      await _pump(60);
+      expect(player.usingTexture, isTrue);
+      expect(player.usingNativeLoop, isTrue);
+      expect(binding.starts, 1);
+      expect(backend.frames, 0, reason: 'the timer must not also run frames');
+      expect(audio.started, 0, reason: 'the runtime device is the only sink');
+      expect(audio.written, 0);
+      player.volume = 40;
+      player.muted = true;
+      expect(binding.audioCalls.last, '0.4:true',
+          reason: 'Android volume and mute reach the loop');
+    } finally {
+      await player.close();
+      player.dispose();
+    }
+  });
+
+  test('Android falls back to the timer when the surface fails', () async {
+    final backend = _FakeBackend();
+    final binding = _FakeBinding();
+    final audio = _SilentAudio();
+    final video = _FakeVideo(failCreate: true);
+    var probed = false;
+    final player = PlayerController(
+      audio: audio,
+      video: video,
+      videoTexture: DesktopVideoTexture(isDesktop: false),
+      settings: const {kNativeFrameLoopSetting: 'loop'},
+      nativeLoopProbe: ({
+        required runtimeRef,
+        required sessionAddress,
+        required fps,
+      }) {
+        probed = true;
+        return NativeLoopSession(
+          binding: binding,
+          sessionAddress: sessionAddress,
+          fps: fps,
+        );
+      },
+    )..useBackend(backend);
+    try {
+      await _open(player);
+      await _pump(80);
+      expect(video.active, isFalse);
+      expect(player.usingNativeLoop, isFalse);
+      expect(probed, isFalse, reason: 'no surface means no loop to show');
+      expect(binding.starts, 0);
+      expect(backend.frames, greaterThan(0));
+      expect(audio.started, 1, reason: 'the timer path keeps its Dart sink');
+    } finally {
+      await player.close();
+      player.dispose();
+    }
+  });
+
+  test('closing stops the loop before the surface is released', () async {
+    final events = <String>[];
+    final backend = _FakeBackend()..attachVideoOk = true;
+    final binding = _FakeBinding(events: events);
+    final video = _FakeVideo(events: events);
+    final player = PlayerController(
+      audio: _SilentAudio(),
+      video: video,
+      videoTexture: DesktopVideoTexture(isDesktop: false),
+      nativeLoopProbe: ({
+        required runtimeRef,
+        required sessionAddress,
+        required fps,
+      }) =>
+          NativeLoopSession(
+        binding: binding,
+        sessionAddress: sessionAddress,
+        fps: fps,
+      ),
+    )..useBackend(backend);
+    await _open(player);
+    expect(player.usingNativeLoop, isTrue);
+    await player.close();
+    expect(events, containsAll(['loop.stop', 'release']));
+    expect(events.indexOf('loop.stop'), lessThan(events.indexOf('release')),
+        reason: 'no present may run after the surface is released');
+    player.dispose();
   });
 
   for (final target in const [

@@ -15,8 +15,9 @@ import 'dart:typed_data';
 import 'core_session_backend.dart' show GamePicture;
 
 /// The setting that hands frame pacing to the runtime-owned run thread. It has
-/// no user interface: on Linux and Windows the loop is the default player path,
-/// and the literal `timer` keeps the per-frame timer for one release.
+/// no user interface: on Linux, Windows and Android the loop is the default
+/// player path, and the literal `timer` keeps the per-frame timer for one
+/// release.
 const String kNativeFrameLoopSetting = 'player.frameLoop';
 const String _loopValue = 'loop';
 const String _timerValue = 'timer';
@@ -24,11 +25,11 @@ const String _timerValue = 'timer';
 /// Targets where the player runs on the runtime-owned thread by default.
 ///
 /// Linux and Windows have a desktop texture bridge that pulls the runtime's
-/// latest frame on demand, and the runtime opens its own audio device for the
-/// loop, so the picture and the sound both come from the run thread. Android
-/// presents into a surface only when the player drives a frame itself, and iOS
-/// and macOS have no publisher at all, so those three keep the per-frame timer.
-const Set<String> kLoopTargets = {'linux', 'windows'};
+/// latest frame on demand; Android has a surface the run thread presents into.
+/// The runtime opens its own audio device for the loop, so the picture and the
+/// sound both come from the run thread. iOS and macOS have no publisher at all,
+/// so those two keep the per-frame timer.
+const Set<String> kLoopTargets = {'linux', 'windows', 'android'};
 
 /// The target whose platform channel owns video presentation.
 String get currentLoopTarget => Platform.isIOS
@@ -302,8 +303,8 @@ NativeLoopSession? probeNativeLoop({
 
 /// Whether a persisted value asks for the runtime-owned run thread.
 ///
-/// Linux and Windows run on the loop unless the setting says `timer`; every
-/// other target keeps the per-frame timer. The explicit `loop` spelling still
+/// Linux, Windows and Android run on the loop unless the setting says `timer`;
+/// iOS and macOS keep the per-frame timer. The explicit `loop` spelling still
 /// asks for the loop anywhere [kLoopTargets] allows it. An absent value means
 /// the target's default.
 bool nativeFrameLoopRequested(Map<String, dynamic> settings, {String? target}) {

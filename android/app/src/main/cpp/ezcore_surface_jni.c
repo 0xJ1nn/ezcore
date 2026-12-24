@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
 /* Turns the Surface from a Flutter SurfaceProducer into the ANativeWindow the
- * runtime writes into. The handle is owned by the runtime while attached and
- * released here when the player closes or the activity is destroyed. */
+ * runtime writes into. Each fromSurface call takes one reference; the Kotlin
+ * side releases that reference, and the runtime takes and releases its own
+ * reference on attach and detach. */
 #include <jni.h>
 #include <stdint.h>
 #include <android/native_window.h>

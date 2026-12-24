@@ -7,6 +7,8 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- Games on Android run on their own thread, as on Linux and Windows, so a busy screen in the app no longer makes a game stutter. [android]
+- A game goes on when the sound device goes silent, for example when a headset disconnects or another app takes the sound. It used to stand still for good. [android, linux, windows]
 - "Load snapshot" in the pause menu loads the newest save. It took the autosave whenever there was one, however old, so a game could go back further than you asked for. [ios, android, macos, linux, windows]
 - A save made inside a game reaches the disk when the game pauses, when you switch to another app and with every snapshot. It used to be written only when you left the game, so it was lost when a phone closed ezCORE in the background. [ios, android, macos, linux, windows]
 - A crash while a snapshot is written no longer damages the one it replaces. [ios, android, macos, linux, windows]
