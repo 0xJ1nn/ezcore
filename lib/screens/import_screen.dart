@@ -737,6 +737,16 @@ class _ImportScreenState extends State<ImportScreen>
     return [...refused.take(_refusedShown), ...ready, ...duplicate, ...skipped];
   }
 
+  /// Whether the core this file needs can be installed here from Systems.
+  bool _coreAvailable(ImportResult r) {
+    final core = state.registry.catalog
+        .where((m) => m.id == r.game?.coreId)
+        .firstOrNull;
+    return core != null &&
+        !core.blocked &&
+        state.coreUnavailableReason(core) == null;
+  }
+
   static const _refusedShown = 20;
 
   int get _readyCount =>
@@ -1346,6 +1356,7 @@ class _ImportScreenState extends State<ImportScreen>
       systemOf: _systemOf,
       sizeOf: _sizeOf,
       titleOf: _titleOf,
+      coreAvailable: _coreAvailable,
       phone: phone,
     );
     final summary = _ReviewSummary(
@@ -2200,6 +2211,7 @@ class _ReviewList extends StatelessWidget {
     required this.systemOf,
     required this.sizeOf,
     required this.titleOf,
+    required this.coreAvailable,
     required this.phone,
   });
 
@@ -2208,6 +2220,7 @@ class _ReviewList extends StatelessWidget {
   final String Function(ImportResult) systemOf;
   final int Function(ImportResult) sizeOf;
   final String Function(ImportResult) titleOf;
+  final bool Function(ImportResult) coreAvailable;
   final bool phone;
 
   @override
@@ -2217,6 +2230,7 @@ class _ReviewList extends StatelessWidget {
       child: Container(
         decoration: BoxDecoration(
           color: const Color(0x73060A11),
+          borderRadius: BorderRadius.circular(20),
           border: Border.all(color: const Color(0x1FDDE6F4)),
         ),
         child: Column(
@@ -2229,6 +2243,7 @@ class _ReviewList extends StatelessWidget {
                 title: titleOf(results[i]),
                 system: systemOf(results[i]),
                 bytes: sizeOf(results[i]),
+                coreAvailable: coreAvailable(results[i]),
                 phone: phone,
                 last: i == results.length - 1,
               ),
@@ -2246,6 +2261,7 @@ class _ReviewRow extends StatelessWidget {
     required this.title,
     required this.system,
     required this.bytes,
+    required this.coreAvailable,
     required this.phone,
     required this.last,
   });
@@ -2255,8 +2271,11 @@ class _ReviewRow extends StatelessWidget {
   final String title;
   final String system;
   final int bytes;
+  final bool coreAvailable;
   final bool phone;
   final bool last;
+
+  bool get _sentence => kind == _FileKind.refused || kind == _FileKind.noCore;
 
   @override
   Widget build(BuildContext context) {
@@ -2265,7 +2284,9 @@ class _ReviewRow extends StatelessWidget {
       _FileKind.duplicate =>
         '${systemLabel(system)} · same file as one you have',
       _FileKind.noCore =>
-        '${systemLabel(system)} · no core installed for this system',
+        coreAvailable
+            ? '${systemLabel(system)} · install it in Systems, then add this again'
+            : '${systemLabel(system)} · cannot be played on this device yet',
       _FileKind.refused ||
       _FileKind.notGame => result.skippedReason ?? result.error ?? 'Not a game',
     };
@@ -2310,12 +2331,12 @@ class _ReviewRow extends StatelessWidget {
                 Text(
                   subtitle,
                   // A reason is a whole sentence; the rest are short facts.
-                  maxLines: kind == _FileKind.refused ? 3 : 1,
+                  maxLines: _sentence ? 3 : 1,
                   overflow: TextOverflow.ellipsis,
                   style: Tokens.body(
                     size: phone ? 12 : 13,
                     color: Tokens.muted,
-                    height: kind == _FileKind.refused ? 1.35 : 1,
+                    height: _sentence ? 1.35 : 1,
                   ),
                 ),
               ],
@@ -2410,8 +2431,8 @@ class _ReviewSummary extends StatelessWidget {
     if (noCore > 0) {
       parts.add(
         noCore == 1
-            ? 'one needs a system you haven’t installed'
-            : '$noCore need a system you haven’t installed',
+            ? 'one needs a system that is not installed'
+            : '$noCore need a system that is not installed',
       );
     }
     final lead = ready > 0 || refused == 0 ? 'Ready to add. ' : '';

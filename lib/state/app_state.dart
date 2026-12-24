@@ -446,6 +446,43 @@ class AppState extends ChangeNotifier {
   /// The download is refused with `CoreDownloadFailure.cancelled`.
   void cancelCoreDownload() => _downloader.cancelDownload();
 
+  /// Why [m] cannot be installed here, or null when it can.
+  ///
+  /// A manifest that says `download` on a platform with no published asset is
+  /// not installable: the Core Manager says so instead of offering a button
+  /// that would fail. The sentence comes from the generated release map, so
+  /// the message and the assets never disagree.
+  String? coreUnavailableReason(CoreManifest m) {
+    final key = CorePathResolver.currentPlatformKey();
+    final delivery = m.delivery[Platform.operatingSystem];
+    String plainAbsence() =>
+        coreRelease?.unavailableMessage(key) ?? 'Not available on this device';
+    if (delivery == null || delivery == 'absent') {
+      return plainAbsence();
+    }
+    // A download core needs a published asset for this exact platform-arch.
+    // The generator never lists an asset without a pin, so the asset map is
+    // the single source of truth for what can actually be installed.
+    if (delivery == 'download') {
+      final release = coreRelease;
+      if (release == null || release.assetName(key, m.id) == null) {
+        return plainAbsence();
+      }
+      return null;
+    }
+    // Bundled cores install offline — except on a platform that publishes
+    // no binaries at all (today: Windows). There is no verified build to
+    // install there, so offering the button would be a lie.
+    final release = coreRelease;
+    if (m.artifacts[key] == null &&
+        release != null &&
+        !release.hasAssetsFor(key) &&
+        release.unavailableMessage(key) != null) {
+      return plainAbsence();
+    }
+    return null;
+  }
+
   /// Adds a core to the registry. Download-delivery cores without a
   /// verified vault copy are fetched first (sha256-checked against the
   /// manifest pin inside [CoreDownloader]); everything else marks the

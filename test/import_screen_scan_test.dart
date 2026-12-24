@@ -156,6 +156,11 @@ void main() {
     expect(find.text('Ready'), findsNWidgets(3));
     expect(find.text('Already added'), findsOneWidget);
     expect(find.text('Skipped'), findsOneWidget);
+    // Nothing in the catalog plays it, so no way out is promised.
+    expect(
+      find.textContaining('cannot be played on this device yet'),
+      findsOneWidget,
+    );
     // The region tag is metadata, not part of the title.
     expect(find.text('Riverlight'), findsOneWidget);
     expect(find.text('riverlight (USA).nes'), findsNothing);
