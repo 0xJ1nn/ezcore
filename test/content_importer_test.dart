@@ -464,6 +464,14 @@ void main() {
       expect(result.game!.system, 'gb');
     });
 
+    test('a GBC game gets the core that names the system earlier', () async {
+      final bytes = gbRom();
+      bytes[0x143] = 0x80;
+      final result = await importFile('colour.gbc', bytes);
+      expect(result.game!.system, 'gbc');
+      expect(result.game!.coreId, 'pocketbit');
+    });
+
     test('GB games keep file-size metadata', () async {
       final result = await importFile('sized.gb', gbRom());
       expect(result.game!.fileSize, 4096);

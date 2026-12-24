@@ -7,6 +7,7 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- New Game Boy Color games open in the Game Boy core instead of the Game Boy Advance one. Games already in the library keep their core, and with it their snapshots. [ios, android, macos, linux, windows]
 - Sound comes back after headphones are plugged in or pulled out during a game, and after a call or an alarm. [ios, macos]
 - Privacy, the terms of use and the DMCA policy open inside the app. On phones and tablets those links did nothing. [ios, android, macos, linux, windows]
 - A game goes on when you come back to ezCORE. Switching to another app or window paused it for good: the picture stood still and "Resume" did nothing. [ios, android, macos, linux, windows]

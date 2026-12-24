@@ -253,7 +253,12 @@ class _Run {
     }
     sha = game.sha1.substring(0, 12);
     core = game.coreId;
-    check('import', game.system == system, 'taken for ${game.system}');
+    // A .gb file may ask for the colour console in its header; that is right.
+    check(
+      'import',
+      game.system == system || (system == 'gb' && game.system == 'gbc'),
+      'taken for ${game.system}',
+    );
     state.addGame(game);
     await state.persist();
     await start(game.id, game.title);
@@ -363,9 +368,22 @@ class _Run {
   /// Plays the same two seconds from one snapshot three times: twice without
   /// buttons, once with. The buttons work when their run shows a picture that
   /// neither of the others comes near.
+  /// An intro may ignore them, so it is tried at three moments.
   Future<void> input() async {
-    final from = await player.captureState();
-    if (from == null) return skip('input', 'the core has no snapshots');
+    for (var round = 0; round < 3; round++) {
+      if (round > 0) await _wait(tester, 6000);
+      final from = await player.captureState();
+      if (from == null) return skip('input', 'the core has no snapshots');
+      if (await _buttonsWork(from)) {
+        await still('input');
+        return check('input', true, '');
+      }
+    }
+    await still('input');
+    skip('input', 'no button changed the picture');
+  }
+
+  Future<bool> _buttonsWork(Uint8List from) async {
     final idle = await stills(10);
     await player.restoreState(from);
     final again = await stills(10);
@@ -384,11 +402,9 @@ class _Run {
         break;
       }
     }
-    await still('input');
     numbers['picture_noise'] = _round(noise);
     numbers['picture_change'] = _round(best);
-    if (best > noise * 2 + 0.002) return check('input', true, '');
-    skip('input', 'no button changed the picture at this point');
+    return best > noise * 2 + 0.002;
   }
 
   /// Touch where the on-screen buttons show, keys everywhere else.
