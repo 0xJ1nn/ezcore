@@ -122,7 +122,8 @@ final class GamepadBridge {
             guard let self, let controller else { return }
             self.poll(controller)
         }
-        channel.invokeMethod("connection", arguments: ["connected": true, "name": name])
+        channel.invokeMethod("connection",
+            arguments: ["connected": true, "name": name, "pads": padList()] as [String: Any])
         poll(controller)
     }
 
@@ -136,9 +137,14 @@ final class GamepadBridge {
                 arguments: EzcoreGamepadMapping.buttonArguments(code: code, pressed: false, port: state.port))
         }
         ports.release(id)
-        let remaining = pads.values.first
         channel.invokeMethod("connection",
-            arguments: ["connected": remaining != nil, "name": remaining?.name ?? ""])
+            arguments: ["connected": false, "name": state.name, "pads": padList()] as [String: Any])
+    }
+
+    /// Every connected pad, for the app to give each one a player.
+    private func padList() -> [[String: Any]] {
+        pads.values.sorted { $0.port < $1.port }
+            .map { ["port": $0.port, "name": $0.name] as [String: Any] }
     }
 
     private func emit(_ code: String, _ pressed: Bool, _ state: EzcorePadState) {

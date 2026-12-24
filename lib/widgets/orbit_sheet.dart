@@ -15,6 +15,8 @@ class OrbitSheetItem {
     this.value,
     this.danger = false,
     this.enabled = true,
+    this.note,
+    this.lit = false,
   });
 
   final String label;
@@ -27,6 +29,12 @@ class OrbitSheetItem {
   final bool danger;
 
   final bool enabled;
+
+  /// A short value at the end of the row, such as the current choice.
+  final String? note;
+
+  /// Points the row out without focusing it.
+  final bool lit;
 }
 
 /// The Orbit options sheet: 560 wide, bottom aligned, Modal sheet elevation,
@@ -168,7 +176,7 @@ class _SheetRowState extends State<_SheetRow> {
     final item = widget.item;
     final active = _focus || _hover;
     final foreground = !item.enabled
-        ? Tokens.muted.withValues(alpha: 0.5)
+        ? Tokens.muted.withValues(alpha: item.note == null ? 0.5 : 1)
         : item.danger
         ? Tokens.dangerText
         : active
@@ -196,7 +204,7 @@ class _SheetRowState extends State<_SheetRow> {
     return Semantics(
       button: true,
       enabled: item.enabled,
-      label: item.label,
+      label: item.note == null ? item.label : '${item.label}, ${item.note}',
       child: FocusableActionDetector(
         enabled: item.enabled,
         autofocus: widget.autofocus,
@@ -223,24 +231,55 @@ class _SheetRowState extends State<_SheetRow> {
             height: 54,
             padding: const EdgeInsets.symmetric(horizontal: 14),
             decoration: decoration,
-            child: Row(
-              children: [
-                Icon(item.icon, size: 22, color: foreground),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Text(
-                    item.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Tokens.body(
-                      size: 16,
-                      weight: FontWeight.w600,
-                      color: foreground,
-                      height: null,
+            child: ExcludeSemantics(
+              child: LayoutBuilder(
+                builder: (context, box) => Row(
+                  children: [
+                    Icon(
+                      item.icon,
+                      size: 22,
+                      fill: item.lit ? 1 : null,
+                      color: item.lit ? Tokens.iconBlue : foreground,
                     ),
-                  ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Text(
+                        item.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Tokens.body(
+                          size: 16,
+                          weight: FontWeight.w600,
+                          color: foreground,
+                          height: null,
+                        ),
+                      ),
+                    ),
+                    if (item.note != null)
+                      // The value keeps its width and the label gives way, up to
+                      // the point where a long value would hide the label.
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: box.maxWidth * 0.6,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: 12),
+                          child: Text(
+                            item.note!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Tokens.body(
+                              size: 14,
+                              weight: FontWeight.w500,
+                              color: item.lit ? Tokens.iconBlue : Tokens.muted,
+                              height: null,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
@@ -256,6 +295,23 @@ Future<T?> showOrbitOptionsSheet<T>(
   required String title,
   String? subtitle,
   required List<OrbitSheetItem> items,
+  bool barrierDismissible = true,
+}) => showOrbitSheet<T>(
+  context,
+  (_, pop) => OrbitOptionsSheet(
+    title: title,
+    subtitle: subtitle,
+    items: items,
+    onSelected: pop,
+  ),
+  barrierDismissible: barrierDismissible,
+);
+
+/// The frame of [showOrbitOptionsSheet] around any sheet; [builder] gets the
+/// callback that closes it with a value.
+Future<T?> showOrbitSheet<T>(
+  BuildContext context,
+  Widget Function(BuildContext context, ValueChanged<Object?> pop) builder, {
   bool barrierDismissible = true,
 }) {
   return showGeneralDialog<T>(
@@ -273,11 +329,9 @@ Future<T?> showOrbitOptionsSheet<T>(
         alignment: Alignment.bottomCenter,
         child: FocusScope(
           autofocus: true,
-          child: OrbitOptionsSheet(
-            title: title,
-            subtitle: subtitle,
-            items: items,
-            onSelected: (value) => Navigator.of(dialogContext).pop(value),
+          child: builder(
+            dialogContext,
+            (value) => Navigator.of(dialogContext).pop(value),
           ),
         ),
       ),

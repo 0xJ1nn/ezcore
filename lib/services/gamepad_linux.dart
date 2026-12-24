@@ -5,6 +5,7 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'pad_players.dart';
 import 'pad_ports.dart';
 
 /// Linux physical gamepads over evdev (`/dev/input/event*`).
@@ -396,6 +397,26 @@ class LinuxEvdevPads {
 
   static const stickAxisNames = {0: 'lx', 1: 'ly', 3: 'rx', 4: 'ry'};
 
+  /// The controllers that have sent input. A device that never does stays out,
+  /// so it takes no player away from a real one.
+  List<ConnectedPad> get pads => [
+    for (final dev in _devices.values)
+      if (_announced.contains(dev.path)) ConnectedPad(dev.port, dev.name),
+  ];
+
+  /// The model name the kernel gives the device behind [node].
+  String _nameOf(String node) {
+    try {
+      final name = File('$sysInputRoot/$node/device/name')
+          .readAsStringSync()
+          .trim();
+      if (name.isNotEmpty) return name;
+    } catch (_) {
+      // Not described: any name will do.
+    }
+    return 'Controller';
+  }
+
   void _scan(void Function(String, bool, {int port}) onButton,
       void Function(bool, String) onConnection,
       [void Function(String, int)? onPointer]) {
@@ -418,13 +439,14 @@ class LinuxEvdevPads {
       } catch (_) {
         continue; // No permission or not a device node.
       }
-      final name = 'Gamepad ${path.split('/').last}';
+      final name = _nameOf('event$i');
       // Ask the kernel for each ABS axis's true travel range before the
       // first sample arrives. Best effort: readAbsRanges returns an empty
       // map when the ioctl is refused or the host is not Linux, and the
       // device then calibrates from observed samples as before.
       final dev = _EvdevDevice(path, raf,
           absRanges: LinuxEvdevPads.readAbsRanges(path),
+          name: name,
           port: _ports.portOf(path));
       var announced = false;
       void announce() {
@@ -474,9 +496,9 @@ class LinuxEvdevPads {
       // flush whatever it still believed held before announcing the drop.
       // Without this the core keeps reading that direction as pressed for
       // the rest of the session.
-      releaseOnDisconnect(dev.held, dev.stickDirs, onButton);
+      releaseOnDisconnect(dev.held, dev.stickDirs, fromDevice);
       _ports.release(dev.path);
-      if (wasAnnounced && _announced.isEmpty) onConnection(false, '');
+      if (wasAnnounced) onConnection(false, '');
     }
   }
 
@@ -630,7 +652,14 @@ class EvdevPadState {
 
 /// One open evdev device: its file handle and the state above.
 class _EvdevDevice extends EvdevPadState {
-  _EvdevDevice(this.path, this.raf, {super.absRanges, super.port});
+  _EvdevDevice(
+    this.path,
+    this.raf, {
+    required this.name,
+    super.absRanges,
+    super.port,
+  });
+  final String name;
 
   final String path;
   final RandomAccessFile raf;

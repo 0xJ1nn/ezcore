@@ -7,6 +7,7 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- With two controllers, one that disconnects lets go of its own buttons and leaves the other alone. A controller that is alone when a game starts is always player one, and Select on one controller with Start on another no longer opens the pause menu. [ios, android, macos, linux, windows]
 - Games start on Android phones and on the iPhone. The Android build changed the core files after they were recorded, and the iPhone app lacked the runtime and looked for its cores outside the app, so both refused to play. [ios, android]
 - First start: each choice under "Pick a look" shows its own arrangement. When a game needs a system that is not installed, the list says whether you can install it. [ios, android, macos, linux, windows]
 - The small picture of a snapshot, and the picture behind the pause menu, show the last moment of the game instead of one a frame or two older. [linux, windows]
@@ -66,6 +67,7 @@ All notable changes to ezCORE are documented here. The format follows
 - The Mega Drive / Mega CD core is no longer offered. Its licence requires a source offer that this release does not carry, so it is listed as a hold like the Switch and 3DS cores, and nothing is built, downloaded or bundled for it. Master System, Game Gear and SG-1000 content is unaffected. [ios, android, macos, linux, windows]
 
 ### Added
+- Up to four controllers, each its own player. "Controllers and players", in the pause menu's Controls and in Settings, shows which one is which, lights the one you press and lets you change it. Each player can have their own buttons. ezCORE says which player a controller is when it connects during a game. [ios, android, macos, linux, windows]
 - The iPhone app carries Apple's privacy manifest: it tracks nobody and collects nothing. [ios]
 - Full screen on computers: F11 anywhere, "Full screen" in the pause menu, or "Start games in full screen" in Settings. On phones and tablets the system bars hide during a game; a swipe shows them. [ios, android, macos, linux, windows]
 - One BIOS and firmware screen lists, for every core that needs a system file, each file with its state (found, missing or wrong checksum), the folder it goes in, and an Add file button that checks the file you choose and copies it in where the core looks for it. A file whose checksum does not match is refused unless you confirm, and a mismatch is only a warning: it never blocks a launch, while a missing required file still does. The screen opens from Settings and from a blocked launch, which now names the file. Each core's manifest declares these files per system with the MD5 its own documentation publishes, so a dump is checked by content, not only by name. [ios, android, macos, linux, windows]

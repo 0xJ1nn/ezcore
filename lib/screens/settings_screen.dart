@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../brand/brand_mark.dart';
+import '../emu/emulation_worker.dart' show kControllerPorts;
 import '../emu/pcm_output.dart';
 import 'bios_screen.dart';
 import 'document_screen.dart';
@@ -34,6 +35,7 @@ import '../update/update_checker.dart';
 import '../update/update_service.dart';
 import '../version.dart';
 import '../widgets/collection_view.dart' show libraryViewKey;
+import '../widgets/controllers_sheet.dart';
 import '../widgets/orbit_widgets.dart';
 import '../widgets/orbit_toast.dart';
 import '../widgets/supporter_badge.dart';
@@ -162,7 +164,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final Entitlement _entitlement;
   StreamSubscription<SupportEvent>? _supportSub;
   late final _padMap = PadMapping(widget.state);
-  String? _padName;
+  String? get _padName => _gamepads.connectedPad;
   VoidCallback? _cancelPadConn;
 
   UpdateService get _updates => UpdateService.instance;
@@ -180,8 +182,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     // their own (tests and deep links) so their toggles still reflect the
     // persisted values immediately.
     _syncPreferences();
-    _cancelPadConn = _gamepads.onConnection((connected, name) {
-      if (mounted) setState(() => _padName = connected ? name : null);
+    _cancelPadConn = _gamepads.onConnection((_, _) {
+      if (mounted) setState(() {});
     });
     _updates.addListener(_onUpdateChanged);
   }
@@ -331,7 +333,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String _firstRowId(String forTab) => switch (forTab) {
     'Appearance' => 'ap.look',
     'Play' => 'play.autosave',
-    'Controls' => 'ctl.a',
+    'Controls' => 'ctl.players',
     'Audio' => 'audio.sounds',
     'Storage' => 'store.games',
     'Support' => 'support.hero',
@@ -935,6 +937,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
         }
         break;
       case 'Controls':
+        final players = _gamepads.players;
+        final pads = players.pads;
+        add(
+          _row(
+            id: 'ctl.players',
+            label: 'Controllers and players',
+            description: pads.isEmpty
+                ? 'Connect up to four. Each one is a player of its own.'
+                : [
+                    for (final pad in pads)
+                      '${players.labelOf(pad)} is player '
+                          '${players.playerOf(pad.slot) + 1}',
+                  ].join(' · '),
+            trailing: _ValuePill(
+              value: pads.isEmpty ? 'None' : '${pads.length} connected',
+            ),
+            onTap: () async {
+              await showControllersSheet(context, gamepads: _gamepads);
+              if (mounted) setState(() {});
+            },
+          ),
+        );
         add(_remapRow('ctl.a', 'Confirm', input: 'a'));
         add(_remapRow('ctl.b', 'Back', input: 'b'));
         add(_remapRow('ctl.qs', 'Quick save', hostKey: _quickSaveKey));
@@ -1619,7 +1643,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       backgroundColor: Colors.transparent,
       builder: (_) => _ButtonEditorSheet(
         padMap: _padMap,
-        padName: _padName,
+        gamepads: _gamepads,
         reduceMotion: _reducedMotion(context),
         onChanged: () {
           if (mounted) setState(() {});
@@ -2473,13 +2497,13 @@ class _RemapSheetState extends State<_RemapSheet> {
 class _ButtonEditorSheet extends StatefulWidget {
   const _ButtonEditorSheet({
     required this.padMap,
-    required this.padName,
+    required this.gamepads,
     required this.reduceMotion,
     required this.onChanged,
   });
 
   final PadMapping padMap;
-  final String? padName;
+  final GamepadService gamepads;
   final bool reduceMotion;
   final VoidCallback onChanged;
 
@@ -2509,6 +2533,15 @@ class _ButtonEditorSheetState extends State<_ButtonEditorSheet> {
 
   String? _listening;
 
+  /// The player (0-3) whose buttons are shown.
+  int _player = 0;
+
+  /// The controller that player uses, or null.
+  String? get _padName => switch (widget.gamepads.players.padOf(_player)) {
+    null => null,
+    final pad => widget.gamepads.players.labelOf(pad),
+  };
+
   Future<void> _listen(String input, String label) async {
     setState(() => _listening = input);
     final picked = await showModalBottomSheet<String>(
@@ -2520,14 +2553,14 @@ class _ButtonEditorSheetState extends State<_ButtonEditorSheet> {
       barrierColor: Colors.transparent,
       builder: (_) => _RemapSheet(
         label: label,
-        padName: widget.padName,
+        padName: _padName ?? widget.gamepads.connectedPad,
         reduceMotion: widget.reduceMotion,
       ),
     );
     if (!mounted) return;
     setState(() => _listening = null);
     if (picked != null) {
-      await widget.padMap.assign(picked, input);
+      await widget.padMap.assign(picked, input, player: _player);
       if (mounted) setState(() {});
       widget.onChanged();
     }
@@ -2569,8 +2602,24 @@ class _ButtonEditorSheetState extends State<_ButtonEditorSheet> {
             ),
             const SizedBox(height: 4),
             Text(
-              'Choose which controller button presses each game button.',
+              _player == 0 || widget.padMap.hasOwn(_player)
+                  ? 'Choose which controller button presses each game button.'
+                  : 'The same as player 1 until you change a button.',
               style: Tokens.body(size: 13, color: Tokens.muted),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var i = 0; i < kControllerPorts; i++)
+                  OrbitChip(
+                    label: 'Player ${i + 1}',
+                    active: i == _player,
+                    height: 48,
+                    onTap: () => setState(() => _player = i),
+                  ),
+              ],
             ),
             const SizedBox(height: 14),
             Expanded(
@@ -2602,7 +2651,10 @@ class _ButtonEditorSheetState extends State<_ButtonEditorSheet> {
                   }
                   final (input, label) = _inputs[i];
                   final listening = _listening == input;
-                  final button = widget.padMap.buttonFor(input);
+                  final button = widget.padMap.buttonFor(
+                    input,
+                    player: _player,
+                  );
                   return GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () => _listen(input, label),
@@ -2717,18 +2769,21 @@ class _ButtonEditorSheetState extends State<_ButtonEditorSheet> {
               children: [
                 Expanded(
                   child: Text(
-                    widget.padName == null
-                        ? 'No controller detected.'
-                        : 'Controller: ${widget.padName}',
+                    _padName == null
+                        ? 'No controller for player ${_player + 1}.'
+                        : 'Controller: $_padName',
                     style: Tokens.body(size: 12, color: Tokens.muted),
                   ),
                 ),
                 OrbitSecondary(
-                  label: 'Reset to default',
-                  onPressed: widget.padMap.isDefault
+                  label: _player == 0 ? 'Reset to default' : 'Same as player 1',
+                  onPressed:
+                      (_player == 0
+                          ? widget.padMap.isDefault
+                          : !widget.padMap.hasOwn(_player))
                       ? null
                       : () async {
-                          await widget.padMap.reset();
+                          await widget.padMap.reset(player: _player);
                           if (mounted) setState(() {});
                           widget.onChanged();
                         },
