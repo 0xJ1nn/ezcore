@@ -281,6 +281,14 @@ static int check_display_rate_reader(const char *synth_core) {
     return 1;
   }
   uint64_t changes_before = reader.changes;
+  /* The reader and the loop run at the same rate. If both happened to tick at
+   * the same moment, the smallest delay would skip a frame. Read halfway
+   * between two frames, so that only a real delay does. */
+  while (reader.changes == changes_before) {
+    nap_seconds(0.0005);
+    display_read_once(loop, &reader);
+  }
+  nap_seconds(0.5 / 60.0);
   display_run(loop, &reader, 60.0, now_seconds() + 9.0);
   ezcore_loop_statistics after;
   if (!ezcore_loop_stats(loop, &after)) {
