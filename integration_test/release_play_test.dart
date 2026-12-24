@@ -261,7 +261,7 @@ class _Run {
     );
     state.addGame(game);
     await state.persist();
-    await start(game.id, game.title);
+    await start(game.id);
 
     await picture();
     await sound();
@@ -271,11 +271,11 @@ class _Run {
     await pause();
     await snapshot();
     await quit();
-    await battery(game.id, game.title);
+    await battery(game.id);
   }
 
   /// From the library to a running game, by the player's own steps.
-  Future<void> start(String id, String title) async {
+  Future<void> start(String id, {bool fresh = false}) async {
     PlayerScreen.debugPlayerFactory = () =>
         player = _WatchedPlayer(_WatchedSound());
     final navigator = tester.state<NavigatorState>(find.byType(Navigator).first);
@@ -287,9 +287,11 @@ class _Run {
         ),
       ),
     );
-    await _until(tester, () => _primary.evaluate().isNotEmpty, 10, 'Play');
-    await _wait(tester, 500);
-    await tester.tap(_primary.last);
+    final button = fresh ? find.text('From start') : _primary;
+    await _until(tester, () => button.evaluate().isNotEmpty, 10, 'Play');
+    await _wait(tester, 1000);
+    await tester.ensureVisible(button.last);
+    await tester.tap(button.last);
     await _until(
       tester,
       () => find.byType(PlayerScreen).evaluate().isNotEmpty,
@@ -566,7 +568,7 @@ class _Run {
 
   /// Marks the end of the save on disk, starts the game, removes the file and
   /// quits: the mark can only come back through the core's own save memory.
-  Future<void> battery(String id, String title) async {
+  Future<void> battery(String id) async {
     final folder = Directory('${data.path}/sram/$id');
     File? save() => folder
         .listSync(recursive: true)
@@ -582,7 +584,8 @@ class _Run {
     if (at < 0) return check('battery', true, '');
     bytes.setAll(at, mark);
     file.writeAsBytesSync(bytes);
-    await start(id, title);
+    // Resuming would bring back the save memory of the last visit instead.
+    await start(id, fresh: true);
     file.deleteSync();
     await quit();
     final again = save()?.readAsBytesSync();
