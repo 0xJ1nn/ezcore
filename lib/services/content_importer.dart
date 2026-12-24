@@ -306,22 +306,19 @@ class ContentImporter {
   ///
   /// Preference order:
   /// 1. cores whose system list contains the identified system,
-  /// 2. among those, a core that lists it *first* (its primary system),
+  /// 2. among those, the core that lists it earliest (nearest its main system),
   /// 3. original catalog order otherwise.
   ///
   /// With no identified system, the first core in catalog order wins —
   /// the pre-identification behavior.
-  static CoreManifest _selectCore(
-      List<CoreManifest> cores, String? system) {
-    if (system == null) return cores.first;
-    final containing = cores.where((m) => m.systems.contains(system));
-    if (containing.isEmpty) return cores.first;
-    for (final core in containing) {
-      if (core.systems.isNotEmpty && core.systems.first == system) {
-        return core;
-      }
+  static CoreManifest _selectCore(List<CoreManifest> cores, String? system) {
+    CoreManifest? best;
+    for (final core in cores) {
+      final place = core.systems.indexOf(system ?? '');
+      if (place < 0) continue;
+      if (best == null || place < best.systems.indexOf(system!)) best = core;
     }
-    return containing.first;
+    return best ?? cores.first;
   }
 
   /// Public wrapper over [_selectCore] for callers that know the catalog
