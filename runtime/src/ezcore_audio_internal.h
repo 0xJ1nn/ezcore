@@ -21,6 +21,10 @@ void ezcore_audio_set_input_rate(ezcore_audio *audio, uint32_t input_sample_rate
  * counted as overruns. Safe to call from the thread running the core. */
 size_t ezcore_audio_feed(const int16_t *frames, size_t frame_count);
 
+/* Stops the device, or lets it run again, without closing it. The loop's tests
+ * use it to stand in for a device that stops asking for sound. */
+bool ezcore_audio_hold_device(ezcore_audio *audio, bool hold);
+
 #ifdef __cplusplus
 }
 #endif

@@ -412,6 +412,35 @@ int main(int argc, char **argv) {
           "the device-owning loop reports the save-state size");
   }
 
+  /* A headset goes away or a phone call takes the sound: the device stops
+   * asking for samples. The game must go on at its speed, and follow the
+   * device again once it is back. */
+  {
+    ezcore_loop_statistics from, to;
+    REQUIRE(ezcore_audio_hold_device(owned_audio, true), "device held");
+    nap_ms(500);
+    REQUIRE(ezcore_loop_stats(loop, &from), "statistics while held");
+    nap_ms(2000);
+    REQUIRE(ezcore_loop_stats(loop, &to), "statistics after two seconds");
+    printf("silent device: %llu frames in two seconds\n",
+           (unsigned long long)(to.frames_run - from.frames_run));
+    CHECK(to.frames_run - from.frames_run >= 100 &&
+              to.frames_run - from.frames_run <= 130,
+          "a silent device does not stop the game or change its speed");
+    REQUIRE(ezcore_audio_hold_device(owned_audio, false), "device back");
+    ezcore_audio_statistics back, later;
+    REQUIRE(ezcore_audio_stats(owned_audio, &back), "sound after the return");
+    REQUIRE(ezcore_loop_stats(loop, &from), "statistics at the return");
+    nap_ms(2000);
+    REQUIRE(ezcore_audio_stats(owned_audio, &later), "sound two seconds later");
+    REQUIRE(ezcore_loop_stats(loop, &to), "statistics two seconds later");
+    CHECK(later.frames_played > back.frames_played + OUTPUT_RATE,
+          "the device plays again");
+    CHECK(to.frames_run - from.frames_run >= 100 &&
+              to.frames_run - from.frames_run <= 130,
+          "the game follows the device again at its speed");
+  }
+
   ezcore_loop_set_audio(loop, 0.5f, true);
   CHECK(ezcore_audio_stats(owned_audio, &ast) && fabsf(ast.volume - 0.5f) < 0.001f &&
             ast.muted,
