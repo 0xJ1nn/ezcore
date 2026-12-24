@@ -649,6 +649,12 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (mounted) Navigator.of(context).pop();
   }
 
+  @override
+  void didChangeMetrics() {
+    // F11 or the system can switch full screen while the menu shows it.
+    if (_menuOpen && PlayerWindow.hasFullScreen) unawaited(_readFullScreen());
+  }
+
   void _pauseForApp() {
     if (!player.running || player.paused || leaving) return;
     _pausedByApp = true;
