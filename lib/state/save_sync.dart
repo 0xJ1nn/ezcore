@@ -3,9 +3,10 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-/// Save/sync seam. The runtime produces opaque state bytes; providers move
-/// them. Local vault today — iCloud / OneDrive / account sync plug in here
-/// tomorrow without touching cores, the player, or the library.
+import '../services/save_folder.dart' show writeWhole;
+
+/// Where snapshots are kept. The runtime produces opaque state bytes;
+/// providers store them.
 abstract class SaveSyncProvider {
   String get id;
 
@@ -162,6 +163,10 @@ class LocalSaveSyncProvider extends SaveSyncProvider {
   LocalSaveSyncProvider(this.root);
   final Directory root;
 
+  /// Told of every slot the user deletes or gives another name, before its
+  /// file goes.
+  void Function(String gameId, String slot)? onRemoved;
+
   @override
   String get id => 'local';
 
@@ -199,13 +204,16 @@ class LocalSaveSyncProvider extends SaveSyncProvider {
   Future<void> upload(String gameId, String slot, Uint8List bytes) async {
     final file = _file(gameId, slot);
     file.parent.createSync(recursive: true);
-    await file.writeAsBytes(bytes, flush: true);
+    await writeWhole(file, bytes);
   }
 
   @override
   Future<void> remove(String gameId, String slot) async {
     final file = _file(gameId, slot);
-    if (file.existsSync()) await file.delete();
+    if (file.existsSync()) {
+      onRemoved?.call(gameId, slot);
+      file.deleteSync();
+    }
     final still = _still(gameId, slot);
     if (still.existsSync()) await still.delete();
   }
@@ -226,7 +234,7 @@ class LocalSaveSyncProvider extends SaveSyncProvider {
   Future<void> putThumbnail(String gameId, String slot, Uint8List png) async {
     final file = _still(gameId, slot);
     file.parent.createSync(recursive: true);
-    await file.writeAsBytes(png, flush: true);
+    await writeWhole(file, png);
   }
 
   /// `<root>/<gameId>/<slot>.locked`: an empty file marks a pinned slot, so a
@@ -277,7 +285,8 @@ class LocalSaveSyncProvider extends SaveSyncProvider {
     }
     final dest = _file(gameId, name);
     if (dest.existsSync()) return null;
-    await from.rename(dest.path);
+    onRemoved?.call(gameId, slot);
+    from.renameSync(dest.path);
     final still = _still(gameId, slot);
     if (still.existsSync()) {
       await still.rename(_still(gameId, name).path);

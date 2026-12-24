@@ -11,6 +11,12 @@ locally and the cases where a request leaves the device.
 Everything ezCORE keeps lives in the app's own folder on the device you use.
 Nothing is uploaded.
 
+If you choose a saves folder in Settings, ezCORE also puts your saves there,
+with a list of them that names the kind of device, such as "Windows". When that
+folder belongs to a service such as iCloud Drive or Dropbox, that service
+carries it to your other devices under its own privacy policy. ezCORE itself
+sends nothing, and no folder is used until you choose one.
+
 - **Library index** — the games you add, their location, the core you chose for
   each one, your favourites and how you like the library sorted.
 - **Saves** — save states and battery-save data, kept with the games they

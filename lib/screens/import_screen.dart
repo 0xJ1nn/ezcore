@@ -578,6 +578,8 @@ class _ImportScreenState extends State<ImportScreen>
       }
       await state.persist();
       if (state.lookup.enabled) unawaited(state.lookup.run(only: added));
+      // Saves of these games may be waiting in the saves folder.
+      unawaited(state.sync.run());
       if (mounted) {
         orbitToast(
           context,

@@ -15,8 +15,6 @@ import '../models/core_manifest.dart';
 import '../models/game_collection.dart';
 import '../models/game_entry.dart';
 import '../services/local_data_dir.dart';
-import '../services/mirrored_saves.dart';
-import '../services/backup_folder.dart';
 import '../services/core_discovery.dart';
 import '../services/core_downloader.dart';
 import '../services/core_options_resolver.dart';
@@ -30,7 +28,7 @@ import '../services/game_catalog.dart';
 import '../services/game_titles.dart';
 import '../services/hash_verifier.dart';
 import '../services/native_dirs.dart';
-import '../version.dart';
+import 'folder_sync.dart';
 import 'game_lookup.dart';
 import 'save_sync.dart';
 
@@ -81,10 +79,7 @@ class AppState extends ChangeNotifier {
   /// [PersistenceService] backed by the platform data directory.
   /// Pass the startup-resolved provider from `main()` on mobile; desktop
   /// resolves synchronously when omitted.
-  factory AppState({
-    LocalDataDirProvider? dirProvider,
-    BackupFolderService? backupFolder,
-  }) {
+  factory AppState({LocalDataDirProvider? dirProvider}) {
     final resolved = dirProvider ?? PlatformLocalDataDirProvider();
     final dir = Directory(resolved.localDataDirPath());
     final saves = LocalSaveSyncProvider(dir);
@@ -92,7 +87,6 @@ class AppState extends ChangeNotifier {
     return AppState.internal(
       persistence: persistence,
       saves: saves,
-      backupFolder: backupFolder,
       coreDirProvider: resolved,
     );
   }
@@ -102,14 +96,12 @@ class AppState extends ChangeNotifier {
   /// caller-chosen directory (tests point it at a temp dir).
   factory AppState.ephemeral({
     Future<Directory> Function()? documentsProvider,
-    BackupFolderService? backupFolder,
     LocalDataDirProvider? coreDirProvider,
   }) {
     return AppState.internal(
       persistence: null,
       saves: MemorySaveSyncProvider(),
       documentsProvider: documentsProvider,
-      backupFolder: backupFolder,
       coreDirProvider: coreDirProvider,
     );
   }
@@ -119,9 +111,8 @@ class AppState extends ChangeNotifier {
   @visibleForTesting
   AppState.internal({
     required this.persistence,
-    required SaveSyncProvider saves,
+    required this.saves,
     this.documentsProvider,
-    BackupFolderService? backupFolder,
     CoreDownloader? downloader,
     LocalDataDirProvider? coreDirProvider,
   }) : _downloader =
@@ -131,10 +122,11 @@ class AppState extends ChangeNotifier {
            ),
        // Null in ephemeral tests: cleanup never touches the developer's
        // real application-support directory unless a provider was supplied.
-       _coreDirProvider = coreDirProvider,
-       backupFolder = backupFolder ?? BackupFolderService.disabled(),
-       _baseSaves = saves,
-       _saves = saves;
+       _coreDirProvider = coreDirProvider {
+    if (saves case final LocalSaveSyncProvider local) {
+      local.onRemoved = sync.removed;
+    }
+  }
 
   final CoreDownloader _downloader;
   final LocalDataDirProvider? _coreDirProvider;
@@ -179,29 +171,16 @@ class AppState extends ChangeNotifier {
   List<GameEntry> games = [];
   final Map<String, List<CheatEntry>> cheatsByGame = {};
 
-  /// The provider the app started with, before any backup folder was found.
-  /// Kept so a lost or revoked folder can put saves back on plain local
-  /// storage without losing the original provider.
-  final SaveSyncProvider _baseSaves;
+  /// Snapshots on this device.
+  final SaveSyncProvider saves;
 
-  SaveSyncProvider _saves;
-
-  /// Save/sync seam: local vault by default. Once a durable backup folder is
-  /// resolved this becomes a mirror wrapper around that same vault, so
-  /// callers never change. If no folder is available it stays plain local.
-  SaveSyncProvider get saves => _saves;
-
-  /// Saves found only in the backup folder. Kept in sync after background
-  /// resolution so Settings can offer a restore without doing disk I/O.
-  int _mirrorOnlySaveCount = 0;
-  int get mirrorOnlySaveCount => _mirrorOnlySaveCount;
+  /// Keeps saves in the folder the user chose, if they chose one.
+  late final FolderSync sync = FolderSync(this, switch (saves) {
+    LocalSaveSyncProvider(:final root) => root,
+    _ => null,
+  });
 
   bool _disposed = false;
-
-  /// Per-device save backup location, resolved once in the background at
-  /// boot. A failure here never blocks the app: saves keep using the local
-  /// vault.
-  final BackupFolderService backupFolder;
 
   bool loaded = false;
   String? loadError;
@@ -323,114 +302,6 @@ class AppState extends ChangeNotifier {
     }
     loaded = true;
     notifyListeners();
-    // Backup discovery must never hold up the first frame or the library.
-    unawaited(resolveBackupFolder());
-  }
-
-  /// Setting key for the Android folder grant, restored on each launch.
-  static const backupFolderGrantKey = 'backupFolderGrant';
-
-  /// Stable per-install id in a possibly shared backup folder. A reinstall
-  /// gets a new id, so its saves can still be restored from the old copy.
-  static const backupDeviceIdKey = 'backupDeviceId';
-  static int _installCounter = 0;
-
-  String _mirrorDeviceId = '';
-  Future<void>? _deviceIdFuture;
-
-  Future<void> _ensureMirrorDeviceId() =>
-      _deviceIdFuture ??= _loadOrCreateMirrorDeviceId();
-
-  Future<void> _loadOrCreateMirrorDeviceId() async {
-    final raw = _settings[backupDeviceIdKey];
-    if (raw is String && raw.isNotEmpty) {
-      _mirrorDeviceId = raw;
-      return;
-    }
-    _mirrorDeviceId =
-        'install-${DateTime.now().microsecondsSinceEpoch}-${_installCounter++}';
-    if (persistence != null) {
-      await setSetting(backupDeviceIdKey, _mirrorDeviceId);
-    }
-  }
-
-  /// Resolves the backup folder without blocking boot. A restored Android
-  /// grant is applied first so the right locator is used. Every failure stays
-  /// local: this method never throws and the first frame is never held up.
-  Future<void> resolveBackupFolder() async {
-    await _ensureMirrorDeviceId();
-    final grant = _settings[backupFolderGrantKey];
-    try {
-      if (grant is String && grant.isNotEmpty) {
-        await backupFolder.applyAndroidGrant(grant);
-      } else {
-        await backupFolder.resolveOnce();
-      }
-    } catch (_) {
-      // Backup discovery is optional; keep the plain local provider.
-    }
-    _applySaveMirror();
-    await _refreshMirrorOnlyCount();
-    if (!_disposed) notifyListeners();
-  }
-
-  /// Points saves at a durable mirror when the resolved folder is usable,
-  /// and back at the plain provider when it is not.
-  void _applySaveMirror() {
-    final status = backupFolder.status;
-    _saves = status.available
-        ? MirroredSaveSyncProvider(
-            _baseSaves,
-            Directory(status.path),
-            appVersion: appVersion,
-            deviceId: _mirrorDeviceId,
-            onMirrorFailure: (reason) {
-              if (_disposed) return;
-              backupFolder.reportMirrorFailure(reason);
-              notifyListeners();
-            },
-          )
-        : _baseSaves;
-  }
-
-  /// Recomputes how many saves can be restored from the mirror. A broken
-  /// mirror reports zero rather than an error.
-  Future<void> _refreshMirrorOnlyCount() async {
-    final provider = _saves;
-    if (provider is! MirroredSaveSyncProvider) {
-      _mirrorOnlySaveCount = 0;
-      return;
-    }
-    try {
-      _mirrorOnlySaveCount = (await provider.mirrorOnlySlots()).length;
-    } catch (_) {
-      _mirrorOnlySaveCount = 0;
-    }
-  }
-
-  /// Copies saves found only in the backup into the local vault. Returns the
-  /// number restored. No-op when no backup folder is in use.
-  Future<int> restoreFromBackup() async {
-    final provider = _saves;
-    if (provider is! MirroredSaveSyncProvider) return 0;
-    final restored = await provider.restoreFromMirror();
-    await _refreshMirrorOnlyCount();
-    if (!_disposed) notifyListeners();
-    return restored;
-  }
-
-  /// Opens the system folder picker where one is needed and remembers the
-  /// choice. Returns null when the person cancels or no picker exists.
-  Future<BackupFolderStatus?> chooseBackupFolder() async {
-    await _ensureMirrorDeviceId();
-    final grant = await backupFolder.pickTree();
-    if (grant == null || grant.isEmpty) return null;
-    await setSetting(backupFolderGrantKey, grant);
-    final status = await backupFolder.applyAndroidGrant(grant);
-    _applySaveMirror();
-    await _refreshMirrorOnlyCount();
-    if (!_disposed) notifyListeners();
-    return status;
   }
 
   /// Re-runs discovery over the core root resolved during [load]: registers
@@ -1351,6 +1222,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    sync.dispose();
     registry.removeListener(notifyListeners);
     super.dispose();
   }
