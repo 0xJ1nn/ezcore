@@ -2,7 +2,6 @@
 
 import 'dart:io';
 
-import 'package:ezcore/models/game_entry.dart';
 import 'package:ezcore/screens/settings_screen.dart';
 import 'package:ezcore/services/backup_folder.dart';
 import 'package:ezcore/services/local_data_dir.dart';
@@ -68,13 +67,13 @@ void main() {
     expect(find.text('Not set'), findsNWidgets(3));
 
     // Lookup is off until the player turns it on, and nothing is uploaded.
-    expect(find.text('Look up missing art'), findsOneWidget);
+    expect(find.text('Look up titles and covers'), findsOneWidget);
     expect(
       tester
           .widgetList<Semantics>(find.byType(Semantics))
           .any(
             (s) =>
-                s.properties.label == 'Look up missing art' &&
+                s.properties.label == 'Look up titles and covers' &&
                 s.properties.toggled == false,
           ),
       isTrue,
@@ -98,28 +97,26 @@ void main() {
   });
 
   testWidgets(
-    'Find cover art on an empty library says there is nothing to do',
+    'A lookup on an empty library says there is nothing to do',
     (tester) async {
       final state = freshState();
       await pumpStorage(tester, state);
 
       // With lookup off the action refuses and points at the switch.
-      await tester.tap(find.text('Find cover art now'));
+      await tester.tap(find.text('Find titles and covers now'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('Turn on Look up missing art first'), findsOneWidget);
+      expect(find.text('Turn on Look up titles and covers first'), findsOneWidget);
 
-      // Turn lookup on, then run it: an empty library is "No games", which is
-      // the opposite of "Every game already has art".
-      await tester.tap(find.text('Look up missing art'));
+      // Turn lookup on, then run it: an empty library says so.
+      await tester.tap(find.text('Look up titles and covers'));
       await tester.pumpAndSettle();
       expect(state.settings['artLookup'], isTrue);
 
-      await tester.tap(find.text('Find cover art now'));
+      await tester.tap(find.text('Find titles and covers now'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('No games in the library yet'), findsOneWidget);
-      expect(find.text('Every game already has art'), findsNothing);
+      expect(find.text('Add a game first'), findsOneWidget);
     },
   );
 
@@ -134,31 +131,5 @@ void main() {
       findsOneWidget,
     );
     expect(state.settings['artFolder'], isNull);
-  });
-
-  testWidgets('a library with a game but no art still offers to find it', (
-    tester,
-  ) async {
-    final state = freshState();
-    state.addGame(
-      const GameEntry(
-        id: 'fresh-one',
-        title: 'Lanterns of Vell',
-        system: 'nes',
-        filePath: '/nonexistent/lanterns.nes',
-        extension: 'nes',
-      ),
-    );
-    await pumpStorage(tester, state);
-
-    await tester.tap(find.text('Look up missing art'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Find cover art now'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-
-    // One game needs art, so neither empty-library message may appear.
-    expect(find.text('No games in the library yet'), findsNothing);
-    expect(find.text('Every game already has art'), findsNothing);
   });
 }

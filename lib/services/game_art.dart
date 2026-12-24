@@ -27,12 +27,16 @@ class GameArtRequest {
     required this.id,
     required this.title,
     required this.system,
+    this.catalogName = '',
     this.contentPresent = true,
   });
 
   final String id;
   final String title;
   final String system;
+
+  /// The game's official name, which a download asks for. Empty when unknown.
+  final String catalogName;
   final bool contentPresent;
 
   @override
@@ -41,10 +45,12 @@ class GameArtRequest {
       other.id == id &&
       other.title == title &&
       other.system == system &&
+      other.catalogName == catalogName &&
       other.contentPresent == contentPresent;
 
   @override
-  int get hashCode => Object.hash(id, title, system, contentPresent);
+  int get hashCode => 
+      Object.hash(id, title, system, catalogName, contentPresent);
 }
 
 /// Normalises a ROM title for case-insensitive art matching.
@@ -156,12 +162,14 @@ String artCacheKeyFor(String id, String system, String title) => sha1Hex(
       '$id\u0000${system.toLowerCase()}\u0000${normaliseArtTitle(title)}',
     );
 
+const _maxImageBytes = 32 * 1024 * 1024;
+
 /// Checks whether [bytes] is a complete PNG, JPEG or WebP image rather than
 /// a text file, an empty file or a truncated/corrupt image. Structural checks
 /// on the container header and trailer catch the common bad cases without
 /// needing an image codec or any platform channel.
 bool isImageBytes(List<int> b) {
-  if (b.length < 12 || b.length > 32 * 1024 * 1024) return false;
+  if (b.length < 12 || b.length > _maxImageBytes) return false;
   final isPng = b[0] == 0x89 &&
       b[1] == 0x50 &&
       b[2] == 0x4E &&
@@ -194,14 +202,24 @@ bool isImageBytes(List<int> b) {
 }
 
 /// Checks that [file] is readable and really is a supported image, not just
-/// a file with an image extension. Delegates to [isImageBytes] so local and
-/// fetched art use exactly the same acceptance rule.
+/// a file with an image extension.
+///
+/// A tile asks this each time it is built, so only the two ends of the file
+/// are read; [isImageBytes] looks at nothing else.
 bool isDecodableImage(File file) {
+  RandomAccessFile? open;
   try {
-    if (!file.existsSync()) return false;
-    return isImageBytes(file.readAsBytesSync());
-  } catch (_) {
+    open = file.openSync();
+    final length = open.lengthSync();
+    if (length > _maxImageBytes) return false;
+    if (length <= 64) return isImageBytes(open.readSync(length));
+    final head = open.readSync(32);
+    open.setPositionSync(length - 32);
+    return isImageBytes([...head, ...open.readSync(32)]);
+  } on FileSystemException {
     return false;
+  } finally {
+    open?.closeSync();
   }
 }
 
@@ -281,6 +299,16 @@ class GameArtResolver {
   /// Path the fetcher writes a thumbnails response to for [request].
   String cachePath(GameArtRequest request) =>
       '$_dataPath/art-cache/${artCacheKey(request)}.img';
+
+  /// Drops the downloaded cover of [request], so another can take its place.
+  void forget(GameArtRequest request) {
+    try {
+      File(cachePath(request)).deleteSync();
+      coverRevision.value++;
+    } on FileSystemException {
+      // There was none.
+    }
+  }
 
   /// Resolves [request] to an on-disk image, or null for the procedural cover.
   File? resolve(GameArtRequest request) {
@@ -367,4 +395,38 @@ class GameArtResolver {
     }
     return null;
   }
+}
+
+/// True when the folder at [path] holds at least one readable image file.
+///
+/// Used by Settings to tell the player that a folder they picked is real
+/// before it is saved, instead of letting every tile silently ignore it.
+bool artFolderHasImages(String path) {
+  final root = Directory(path);
+  if (!root.existsSync()) return false;
+  final pending = <Directory>[root];
+  var visited = 0;
+  while (pending.isNotEmpty && visited < 400) {
+    final dir = pending.removeLast();
+    List<FileSystemEntity> entries;
+    try {
+      entries = dir.listSync(followLinks: false);
+    } catch (_) {
+      continue;
+    }
+    for (final entry in entries) {
+      visited++;
+      if (entry is Directory) {
+        pending.add(entry);
+        continue;
+      }
+      final name = entry.path.split(Platform.pathSeparator).last;
+      final dot = name.lastIndexOf('.');
+      if (dot <= 0) continue;
+      if (artExtensions.contains(name.substring(dot).toLowerCase())) {
+        return true;
+      }
+    }
+  }
+  return false;
 }

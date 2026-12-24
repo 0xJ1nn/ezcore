@@ -19,6 +19,9 @@ class GameEntry {
     this.stateCount = 0,
     this.year,
     this.headerTitle = '',
+    this.genre = '',
+    this.catalogName = '',
+    this.matchChosen = false,
   });
 
   final String id;
@@ -42,6 +45,46 @@ class GameEntry {
   /// one), read from the file's bytes at import. Empty when unknown, so a
   /// display can fall back to the file name.
   final String headerTitle;
+
+  /// What kind of game it is, when a lookup said so.
+  final String genre;
+
+  /// The game's full name in the public list a lookup found it in, or empty.
+  final String catalogName;
+
+  /// The user said which game this is, or that the file's own name stays.
+  final bool matchChosen;
+
+  /// Whether a lookup has nothing left to find out.
+  bool get matched => matchChosen || catalogName.isNotEmpty;
+
+  /// This entry as the game a lookup found; no [catalogName] takes the found
+  /// year and genre away again.
+  GameEntry withMatch({
+    required String title,
+    String catalogName = '',
+    int? year,
+    String genre = '',
+    bool chosen = false,
+  }) => GameEntry(
+    id: id,
+    title: title,
+    system: system,
+    filePath: filePath,
+    extension: extension,
+    fileSize: fileSize,
+    sha1: sha1,
+    favorite: favorite,
+    coreId: coreId,
+    lastPlayedMs: lastPlayedMs,
+    cheatsOn: cheatsOn,
+    stateCount: stateCount,
+    year: year,
+    headerTitle: headerTitle,
+    genre: genre,
+    catalogName: catalogName,
+    matchChosen: chosen,
+  );
 
   GameEntry copyWith({
     bool? favorite,
@@ -67,6 +110,10 @@ class GameEntry {
       cheatsOn: cheatsOn ?? this.cheatsOn,
       stateCount: stateCount ?? this.stateCount,
       year: year ?? this.year,
+      headerTitle: headerTitle,
+      genre: genre,
+      catalogName: catalogName,
+      matchChosen: matchChosen,
     );
   }
 
@@ -85,6 +132,9 @@ class GameEntry {
     'stateCount': stateCount,
     'year': year,
     'headerTitle': headerTitle,
+    'genre': genre,
+    'catalogName': catalogName,
+    'matchChosen': matchChosen,
   };
 
   factory GameEntry.fromJson(Map<String, dynamic> json) => GameEntry(
@@ -102,6 +152,9 @@ class GameEntry {
     stateCount: json['stateCount'] as int? ?? 0,
     year: json['year'] as int?,
     headerTitle: json['headerTitle'] as String? ?? '',
+    genre: json['genre'] as String? ?? '',
+    catalogName: json['catalogName'] as String? ?? '',
+    matchChosen: json['matchChosen'] as bool? ?? false,
   );
 
   @override
@@ -122,7 +175,10 @@ class GameEntry {
           cheatsOn == other.cheatsOn &&
           stateCount == other.stateCount &&
           year == other.year &&
-          headerTitle == other.headerTitle;
+          headerTitle == other.headerTitle &&
+          genre == other.genre &&
+          catalogName == other.catalogName &&
+          matchChosen == other.matchChosen;
 
   @override
   int get hashCode => Object.hash(
@@ -140,5 +196,8 @@ class GameEntry {
     stateCount,
     year,
     headerTitle,
+    genre,
+    catalogName,
+    matchChosen,
   );
 }

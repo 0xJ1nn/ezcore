@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'cover_art.dart' show coverRevision;
 import 'game_art.dart';
+import 'game_catalog.dart';
 
 /// Outcome of an explicit art lookup. Callers may ignore it; nothing is shown
 /// to the user on failure.
@@ -15,75 +18,58 @@ enum ArtFetchOutcome {
   /// A valid image was written to the local cache.
   saved,
 
+  /// There is no cover for this game.
+  missing,
+
   /// The lookup failed for any reason and was silently ignored.
   failed,
 }
 
-/// Libretro playlist folder names for common systems. Unknown systems fall
-/// back to their own id so an explicit lookup is still attempted.
-const Map<String, String> _thumbnailFolders = {
-  'nes': 'Nintendo - Nintendo Entertainment System',
-  'snes': 'Nintendo - Super Nintendo Entertainment System',
-  'gb': 'Nintendo - Game Boy',
-  'gbc': 'Nintendo - Game Boy Color',
-  'gba': 'Nintendo - Game Boy Advance',
-  'nds': 'Nintendo - Nintendo DS',
-  'n64': 'Nintendo - Nintendo 64',
-  'gc': 'Nintendo - GameCube',
-  'wii': 'Nintendo - Wii',
-  'psx': 'Sony - PlayStation',
-  'ps2': 'Sony - PlayStation 2',
-  'psp': 'Sony - PlayStation Portable',
-  'genesis': 'Sega - Mega Drive - Genesis',
-  'sms': 'Sega - Master System - Mark III',
-  'dc': 'Sega - Dreamcast',
-  'saturn': 'Sega - Sega Saturn',
-  'arcade': 'Arcade',
-};
-
-/// Builds the Libretro thumbnail URL for [request]. Overridable in tests.
+/// Where the libretro project keeps the cover of [request]. Its file names
+/// have an underscore for each character some disks refuse.
 Uri defaultThumbnailUri(GameArtRequest request) {
-  final folder = _thumbnailFolders[request.system.toLowerCase()] ??
-      request.system;
-  final title = normaliseArtTitle(request.title);
-  return Uri.https('thumbnails.libretro.com', <String>[
-    '',
-    folder,
-    'Named_Boxarts',
-    '$title.png',
-  ].join('/'));
+  final system = catalogNames[request.system] ?? request.system;
+  final name = request.catalogName.replaceAll(RegExp(r'[&*/:`<>?\\|"]'), '_');
+  return Uri.https(
+    'raw.githubusercontent.com',
+    '/libretro-thumbnails/${system.replaceAll(' ', '_')}/master/'
+        'Named_Boxarts/$name.png',
+  );
+}
+
+/// The file [bytes] point to when a cover is only a link to another one, as
+/// several releases of a game share a cover. Null for a cover itself.
+String? _linkedCover(List<int> bytes) {
+  if (bytes.length > 512) return null;
+  final text = utf8.decode(bytes, allowMalformed: true).trim();
+  return text.endsWith('.png') && !text.contains('/') ? text : null;
 }
 
 /// Fetches [uri] and returns its bytes, enforcing a hard [deadline] and a
 /// [maxBytes] cap. Overridable in tests.
-typedef ArtBytesFetcher = Future<List<int>> Function(
-  Uri uri,
-  Duration deadline,
-  int maxBytes,
-);
+typedef ArtBytesFetcher =
+    Future<List<int>> Function(Uri uri, Duration deadline, int maxBytes);
+
+/// The server answered that it has no such file.
+class NotOnServer implements Exception {}
 
 /// Default [ArtBytesFetcher] using the platform HTTP client.
-Future<List<int>> _httpFetch(
-  Uri uri,
-  Duration deadline,
-  int maxBytes,
-) async {
+Future<List<int>> httpBytes(Uri uri, Duration deadline, int maxBytes) async {
   final client = HttpClient()..connectionTimeout = deadline;
   try {
     final req = await client.getUrl(uri).timeout(deadline);
     final response = await req.close().timeout(deadline);
     if (response.statusCode != HttpStatus.ok) {
       await response.drain<void>();
+      if (response.statusCode == HttpStatus.notFound) throw NotOnServer();
       throw StateError('HTTP ${response.statusCode}');
     }
-    final chunks = <List<int>>[];
-    var total = 0;
+    final bytes = BytesBuilder(copy: false);
     await for (final chunk in response.timeout(deadline)) {
-      total += chunk.length;
-      if (total > maxBytes) throw StateError('Art response too large');
-      chunks.add(chunk);
+      bytes.add(chunk);
+      if (bytes.length > maxBytes) throw StateError('Response too large');
     }
-    return chunks.expand((c) => c).toList();
+    return bytes.takeBytes();
   } finally {
     client.close();
   }
@@ -93,11 +79,12 @@ Future<List<int>> _httpFetch(
 ///
 /// This lookup is **strictly opt-in**: it never runs unless the user has
 /// enabled the art-lookup setting, and the resolver itself never touches the
-/// network. The only datum sent is the game's name (and its system folder) as
-/// the request path — no file paths, hashes, identifiers or analytics leave
-/// the device, and the request is not logged or retried.
+/// network. The only datum sent is the official name of a game that was found in
+/// a public list (and its system) as the request path — no file names, paths,
+/// hashes, identifiers or analytics leave the device, and a game without an
+/// official name is never asked for.
 ///
-/// The Libretro thumbnail library is credited for the artwork: it is freely
+/// The libretro project's cover collection is credited for the artwork: it is freely
 /// available but is **not** public domain, and the images originate with each
 /// game's developers, publishers and the project's contributors. ezCORE
 /// neither owns nor redistributes it. A fetched image is written only to the
@@ -115,6 +102,7 @@ Future<ArtFetchOutcome> fetchArtFor(
 }) async {
   final art = resolver ?? GameArtResolver.shared;
   if (!art.lookupEnabled) return ArtFetchOutcome.disabled;
+  if (request.catalogName.isEmpty) return ArtFetchOutcome.missing;
 
   final limit = maxBytes ?? 4 * 1024 * 1024;
   final deadline = timeout ?? const Duration(seconds: 6);
@@ -122,7 +110,15 @@ Future<ArtFetchOutcome> fetchArtFor(
   if (!uri.hasScheme) return ArtFetchOutcome.failed;
 
   try {
-    final bytes = await (fetchBytes ?? _httpFetch)(uri, deadline, limit);
+    final fetch = fetchBytes ?? httpBytes;
+    var bytes = await fetch(uri, deadline, limit);
+    if (_linkedCover(bytes) case final other?) {
+      bytes = await fetch(
+        uri.replace(pathSegments: [...uri.pathSegments]..last = other),
+        deadline,
+        limit,
+      );
+    }
     if (bytes.isEmpty || !isImageBytes(bytes)) return ArtFetchOutcome.failed;
 
     final target = File(art.cachePath(request));
@@ -132,6 +128,8 @@ Future<ArtFetchOutcome> fetchArtFor(
     await tmp.rename(target.path);
     coverRevision.value++;
     return ArtFetchOutcome.saved;
+  } on NotOnServer {
+    return ArtFetchOutcome.missing;
   } catch (_) {
     return ArtFetchOutcome.failed;
   }

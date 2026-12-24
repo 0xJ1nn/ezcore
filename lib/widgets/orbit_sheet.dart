@@ -86,8 +86,10 @@ class OrbitOptionsSheet extends StatelessWidget {
           maxHeight: MediaQuery.sizeOf(context).height * 0.92,
         ),
         decoration: Tokens.sheetDecor,
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 76),
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
         child: SingleChildScrollView(
+          // Inside the scroll view, so rows use this space when it is short.
+          padding: const EdgeInsets.only(bottom: 76),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -228,8 +230,8 @@ class _SheetRowState extends State<_SheetRow> {
             key: ValueKey('orbit-sheet-row-${item.label}'),
             duration: Tokens.fastDur,
             curve: Tokens.ease,
-            height: 54,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
+            constraints: const BoxConstraints(minHeight: 54),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
             decoration: decoration,
             child: ExcludeSemantics(
               child: LayoutBuilder(
@@ -245,7 +247,7 @@ class _SheetRowState extends State<_SheetRow> {
                     Expanded(
                       child: Text(
                         item.label,
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: Tokens.body(
                           size: 16,

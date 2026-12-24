@@ -191,8 +191,8 @@ void main() {
       'Games folder',
       'Core directory',
       'Game art folder',
-      'Look up missing art',
-      'Find cover art now',
+      'Look up titles and covers',
+      'Find titles and covers now',
       'Content policy',
     ]) {
       expect(find.text(label), findsOneWidget, reason: label);

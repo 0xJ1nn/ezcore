@@ -12,7 +12,6 @@ import '../emu/pcm_output.dart';
 import 'bios_screen.dart';
 import 'document_screen.dart';
 import '../services/player_window.dart';
-import '../services/art_backfill.dart';
 import '../services/game_art.dart';
 import '../services/gamepad.dart';
 import '../services/haptics.dart';
@@ -25,6 +24,7 @@ import '../support/tips_sheet.dart';
 import '../services/pad_mapping.dart';
 import '../services/ui_sounds.dart';
 import '../state/app_state.dart';
+import '../state/game_lookup.dart';
 import '../state/input_mode.dart';
 import '../theme/accessibility.dart';
 import '../theme/layout.dart';
@@ -139,11 +139,17 @@ const _gameLanguages = <(int, String)>[
   (36, 'Thai'),
 ];
 
-/// Message for a Find cover art run that had nothing to do. With no games
-/// there is no art to find; with games, every one already has a cover.
-String artLookupNoWorkMessage(int gameCount) => gameCount == 0
-    ? 'No games in the library yet'
-    : 'Every game already has art';
+/// What a finished lookup says.
+String lookupMessage(LookupResult r) {
+  String count(int n, String one) => n == 1 ? '1 $one' : '$n ${one}s';
+  if (r.titles == 0 && r.covers == 0) {
+    return r.offline
+        ? 'The public lists cannot be reached now. Try again later.'
+        : 'Nothing new found';
+  }
+  return 'Found ${count(r.titles, 'title')} and ${count(r.covers, 'cover')}'
+      '${r.offline ? '. The connection was lost, so some are missing.' : ''}';
+}
 
 class _SettingsScreenState extends State<SettingsScreen> {
   late String tab;
@@ -1120,30 +1126,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
         add(
           _row(
             id: 'store.artLookup',
-            label: 'Look up missing art',
+            label: 'Look up titles and covers',
             description:
-                'When this device has no cover for a game, ask a public '
-                'thumbnail library once and keep the result in a local cache. '
-                'Off by default; nothing is uploaded.',
+                'Gets public lists of games from the libretro project, finds '
+                'your games in them on this device and downloads their '
+                'covers by name. Your files and their names are never sent. '
+                'Off by default.',
             trailing: _Toggle(
               value: _pref(artLookupKey, false),
-              label: 'Look up missing art',
+              label: 'Look up titles and covers',
               reduceMotion: reduceMotion,
-              onChanged: (v) => _toggleSetting(artLookupKey, v),
+              onChanged: _toggleLookup,
             ),
-            onTap: () =>
-                _toggleSetting(artLookupKey, !_pref(artLookupKey, false)),
+            onTap: () => _toggleLookup(!_pref(artLookupKey, false)),
           ),
         );
         add(
-          _row(
-            id: 'store.artFind',
-            label: 'Find cover art now',
-            description:
-                'Checks every game that has no cover yet. Games that already '
-                'have one are left alone.',
-            trailing: _ValuePill(value: 'Find'),
-            onTap: _lookUpMissingArt,
+          ListenableBuilder(
+            listenable: _state.lookup,
+            builder: (_, _) => _row(
+              id: 'store.artFind',
+              label: 'Find titles and covers now',
+              description:
+                  'Looks for every game that has no title or cover yet. To '
+                  'correct one, open the game and choose Which game is this?',
+              trailing: _ValuePill(
+                value: switch (_state.lookup.progress) {
+                  (final done, final total) => '$done of $total',
+                  null => 'Find',
+                },
+              ),
+              onTap: _state.lookup.progress == null ? _lookUpGames : null,
+            ),
           ),
         );
         add(
@@ -1539,25 +1553,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Future<void> _lookUpMissingArt() async {
-    if (!_pref(artLookupKey, false)) {
-      orbitToast(context, 'Turn on Look up missing art first');
+  Future<void> _toggleLookup(bool on) async {
+    await _toggleSetting(artLookupKey, on);
+    if (on && _state.games.isNotEmpty) await _lookUpGames();
+  }
+
+  Future<void> _lookUpGames() async {
+    if (!_state.lookup.enabled) {
+      orbitToast(context, 'Turn on Look up titles and covers first');
       return;
     }
-    final result = await backfillMissingArt(_state.games);
-    if (!mounted) return;
-    if (!result.ran) {
-      orbitToast(context, artLookupNoWorkMessage(_state.games.length));
+    if (_state.games.isEmpty) {
+      orbitToast(context, 'Add a game first');
       return;
     }
-    orbitToast(
-      context,
-      result.saved == 0
-          ? 'No art found for ${result.attempted} '
-                'game${result.attempted == 1 ? '' : 's'}'
-          : 'Added art for ${result.saved} '
-                'game${result.saved == 1 ? '' : 's'}',
-    );
+    final result = await _state.lookup.run();
+    if (mounted) orbitToast(context, lookupMessage(result));
   }
 
   Future<void> _openBios() => openBiosScreen(context, _state);

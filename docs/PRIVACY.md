@@ -24,7 +24,7 @@ You can remove any of this by clearing the app's data or deleting its folder.
 
 ## What leaves the device
 
-Ordinarily, nothing. There are three exceptions:
+Ordinarily, nothing. There are four exceptions:
 
 - **Store purchases.** In the App Store and Google Play builds, the
   Supporter purchase or a tip is checked by Apple or Google on the device. ezCORE
@@ -36,12 +36,17 @@ Ordinarily, nothing. There are three exceptions:
   information about you, your library or your saves. You can turn it off in
   Settings › About under "Check for updates automatically". Store builds never
   make this request.
-- **Cover lookups and core downloads, when you ask for them.** Turning on
-  cover lookups in Settings sends a game's title (and its system) to the
-  Libretro thumbnail library to fetch its box art, and downloading a core
-  fetches that core's file from the project's GitHub releases. Both are off
-  until you choose them, and nothing about your library, files or saves is
-  sent with either request.
+- **Titles and covers, when you turn them on.** "Look up titles and covers" in
+  Settings downloads the libretro project's public lists of games from GitHub,
+  one for each system you have games for. ezCORE finds your games in them on
+  your device. It then asks the same project's cover collection on GitHub for
+  each game it found, by the game's official name. Your files, their names and
+  their checksums are never sent. Lists and covers stay on your device, and
+  while the setting is off nothing is requested. GitHub sees your internet
+  address, as with any download.
+- **Core downloads, when you ask for them.** Downloading a core fetches that
+  core's file from the project's GitHub releases. Nothing about your library,
+  files or saves is sent.
 
 Android and macOS release builds carry the network permission these requests
 need; nothing is sent except the requests above.

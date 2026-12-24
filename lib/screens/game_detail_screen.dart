@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../models/core_manifest.dart';
 import '../models/game_entry.dart';
 import '../services/cover_art.dart';
+import '../services/game_catalog.dart';
 import '../services/human_time.dart';
 import '../services/system_labels.dart';
 import '../state/app_state.dart';
@@ -25,6 +26,7 @@ import '../widgets/orbit_sheet.dart';
 import '../widgets/snapshot_menu.dart';
 import '../widgets/snapshot_still.dart';
 import '../widgets/collections_sheet.dart';
+import '../widgets/game_match_sheet.dart';
 import '../widgets/orbit_widgets.dart';
 import '../widgets/pad_navigator.dart' show MainControl;
 import 'cheats_screen.dart';
@@ -111,6 +113,12 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
           icon: Symbols.bolt,
           value: 'cheats',
         ),
+        if (catalogNames.containsKey(g.system))
+          const OrbitSheetItem(
+            label: 'Which game is this?',
+            icon: Symbols.search,
+            value: 'match',
+          ),
         const OrbitSheetItem(
           label: 'Change cover',
           icon: Symbols.photoCamera,
@@ -140,6 +148,8 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
         await _chooseCore(g, cores);
       case 'cheats':
         await _openCheats(g);
+      case 'match':
+        await showGameMatch(context, state: state, game: g);
       case 'cover':
         await _changeCover(g);
       case 'reset-cover':
@@ -1131,12 +1141,14 @@ class _Badges extends StatelessWidget {
           children: [
             _Chip(label: system, system: true),
             if (year != null) _Chip(label: '$year'),
+            if (game.genre.isNotEmpty) _Chip(label: game.genre),
             if (game.fileSize > 0) _Chip(label: size),
           ],
         );
       case _BadgeMode.tablet:
         final meta = [
           if (year != null) '$year',
+          if (game.genre.isNotEmpty) game.genre,
           if (game.fileSize > 0) size,
         ].join(' · ');
         return Wrap(

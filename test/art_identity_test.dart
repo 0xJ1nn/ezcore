@@ -4,8 +4,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:ezcore/models/game_entry.dart' show GameEntry;
-import 'package:ezcore/screens/settings_screen.dart'
-    show artLookupNoWorkMessage;
 import 'package:ezcore/services/cover_art.dart' show invalidateCoverFile;
 import 'package:ezcore/services/game_art.dart';
 import 'package:ezcore/services/local_data_dir.dart';
@@ -99,11 +97,6 @@ void main() {
     writeImage(resolver.cachePath(request));
 
     expect(resolver.resolve(request), isNull);
-  });
-
-  test('an empty library is not told every game already has art', () {
-    expect(artLookupNoWorkMessage(0), isNot('Every game already has art'));
-    expect(artLookupNoWorkMessage(2), 'Every game already has art');
   });
 
   // e) File gone, registered folder still on disk: the rescan prunes it.
