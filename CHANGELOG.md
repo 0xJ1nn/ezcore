@@ -7,6 +7,7 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- First start: each choice under "Pick a look" shows its own arrangement. When a game needs a system that is not installed, the list says whether you can install it. [ios, android, macos, linux, windows]
 - Sound comes back after headphones are plugged in or pulled out during a game, and after a call or an alarm. [ios, macos]
 - Privacy, the terms of use and the DMCA policy open inside the app. On phones and tablets those links did nothing. [ios, android, macos, linux, windows]
 - A game goes on when you come back to ezCORE. Switching to another app or window paused it for good: the picture stood still and "Resume" did nothing. [ios, android, macos, linux, windows]

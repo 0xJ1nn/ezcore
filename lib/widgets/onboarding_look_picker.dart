@@ -13,7 +13,7 @@ import 'library_looks/look_picker_sheet.dart' show lookSubtitle;
 /// The sheet in Settings presents the same five looks as rows; first run
 /// needs the design's card presentation instead, so this widget keeps that
 /// layout without a second set of look values or cover artwork. Each preview
-/// is the library's own generated [LibraryCover], at thumbnail size.
+/// shows the look's own arrangement of generated [LibraryCover]s.
 class OnboardingLookPicker extends StatelessWidget {
   const OnboardingLookPicker({
     super.key,
@@ -110,40 +110,126 @@ const _compactHeight = 128.0;
 /// cards, or the name underneath the preview is squeezed out.
 double _grow(double textScale) => textScale > 1 ? textScale : 1;
 
-/// A generated cover under the look's name. The covers are invented previews,
-/// never box art or game screenshots.
-({String title, String system}) _previewFor(LibraryLook look) => switch (look) {
-  LibraryLook.flow => (title: 'Lanterns of Vell', system: 'nds'),
-  LibraryLook.shelf => (title: 'Meadow Isles', system: 'snes'),
-  LibraryLook.wall => (title: 'Deep Orbit', system: 'gc'),
-  LibraryLook.grid => (title: 'Bluestreak', system: 'genesis'),
-  LibraryLook.list => (title: 'Glasswing', system: 'psx'),
-};
+/// Invented games on systems the app plays: never box art or game pictures.
+const _samples = [
+  (title: 'Lanterns of Vell', system: 'gba'),
+  (title: 'Meadow Isles', system: 'gb'),
+  (title: 'Deep Orbit', system: 'nes'),
+  (title: 'Bluestreak', system: 'sms'),
+  (title: 'Glasswing', system: 'gbc'),
+  (title: 'Tide Engine', system: 'gg'),
+];
 
+/// The look's own arrangement in small, with the library's generated covers.
 class _LookPreview extends StatelessWidget {
-  const _LookPreview({required this.look, required this.compact});
+  const _LookPreview({required this.look});
 
   final LibraryLook look;
-  final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    final preview = _previewFor(look);
     return ClipRRect(
       borderRadius: BorderRadius.circular(8),
       child: ColoredBox(
         color: const Color(0xFF080D15),
-        child: Center(
-          // Preview covers are sample art, not real entries with a file on
-          // disk — leave contentPresent at its default of true.
-          child: LibraryCover(
-            gameId: 'onboarding-${look.value}',
-            title: preview.title,
-            systemId: preview.system,
-            width: compact ? 56 : 96,
-            height: compact ? 72 : 118,
-            radius: 7,
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: FittedBox(
+            // A picture: its words do not grow with the text size.
+            child: MediaQuery.withNoTextScaling(
+              child: SizedBox(width: 200, height: 112, child: _arrangement),
+            ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget get _arrangement => switch (look) {
+    LibraryLook.flow => Stack(
+      alignment: Alignment.center,
+      children: [
+        for (final (x, i) in [(-72.0, 1), (72.0, 2)])
+          Transform.translate(
+            offset: Offset(x, 0),
+            child: Opacity(opacity: 0.55, child: _cover(i, 78)),
+          ),
+        _cover(0, 108),
+      ],
+    ),
+    LibraryLook.shelf => Column(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        for (final row in [0, 3])
+          Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [for (var i = 0; i < 4; i++) _cover(row + i, 46)],
+              ),
+              const SizedBox(height: 2),
+              Container(height: 2, color: Tokens.lineStrong),
+            ],
+          ),
+      ],
+    ),
+    LibraryLook.wall => Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        for (final (i, height) in [88.0, 74.0, 64.0, 74.0, 88.0].indexed)
+          Align(widthFactor: 0.5, child: _cover(i, height)),
+      ],
+    ),
+    LibraryLook.grid => Column(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        for (final row in [0, 2, 4])
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [for (var i = 0; i < 6; i++) _cover(row + i, 34)],
+          ),
+      ],
+    ),
+    LibraryLook.list => Column(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        for (var i = 0; i < 4; i++)
+          Row(
+            children: [
+              _cover(i, 24),
+              const SizedBox(width: 10),
+              _line(92, 0.7),
+              const Spacer(),
+              _line(38, 0.3),
+            ],
+          ),
+      ],
+    ),
+  };
+
+  Widget _line(double width, double opacity) => Container(
+    width: width,
+    height: 5,
+    decoration: BoxDecoration(
+      color: Tokens.muted.withValues(alpha: opacity),
+      borderRadius: BorderRadius.circular(3),
+    ),
+  );
+
+  /// Drawn at the library's size and scaled, so its words keep their place.
+  Widget _cover(int index, double height) {
+    final sample = _samples[index % _samples.length];
+    return SizedBox(
+      width: height * 0.8,
+      height: height,
+      child: FittedBox(
+        child: LibraryCover(
+          gameId: 'onboarding-${look.value}-$index',
+          title: sample.title,
+          systemId: sample.system,
+          width: 96,
+          height: 120,
+          radius: 7,
         ),
       ),
     );
@@ -251,10 +337,7 @@ class _LookCardState extends State<_LookCard> {
                 children: [
                   SizedBox(
                     height: previewHeight,
-                    child: _LookPreview(
-                      look: widget.look,
-                      compact: compact,
-                    ),
+                    child: _LookPreview(look: widget.look),
                   ),
                   if (showDetails) const SizedBox(height: 14),
                   SizedBox(

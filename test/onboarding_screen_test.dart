@@ -10,6 +10,7 @@ import 'package:ezcore/theme/symbols.dart';
 import 'package:ezcore/theme/tokens.dart';
 import 'package:ezcore/widgets/collection_view.dart' show libraryViewKey;
 import 'package:ezcore/widgets/library_header.dart' show LibraryLook;
+import 'package:ezcore/widgets/library_looks/library_cover.dart';
 import 'package:ezcore/widgets/onboarding_look_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -148,6 +149,41 @@ void main() {
 
     expect(state.settings[libraryViewKey], 'shelf');
     expect(find.text('Where are your games?'), findsOneWidget);
+  });
+
+  testWidgets('each look shows its own arrangement of covers', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: OnboardingLookPicker(
+            selected: LibraryLook.flow,
+            onSelected: (_) {},
+          ),
+        ),
+      ),
+    );
+    int covers(LibraryLook look) => find
+        .byWidgetPredicate(
+          (w) =>
+              w is LibraryCover &&
+              w.gameId.startsWith('onboarding-${look.value}-'),
+        )
+        .evaluate()
+        .length;
+    expect(
+      {for (final look in LibraryLook.values) look: covers(look)},
+      {
+        LibraryLook.flow: 3,
+        LibraryLook.shelf: 8,
+        LibraryLook.wall: 5,
+        LibraryLook.grid: 18,
+        LibraryLook.list: 4,
+      },
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('the active dot is the 24 px step marker', (tester) async {
