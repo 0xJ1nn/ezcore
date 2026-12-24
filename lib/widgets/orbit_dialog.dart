@@ -134,16 +134,26 @@ class _OrbitDialogState extends State<OrbitDialog>
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(widget.icon, size: 34, color: iconColor, fill: 1),
-            const SizedBox(height: 14),
-            Text(
-              widget.title,
-              style: Tokens.displayDialog.copyWith(color: Colors.white),
-            ),
-            const SizedBox(height: 14),
-            Text(
-              widget.body,
-              style: Tokens.bodyLead.copyWith(color: Tokens.muted),
+            // On a short screen the text scrolls and the buttons stay.
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(widget.icon, size: 34, color: iconColor, fill: 1),
+                    const SizedBox(height: 14),
+                    Text(
+                      widget.title,
+                      style: Tokens.displayDialog.copyWith(color: Colors.white),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      widget.body,
+                      style: Tokens.bodyLead.copyWith(color: Tokens.muted),
+                    ),
+                  ],
+                ),
+              ),
             ),
             if (widget.actions.isNotEmpty) ...[
               const SizedBox(height: 28),

@@ -3,7 +3,6 @@
 import 'dart:io';
 
 import 'package:ezcore/screens/settings_screen.dart';
-import 'package:ezcore/services/backup_folder.dart';
 import 'package:ezcore/services/local_data_dir.dart';
 import 'package:ezcore/state/app_state.dart';
 import 'package:ezcore/theme/tokens.dart';
@@ -45,16 +44,12 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  AppState freshState() =>
-      AppState.ephemeral(backupFolder: BackupFolderService.disabled());
+  AppState freshState() => AppState.ephemeral();
 
   testWidgets('every Storage row is empty, not invented, on a first run', (
     tester,
   ) async {
     final state = freshState();
-    // A real first run resolves the backup folder at boot; do the same here so
-    // the row is measured in its settled state, not mid-probe.
-    await state.resolveBackupFolder();
     await pumpStorage(tester, state);
 
     expect(find.text('Games folder'), findsOneWidget);
@@ -62,9 +57,9 @@ void main() {
     expect(find.text('Auto'), findsOneWidget);
     expect(find.text('Game art folder'), findsOneWidget);
 
-    // Three "Not set" pills: games folder, art folder and the backup folder.
-    // No row invents a path or a provider the player never chose.
-    expect(find.text('Not set'), findsNWidgets(3));
+    // Two "Not set" pills: games folder and art folder. No row invents a path
+    // the player never chose.
+    expect(find.text('Not set'), findsNWidgets(2));
 
     // Lookup is off until the player turns it on, and nothing is uploaded.
     expect(find.text('Look up titles and covers'), findsOneWidget);
@@ -80,17 +75,10 @@ void main() {
       reason: 'art lookup ships off',
     );
 
-    // The backup row explains this session has no folder; it does not name a
-    // provider it never found.
-    expect(find.text('Save backup folder'), findsOneWidget);
-    expect(
-      find.textContaining('Backup folders are not used in this session'),
-      findsOneWidget,
-      reason: 'the row must give the real reason, not a fake provider',
-    );
-
-    // Restore only appears when a save exists only in the backup.
-    expect(find.text('Restore from backup'), findsNothing);
+    // Saves go to no folder until the player chooses one.
+    expect(find.text('Saves folder'), findsOneWidget);
+    expect(find.text('Choose folder'), findsOneWidget);
+    expect(find.text('Sync saves now'), findsNothing);
     expect(find.text('Content policy'), findsOneWidget);
     expect(state.games, isEmpty);
     expect(state.romFolders, isEmpty);

@@ -138,6 +138,7 @@ class _EmuAppState extends State<EmuApp> {
   late final Entitlement entitlement;
   final _navigatorKey = GlobalKey<NavigatorState>();
   void Function()? _cancelPad;
+  late final AppLifecycleListener _lifecycle;
 
   /// F11 fills the screen from anywhere. macOS keeps its own shortcut.
   bool _onKey(KeyEvent event) {
@@ -168,6 +169,9 @@ class _EmuAppState extends State<EmuApp> {
       InputMode.shared.notePad(connected ? name : null);
     });
     InputMode.shared.notePad(GamepadService.shared.connectedPad);
+    _lifecycle = AppLifecycleListener(
+      onResume: () => unawaited(state.sync.refresh()),
+    );
     entitlement = Entitlement(
       store: InAppPurchaseStore(),
       storage: AppStateSupportStorage(state),
@@ -204,6 +208,7 @@ class _EmuAppState extends State<EmuApp> {
     Haptics.shared.detach();
     UiSounds.shared.detachGlobalBridge();
     _cancelPad?.call();
+    _lifecycle.dispose();
     entitlement.dispose();
     super.dispose();
   }
@@ -216,6 +221,7 @@ class _EmuAppState extends State<EmuApp> {
     } catch (_) {
       // Startup rescan is best-effort; per-folder failures stay isolated.
     }
+    await state.sync.run();
   }
 
   @override

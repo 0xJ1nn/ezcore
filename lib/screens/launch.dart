@@ -11,6 +11,7 @@ import '../state/app_state.dart';
 import '../theme/symbols.dart';
 import '../widgets/launch_error.dart';
 import '../widgets/library_looks/look_theme.dart' show designBiosSystems;
+import '../widgets/save_folder_sheets.dart';
 import 'bios_screen.dart';
 import 'player_screen.dart';
 
@@ -49,11 +50,16 @@ Future<void> launchGame(
     final route = await showLaunchError<String>(
       context,
       title: '$system isn’t installed',
-      body: '${game.title} needs the $coreName core. Install it from Systems '
+      body:
+          '${game.title} needs the $coreName core. Install it from Systems '
           'to play this game.',
       icon: Symbols.extensionOff,
       actions: const [
-        LaunchErrorAction(label: 'Open Systems', value: 'systems', primary: true),
+        LaunchErrorAction(
+          label: 'Open Systems',
+          value: 'systems',
+          primary: true,
+        ),
         LaunchErrorAction(label: 'Not now', value: 'cancel'),
       ],
     );
@@ -89,7 +95,8 @@ Future<void> launchGame(
     final route = await showLaunchError<String>(
       context,
       title: 'BIOS file needed',
-      body: '${game.title} runs on the $system core, which needs $file. '
+      body:
+          '${game.title} runs on the $system core, which needs $file. '
           'ezCORE never downloads BIOS files. Add the one dumped from your '
           'own console and it is checked, then put where the core looks for '
           'it.',
@@ -106,6 +113,9 @@ Future<void> launchGame(
     }
     return;
   }
+
+  // Another device's newer save comes first, and may bring a newer snapshot.
+  if (!await savesReady(context, state, game) || !context.mounted) return;
 
   if (resume && slot == null) {
     try {

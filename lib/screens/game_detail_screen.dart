@@ -27,6 +27,7 @@ import '../widgets/snapshot_menu.dart';
 import '../widgets/snapshot_still.dart';
 import '../widgets/collections_sheet.dart';
 import '../widgets/game_match_sheet.dart';
+import '../widgets/save_folder_sheets.dart';
 import '../widgets/orbit_widgets.dart';
 import '../widgets/pad_navigator.dart' show MainControl;
 import 'cheats_screen.dart';
@@ -119,6 +120,12 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
             icon: Symbols.search,
             value: 'match',
           ),
+        if (state.sync.earlier(g.id).isNotEmpty)
+          const OrbitSheetItem(
+            label: 'Earlier saves',
+            icon: Symbols.history,
+            value: 'earlier',
+          ),
         const OrbitSheetItem(
           label: 'Change cover',
           icon: Symbols.photoCamera,
@@ -150,6 +157,9 @@ class _GameDetailScreenState extends State<GameDetailScreen> {
         await _openCheats(g);
       case 'match':
         await showGameMatch(context, state: state, game: g);
+      case 'earlier':
+        await showEarlierSaves(context, state: state, game: g);
+        if (mounted) _reload();
       case 'cover':
         await _changeCover(g);
       case 'reset-cover':

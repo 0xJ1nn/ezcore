@@ -19,6 +19,7 @@ import '../controls/stage_backdrop.dart';
 import '../emu/core_session_backend.dart';
 import '../emu/player_controller.dart';
 import '../emu/play_clock.dart';
+import '../emu/stuck_game.dart';
 import '../emu/turbo_pulse.dart';
 import '../emu/process_session_backend.dart';
 import '../models/game_entry.dart';
@@ -38,6 +39,7 @@ import '../services/runtime_loader.dart';
 import '../services/scoped_files.dart';
 import '../services/system_labels.dart';
 import '../state/app_state.dart';
+import '../state/folder_sync.dart';
 import '../state/save_sync.dart';
 import '../theme/layout.dart';
 import '../theme/symbols.dart';
@@ -440,6 +442,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Future<void> _launch() async {
+    // From now on the save files belong to the core.
+    widget.state.sync.playing = widget.gameId;
     try {
       final game = widget.state.games.firstWhere((g) => g.id == widget.gameId);
       final manifests = widget.state.registry.catalog.where(
@@ -685,7 +689,14 @@ class _PlayerScreenState extends State<PlayerScreen>
       _gamepads.forgetHeld();
       _pauseForApp();
       if (widget.state.settings['autosave'] != false) {
-        unawaited(_autoSave());
+        unawaited(
+          _autoSave().whenComplete(() {
+            // The player may go on on another device now.
+            if (state == AppLifecycleState.hidden) {
+              unawaited(widget.state.sync.run(game: widget.gameId));
+            }
+          }),
+        );
       }
     }
   }
@@ -716,8 +727,26 @@ class _PlayerScreenState extends State<PlayerScreen>
     WidgetsBinding.instance.removeObserver(this);
     player.removeListener(_refresh);
     player.onCoreShutdown = null;
-    unawaited(opening.whenComplete(player.dispose));
+    unawaited(_release(player, opening, widget.state.sync, widget.gameId));
     super.dispose();
+  }
+
+  static Future<void> _release(
+    PlayerController player,
+    Future<void> opening,
+    FolderSync sync,
+    String game,
+  ) async {
+    await opening;
+    player.dispose();
+    try {
+      await player.close();
+    } on StuckGameException {
+      return; // The core may still write to its save files.
+    } catch (_) {
+      // Reported where the game was closed.
+    }
+    sync.gameClosed(game);
   }
 
   Future<void> _screenshot() async {

@@ -24,12 +24,14 @@ import '../support/tips_sheet.dart';
 import '../services/pad_mapping.dart';
 import '../services/ui_sounds.dart';
 import '../state/app_state.dart';
+import '../state/folder_sync.dart';
 import '../state/game_lookup.dart';
 import '../state/input_mode.dart';
 import '../theme/accessibility.dart';
 import '../theme/layout.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
+import '../widgets/save_folder_sheets.dart';
 import '../widgets/tv_text.dart';
 import '../update/update_checker.dart';
 import '../update/update_service.dart';
@@ -1161,26 +1163,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         );
         add(
-          _row(
-            id: 'store.backup',
-            label: 'Save backup folder',
-            description: _backupDescription,
-            trailing: _ValuePill(
-              value: _backupPill,
-              quiet: !_state.backupFolder.needsPicker,
+          ListenableBuilder(
+            listenable: _state.sync,
+            builder: (_, _) => _row(
+              id: 'store.saveFolder',
+              label: 'Saves folder',
+              description: _saveFolderDescription,
+              trailing: _ValuePill(
+                value: _state.sync.enabled ? 'Change' : 'Choose folder',
+              ),
+              onTap: () => showSaveFolder(context, _state),
             ),
-            onTap: _state.backupFolder.needsPicker ? _chooseBackupFolder : null,
           ),
         );
-        if (_state.mirrorOnlySaveCount > 0) {
+        if (_state.sync.enabled) {
           add(
-            _row(
-              id: 'store.restore',
-              label: 'Restore from backup',
-              description:
-                  'Copy saves found only in the backup back to this device.',
-              trailing: _ValuePill(value: 'Restore'),
-              onTap: _restoreFromBackup,
+            ListenableBuilder(
+              listenable: _state.sync,
+              builder: (_, _) {
+                final conflict = _state.sync.conflicts.firstOrNull;
+                return _row(
+                  id: 'store.saveSync',
+                  label: conflict == null ? 'Sync saves now' : 'Choose a save',
+                  description: _saveSyncDescription(conflict),
+                  trailing: _ValuePill(
+                    value: _state.sync.running
+                        ? 'Syncing'
+                        : conflict == null
+                        ? 'Sync'
+                        : 'Choose',
+                  ),
+                  onTap: _state.sync.running
+                      ? null
+                      : conflict == null
+                      ? _state.sync.run
+                      : () => askWhichSave(context, _state, conflict),
+                );
+              },
             ),
           );
         }
@@ -1588,63 +1607,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (mounted) orbitToast(context, 'Core directory updated');
   }
 
-  String get _backupPill {
-    final service = _state.backupFolder;
-    if (service.needsPicker) {
-      return service.status.available ? 'Change folder' : 'Choose folder';
+  String get _saveFolderDescription {
+    if (_state.sync.folder case final folder?) {
+      return 'Battery saves and snapshots are kept in "${folder.name}".';
     }
-    if (service.status.available) return service.status.provider;
-    // Only a session that looks for a folder can report it as unavailable.
-    // With no backup source at all there was never a folder to lose, so the
-    // row keeps saying "Not set" and the description carries the reason.
-    if (!service.hasBackupSource) return 'Not set';
-    final reason = service.status.reason;
-    return reason.isNotEmpty && reason != 'Not checked yet'
-        ? 'Unavailable'
-        : 'Not set';
+    final advice = switch (Theme.of(context).platform) {
+      TargetPlatform.iOS || TargetPlatform.macOS =>
+        'Choose one in iCloud Drive to use it on all your Apple devices.',
+      TargetPlatform.android =>
+        'Choose one that an app such as Syncthing or Nextcloud keeps in sync.',
+      _ => 'Choose one that Google Drive, Dropbox, OneDrive or another program '
+          'keeps in sync.',
+    };
+    return 'Keeps battery saves and snapshots in a folder of yours, for all '
+        'your devices. $advice';
   }
 
-  String get _backupDescription {
-    final status = _state.backupFolder.status;
-    if (!status.available) {
-      return status.reason.isNotEmpty
-          ? status.reason
-          : 'No backup folder is set for saves yet.';
+  String _saveSyncDescription(SaveConflict? conflict) {
+    final sync = _state.sync;
+    if (sync.problem case final problem?) return problem;
+    if (conflict != null) {
+      final more = sync.conflicts.length - 1;
+      return '${conflict.game.title} was played on two devices'
+          '${more == 0 ? '' : ', and so were $more more'}.';
     }
-    final path = status.path.length <= 36
-        ? status.path
-        : '…${status.path.substring(status.path.length - 35)}';
-    final note = status.survivesReinstall
-        ? 'Saves are mirrored here and kept if the app is removed.'
-        : 'Saves are mirrored here, but this folder is removed when the app is '
-              'deleted.';
-    final only = _state.mirrorOnlySaveCount;
-    final found = only == 0
-        ? ''
-        : ' $only save${only == 1 ? '' : 's'} found only in the backup.';
-    return '${status.provider} · $path $note$found';
-  }
-
-  Future<void> _restoreFromBackup() async {
-    final restored = await _state.restoreFromBackup();
-    if (!mounted) return;
-    orbitToast(
-      context,
-      restored > 0
-          ? 'Restored $restored save${restored == 1 ? '' : 's'} from backup'
-          : 'No saves to restore',
-    );
-  }
-
-  Future<void> _chooseBackupFolder() async {
-    final status = await _state.chooseBackupFolder();
-    if (!mounted) return;
-    orbitToast(
-      context,
-      status == null
-          ? 'No folder chosen'
-          : 'Saves back up to ${status.provider}',
-    );
+    if (sync.waiting > 0) {
+      return sync.waiting == 1
+          ? 'Saves of one game are still on their way from another device.'
+          : 'Saves of ${sync.waiting} games are still on their way from '
+                'another device.';
+    }
+    final last = sync.lastSync;
+    return last == null
+        ? 'Happens by itself when the app opens and when you leave a game.'
+        : 'Up to date ${saveTime(last)}. Happens by itself when the app opens '
+              'and when you leave a game.';
   }
 
   Future<void> _openButtonEditor() async {

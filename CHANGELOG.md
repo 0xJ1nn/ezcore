@@ -7,6 +7,7 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- A crash while a snapshot is written no longer damages the one it replaces. [ios, android, macos, linux, windows]
 - Looking up covers finds them. It asked for the file's name in small letters, which the public collection never has. [ios, android, macos, linux, windows]
 - With two controllers, one that disconnects lets go of its own buttons and leaves the other alone. A controller that is alone when a game starts is always player one, and Select on one controller with Start on another no longer opens the pause menu. [ios, android, macos, linux, windows]
 - Games start on Android phones and on the iPhone. The Android build changed the core files after they were recorded, and the iPhone app lacked the runtime and looked for its cores outside the app, so both refused to play. [ios, android]
@@ -68,6 +69,7 @@ All notable changes to ezCORE are documented here. The format follows
 - The Mega Drive / Mega CD core is no longer offered. Its licence requires a source offer that this release does not carry, so it is listed as a hold like the Switch and 3DS cores, and nothing is built, downloaded or bundled for it. Master System, Game Gear and SG-1000 content is unaffected. [ios, android, macos, linux, windows]
 
 ### Added
+- Saves in a folder of yours. Choose one in Settings, Storage, that iCloud Drive, Dropbox, Google Drive or another program keeps in sync, and go on on another device where you stopped. When a game was played on two devices apart, ezCORE asks which save you want, and a battery save that was replaced can be brought back from the game's page for two months. This takes the place of the save backup folder. [ios, android, macos, linux, windows]
 - Titles, years, genres and covers for your games. Turn on "Look up titles and covers" in Settings, Storage: ezCORE gets the libretro project's public lists, finds your games in them on your device and downloads their covers. No file, file name or checksum is sent, everything found works offline, and nothing is requested while the setting is off. "Which game is this?" on a game's page corrects a wrong match. [ios, android, macos, linux, windows]
 - Collections: your own lists of games. Put a game in one from its options, its page or the pause menu; pick a collection beside Favorites, or by tapping the library's title on phones and tablets. Rename, reorder or delete them there too. Deleting a list never removes its games. [ios, android, macos, linux, windows]
 - Up to four controllers, each its own player. "Controllers and players", in the pause menu's Controls and in Settings, shows which one is which, lights the one you press and lets you change it. Each player can have their own buttons. ezCORE says which player a controller is when it connects during a game. [ios, android, macos, linux, windows]
