@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
-// Renders the Diamond frames to PNG for the design pixel review. Output goes
+// Renders the Support frames to PNG for the design pixel review. Output goes
 // to EZCORE_CAPTURE_DIR (set by the capture run) or a temp folder; no capture
 // artefacts are written into the app repository.
 import 'dart:io';
@@ -9,8 +9,6 @@ import 'dart:ui' show ImageByteFormat;
 import 'package:ezcore/screens/settings_screen.dart';
 import 'package:ezcore/state/app_state.dart';
 import 'package:ezcore/support/entitlement.dart';
-import 'package:ezcore/support/plans_sheet.dart';
-import 'package:ezcore/support/purchase_store.dart';
 import 'package:ezcore/support/thanks_overlay.dart';
 import 'package:ezcore/support/tips_sheet.dart';
 import 'package:ezcore/theme/tokens.dart';
@@ -24,7 +22,7 @@ import 'support_fake_store.dart';
 void main() {
   final out = Directory(
     Platform.environment['EZCORE_CAPTURE_DIR'] ??
-        '${Directory.systemTemp.path}/ezcore-diamond-captures',
+        '${Directory.systemTemp.path}/ezcore-support-captures',
   );
 
   setUpAll(() async => loadBundledFonts());
@@ -35,14 +33,14 @@ void main() {
     required Size size,
     required Widget Function(Entitlement entitlement) build,
     Map<String, dynamic>? storage,
-    bool trialEligible = false,
+    bool store = true,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
     final entitlement = Entitlement(
-      store: FakePurchaseStore(trialEligible: trialEligible),
+      store: FakePurchaseStore(available: store),
       storage: InMemorySupportStorage(storage),
     );
     addTearDown(entitlement.dispose);
@@ -89,7 +87,7 @@ void main() {
   Widget settings(Entitlement entitlement) => SettingsScreen(
         state: AppState.ephemeral(),
         entitlement: entitlement,
-        initialTab: 'Diamond',
+        initialTab: 'Support',
       );
 
   Widget over(
@@ -107,11 +105,8 @@ void main() {
 
   const desktop = Size(1440, 900);
   const phone = Size(390, 844);
-  final memberStorage = <String, dynamic>{
-    'diamond.member': true,
-    'diamond.plan': diamondYearlyId,
-    'diamond.renew':
-        DateTime(2027, 11, 18).millisecondsSinceEpoch,
+  final supporterStorage = <String, dynamic>{
+    'supporter': true,
     'tip.tally': {'tip.coffee': 3, 'tip.pizza': 1},
   };
   final thanksStorage = <String, dynamic>{
@@ -122,25 +117,19 @@ void main() {
     ('desktop', desktop),
     ('phone', phone),
   ]) {
-    testWidgets('$device Diamond captures', (tester) async {
+    testWidgets('$device Support captures', (tester) async {
       await capture(
         tester,
-        name: '${device}_1_not_member',
+        name: '${device}_1_store',
         size: size,
         build: settings,
       );
       await capture(
         tester,
-        name: '${device}_2_plans',
+        name: '${device}_2_no_store',
         size: size,
-        trialEligible: true,
-        build: (e) => over(
-          e,
-          PlansSheet(
-            products: e.products,
-            trialEligible: e.trialEligible,
-          ),
-        ),
+        store: false,
+        build: settings,
       );
       await capture(
         tester,
@@ -169,9 +158,9 @@ void main() {
       );
       await capture(
         tester,
-        name: '${device}_5_member',
+        name: '${device}_5_supporter',
         size: size,
-        storage: memberStorage,
+        storage: supporterStorage,
         build: settings,
       );
     });

@@ -1,8 +1,8 @@
 # Terms of use
 
-**Last updated: 18 November 2026**
+**Last updated: 24 December 2026**
 
-These terms cover the ezCORE app and the optional Diamond membership. By using
+These terms cover the ezCORE app and the optional purchases in it. By using
 ezCORE you agree to them. If you do not agree, do not use the app.
 
 ## Using ezCORE
@@ -17,48 +17,29 @@ The app is licensed under GPL-3.0-only with the Core Module Exception. See
 provided without warranty, to the extent the law allows; the licence is the
 authoritative statement of your rights and the author's obligations.
 
-## ezCORE Diamond
+## The Supporter purchase
 
-Diamond is an optional subscription in the App Store and Google Play builds.
-It supports the project and unlocks nothing. Every feature, every core and
-every platform are free for everyone, always, whether or not a person
-subscribes. A member gets:
+The App Store and Google Play builds offer one optional purchase, ezCORE
+Supporter. You pay once; nothing renews. It supports the project and unlocks
+nothing: every feature and every core is free for everyone, on every platform,
+whether or not a person pays. A supporter gets a badge in the app.
 
-- the Diamond badge and accent in the app;
-- the option to have their name included in the credits.
+Payment is handled by Apple or Google, who show the price for your region
+before you confirm. To get the badge back on another device with the same store
+account, use "Restore purchase" in Settings › Support.
 
-Membership changes nothing about the software. New features and cores reach
-everyone at the same time.
-
-### Subscription, renewal and cancellation
-
-Diamond is offered as a weekly, monthly or yearly subscription. Payment is
-handled by Apple or Google. The subscription renews automatically at the end
-of each period unless you cancel it before the renewal date.
-
-- **App Store:** open Settings, tap your name, open Subscriptions, choose
-  ezCORE and select Cancel Subscription.
-- **Google Play:** open the Play Store, tap your profile icon, open Payments
-  and subscriptions, then Subscriptions, choose ezCORE Diamond and select
-  Cancel subscription.
-
-Cancelling stops future renewals; it does not end a period you have already
-paid for. The price and renewal date for your region are shown by the store
-before you confirm a purchase.
-
-If a free trial is offered, its length and conditions are shown by the store
-before you start it. When the trial ends the subscription begins and renews as
-described above unless you cancel before the trial is over.
-
-Refunds for a subscription are handled by the store under its own refund
-policy. Contact Apple or Google, not the project, for a refund request.
+The Supporter purchase replaced the Diamond subscription on 24 December 2026.
 
 ## Tips
 
-Tips are one-time purchases — coffee, pizza, a gamepad, a console, an arcade
-cabinet or a development kit. They unlock nothing and are voluntary. Outside
-the stores, support goes through GitHub Sponsors. Tips are not refundable
-except where the store's own policy requires a refund.
+The same builds offer tips: a coffee, a pizza, a gamepad, a console, an arcade
+cabinet or a development kit. Each is a voluntary one-time purchase. A tip
+gives nothing back and is not restored on another device.
+
+Refunds for the Supporter purchase and for tips are handled by the store under
+its own policy. Contact Apple or Google, not the project, to ask for one.
+
+Builds from outside the stores sell nothing in the app.
 
 ## Acceptable use
 

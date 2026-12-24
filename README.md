@@ -162,9 +162,9 @@ ezCORE is free and open source, with no ads and no data collection. It is built 
 
 A star helps too: it is how other players find the project. Sponsorship never gates the app: every feature and every core is free for everyone, on every platform.
 
-## Diamond and tips
+## Supporting ezCORE
 
-App Store and Google Play builds offer an optional **Diamond** membership. It supports the project and unlocks nothing — it adds a badge and accent in the app and the option to be named in the credits, and every feature and core stays free for everyone whether or not a person subscribes. **Tips** are voluntary one-time purchases that also unlock nothing. Outside the stores, support goes through GitHub Sponsors. Renewal, cancellation and refunds are in [`docs/TERMS.md`](docs/TERMS.md).
+ezCORE is free. The App Store and Google Play builds offer one optional **Supporter** purchase, paid once, which adds a badge, and **tips**, which give nothing back. Neither unlocks a feature or a core. Every other build links to [GitHub Sponsors](https://github.com/sponsors/0xJ1nn) instead. The details are in [`docs/TERMS.md`](docs/TERMS.md).
 
 ## Privacy and terms
 

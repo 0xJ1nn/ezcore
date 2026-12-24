@@ -1,20 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
 import 'dart:async';
-import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 
-/// Stable product identifiers. These match the App Store and Play product IDs.
-const String diamondWeeklyId = 'diamond.weekly';
-const String diamondMonthlyId = 'diamond.monthly';
-const String diamondYearlyId = 'diamond.yearly';
-
-const List<String> diamondPlanIds = <String>[
-  diamondWeeklyId,
-  diamondMonthlyId,
-  diamondYearlyId,
-];
+/// The one Supporter purchase. The product IDs here are the ones to create in
+/// App Store Connect and the Play Console.
+const String supporterId = 'supporter';
 
 const List<String> tipIds = <String>[
   'tip.coffee',
@@ -25,38 +18,39 @@ const List<String> tipIds = <String>[
   'tip.devkit',
 ];
 
-const Set<String> allPurchaseIds = <String>{...diamondPlanIds, ...tipIds};
+const Set<String> allPurchaseIds = <String>{supporterId, ...tipIds};
 
-bool isDiamondPlanId(String id) => diamondPlanIds.contains(id);
 bool isTipId(String id) => tipIds.contains(id);
 
-/// A product as the store describes it. Titles, prices and period text are the
-/// store's localised strings; the app never hard-codes a price.
+/// How this build reached the player: `store` or `direct`.
+const String _build = String.fromEnvironment('EZCORE_BUILD');
+
+/// Whether this build sells through a store. A store build shows no way to pay
+/// outside it, so a phone build is one unless the release script says
+/// otherwise; iOS always is.
+bool isStoreBuild(TargetPlatform platform, {String build = _build}) =>
+    switch (platform) {
+      TargetPlatform.iOS => true,
+      TargetPlatform.android => build != 'direct',
+      TargetPlatform.macOS => build == 'store',
+      _ => false,
+    };
+
+/// A product as the store describes it. The title and price are the store's
+/// own words; the app never names a price.
 class StoreProduct {
   const StoreProduct({
     required this.id,
     required this.title,
     required this.price,
-    this.description = '',
-    this.period = '',
-    this.trialAvailable = false,
   });
 
   final String id;
   final String title;
   final String price;
-
-  /// Store-provided description, used as the billed-period line when the
-  /// platform does not expose a separate subscription-period string.
-  final String description;
-  final String period;
-  final bool trialAvailable;
-
-  bool get isPlan => isDiamondPlanId(id);
-  bool get isTip => isTipId(id);
 }
 
-enum PurchaseState { pending, success, failed, cancelled }
+enum PurchaseState { pending, success, restored, failed, cancelled }
 
 /// A purchase event delivered by the store.
 class PurchaseUpdate {
@@ -69,23 +63,23 @@ class PurchaseUpdate {
   final String productId;
   final PurchaseState state;
   final String? message;
-
-  bool get isTip => isTipId(productId);
-  bool get isPlan => isDiamondPlanId(productId);
 }
 
 /// The seam every screen uses. Tests inject a fake; production uses
 /// [InAppPurchaseStore]. On platforms with no store, [isAvailable] is false and
-/// the UI falls back to the Sponsors card.
+/// the UI
+/// shows the Sponsors card.
 abstract class PurchaseStore {
   bool get isAvailable;
   Stream<PurchaseUpdate> get updates;
   Future<void> start();
   Future<List<StoreProduct>> loadProducts();
   Future<void> buy(String productId);
+
+  /// Whether [restore] can run at start without asking the player anything.
+  bool get restoresQuietly => false;
   Future<void> restore();
   Future<void> finalize(String productId);
-  Future<bool> trialEligible(String productId) async => false;
   void dispose();
 }
 
@@ -101,8 +95,7 @@ class InAppPurchaseStore implements PurchaseStore {
   bool _ready = false;
 
   @override
-  bool get isAvailable =>
-      Platform.isIOS || Platform.isAndroid || Platform.isMacOS;
+  bool get isAvailable => isStoreBuild(defaultTargetPlatform);
 
   @override
   Stream<PurchaseUpdate> get updates => _updates.stream;
@@ -146,8 +139,6 @@ class InAppPurchaseStore implements PurchaseStore {
         id: d.id,
         title: d.title,
         price: d.price,
-        description: d.description,
-        period: d.description,
       );
 
   void _onPurchases(List<PurchaseDetails> purchases) {
@@ -157,8 +148,9 @@ class InAppPurchaseStore implements PurchaseStore {
         case PurchaseStatus.pending:
           _emit(purchase, PurchaseState.pending);
         case PurchaseStatus.purchased:
-        case PurchaseStatus.restored:
           _emit(purchase, PurchaseState.success);
+        case PurchaseStatus.restored:
+          _emit(purchase, PurchaseState.restored);
         case PurchaseStatus.error:
           _emit(
             purchase,
@@ -190,7 +182,12 @@ class InAppPurchaseStore implements PurchaseStore {
   @override
   Future<void> buy(String productId) async {
     final details = _details[productId];
-    if (details == null || !_ready) return;
+    if (details == null || !_ready) {
+      _updates.add(
+        PurchaseUpdate(productId: productId, state: PurchaseState.failed),
+      );
+      return;
+    }
     final param = PurchaseParam(productDetails: details);
     if (isTipId(productId)) {
       // The store consumes the tip once the transaction finishes; the tally
@@ -201,8 +198,14 @@ class InAppPurchaseStore implements PurchaseStore {
     }
   }
 
+  /// Google Play answers from its own cache; Apple may ask for a password.
   @override
-  Future<void> restore() => _iap.restorePurchases();
+  bool get restoresQuietly => defaultTargetPlatform == TargetPlatform.android;
+
+  @override
+  Future<void> restore() async {
+    if (_ready) await _iap.restorePurchases();
+  }
 
   @override
   Future<void> finalize(String productId) async {
@@ -210,10 +213,6 @@ class InAppPurchaseStore implements PurchaseStore {
     if (purchase != null) await _iap.completePurchase(purchase);
   }
 
-  /// The store plugin does not expose introductory-offer eligibility on every
-  /// platform, so trial wording is only shown when a store confirms it.
-  @override
-  Future<bool> trialEligible(String productId) async => false;
 
   @override
   void dispose() {

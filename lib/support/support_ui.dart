@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
-import 'diamond_tokens.dart';
+import 'support_tokens.dart';
 
 /// The bottom hint bar from the design: key cap + verb pairs.
 class SupportHintBar extends StatelessWidget {
@@ -84,7 +84,7 @@ class SupportButton extends StatelessWidget {
     final pri = style == 'pri';
     final decoration = BoxDecoration(
       color: dia || pri ? null : Colors.transparent,
-      gradient: dia ? DiamondTokens.buttonGradient : null,
+      gradient: dia ? SupportTokens.buttonGradient : null,
       borderRadius: BorderRadius.circular(14),
       border: dia || pri
           ? null
@@ -150,7 +150,7 @@ class SupportButton extends StatelessWidget {
 }
 
 /// Wraps sheet content with the design's scrim and the bottom-rise transition.
-/// Content widgets ([PlansSheet], [TipsSheet]) are plain widgets so captures
+/// Content widgets ([TipsSheet]) are plain widgets so captures
 /// can render them without a dialog route.
 Future<T?> showSupportSheet<T>(
   BuildContext context, {
@@ -226,7 +226,7 @@ class SupportSheetFrame extends StatelessWidget {
           ? const EdgeInsets.fromLTRB(20, 12, 20, 34)
           : padding,
       decoration: BoxDecoration(
-        color: DiamondTokens.sheet,
+        color: SupportTokens.sheet,
         borderRadius: BorderRadius.vertical(
           top: Radius.circular(phone ? 28 : 24),
         ),
@@ -289,7 +289,7 @@ class SupportToasts {
     Symbols.error,
   );
   static const restored = (
-    'Diamond restored on this device.',
+    'Your Supporter purchase is back on this device.',
     Symbols.checkCircle,
   );
   static const nothing = (

@@ -7,15 +7,15 @@ import 'package:flutter/services.dart';
 
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
-import 'diamond_tokens.dart';
+import 'support_tokens.dart';
 import 'support_ui.dart';
 import 'tips_sheet.dart';
 
-String _titleFor(String productId) {
-  for (final (id, name, _) in tipItems) {
-    if (id == productId) return name;
+(String, IconData) _tip(String productId) {
+  for (final (id, name, icon) in tipItems) {
+    if (id == productId) return (name, icon);
   }
-  return 'tip';
+  return ('tip', Symbols.favorite);
 }
 
 /// "3 coffees and 2 pizzas", from the device-only tip tally.
@@ -91,7 +91,7 @@ class _ThanksOverlayState extends State<ThanksOverlay>
   Widget build(BuildContext context) {
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final curved = CurvedAnimation(parent: _controller, curve: Tokens.ease);
-    final name = _titleFor(widget.productId).toLowerCase();
+    final (name, icon) = _tip(widget.productId);
     return Material(
       type: MaterialType.transparency,
       child: Stack(
@@ -100,8 +100,9 @@ class _ThanksOverlayState extends State<ThanksOverlay>
             child: ColoredBox(color: Color(0xD603060C)),
           ),
           Center(
-            child: SizedBox(
+            child: Container(
               width: 560,
+              padding: const EdgeInsets.symmetric(horizontal: 20),
               child: CallbackShortcuts(
                 bindings: {
                   const SingleActivator(LogicalKeyboardKey.enter): _done,
@@ -140,15 +141,15 @@ class _ThanksOverlayState extends State<ThanksOverlay>
                           ],
                         ),
                         child: Icon(
-                          Symbols.localPizza,
+                          icon,
                           size: 84,
-                          color: DiamondTokens.fg,
+                          color: SupportTokens.fg,
                         ),
                       ),
                     ),
                     const SizedBox(height: 28),
                     Text(
-                      'Thanks for the $name.',
+                      'Thanks for the ${name.toLowerCase()}.',
                       textAlign: TextAlign.center,
                       style: Tokens.display(
                         size: 40,
