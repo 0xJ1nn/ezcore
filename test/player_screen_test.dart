@@ -1775,6 +1775,32 @@ void main() {
     });
   });
 
+  testWidgets('the Load row takes the newest save, not an older autosave', (
+    tester,
+  ) async {
+    final saves = _FixedSaves({
+      'lanterns': [
+        SaveSlot(id: 'auto', modified: DateTime(2026, 1, 1, 12), size: 4),
+        SaveSlot(id: 'slot0', modified: DateTime(2026, 1, 1, 13), size: 4),
+      ],
+    });
+    saves.seed('lanterns', 'auto', Uint8List.fromList([1, 1, 1, 1]));
+    saves.seed('lanterns', 'slot0', Uint8List.fromList([2, 2, 2, 2]));
+    final backend = _SaveBackend();
+    final state = _state(saves: saves);
+    await _pumpPlayer(
+      tester,
+      state: state,
+      backend: backend,
+      previewPlayer: _previewPlayer(backend),
+    );
+    await _openPause(tester);
+    await tester.tap(find.byKey(const ValueKey('pause-row-load')));
+    await _waitUntil(tester, () => backend.restored != null);
+    expect(backend.restored, Uint8List.fromList([2, 2, 2, 2]));
+    await _dispose(tester, state);
+  });
+
   testWidgets('loading a snapshot offers Undo load, which returns to before', (
     tester,
   ) async {

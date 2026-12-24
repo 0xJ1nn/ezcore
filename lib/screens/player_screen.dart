@@ -2440,9 +2440,13 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
+  /// The save the player made last. The strip lists the autosave first however
+  /// old it is, so its order does not answer this.
   String _loadSlotId() {
     if (_slots.isEmpty) return 'slot0';
-    return _slots.first.id;
+    return _slots
+        .reduce((a, b) => b.modified.isAfter(a.modified) ? b : a)
+        .id;
   }
 
   Future<void> _loadSlot(SaveSlot slot) async {
