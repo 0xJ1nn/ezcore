@@ -12,6 +12,24 @@ final class PcmAudioSink {
   private var queued = 0
   private var generation = 0
 
+  /// Plugging or unplugging headphones stops the engine, and so does a call or
+  /// an alarm on iPhone. Nothing starts it again by itself.
+  init() {
+    let center = NotificationCenter.default
+    center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil,
+                       queue: .main) { [weak self] _ in self?.restart() }
+    center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil,
+                       queue: .main) { [weak self] note in
+      let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+      if raw == AVAudioSession.InterruptionType.ended.rawValue { self?.restart() }
+    }
+  }
+
+  private func restart() {
+    guard let engine = engine, !engine.isRunning, let format = format else { return }
+    try? start(rate: format.sampleRate)
+  }
+
   func start(rate: Double) throws {
     stop()
     guard rate.isFinite, rate >= 8000, rate <= 192000,
