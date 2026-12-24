@@ -2,10 +2,8 @@
 
 import 'package:flutter/material.dart';
 
-/// Diamond tokens, ported verbatim from `design/diamond` (support.html and
-/// badge.html). Kept separate from the Orbit [Tokens] so the paid tier's
-/// palette stays traceable to the design source.
-abstract final class DiamondTokens {
+/// The Support screens' own palette, kept apart from the Orbit [Tokens].
+abstract final class SupportTokens {
   // Palette.
   static const fg = Color(0xFFCFE4FF); // --diamond-fg
   static const bd = Color(0x73A8CEFF); // --diamond-bd rgba(168,206,255,.45)
@@ -28,7 +26,7 @@ abstract final class DiamondTokens {
     BoxShadow(color: Color(0x594DA3FF), blurRadius: 12),
   ];
 
-  /// The primary Diamond button: 135deg #3D8BFF → #0A5CE0.
+  /// The primary Support button: 135deg #3D8BFF → #0A5CE0.
   static const buttonGradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
@@ -55,12 +53,4 @@ abstract final class DiamondTokens {
   static const String gem64 = 'assets/diamond/gem-64.png';
 
   static const String sponsorsUrl = 'https://github.com/sponsors/0xJ1nn';
-  static const String termsUrl =
-      'https://github.com/0xJ1nn/ezcore/blob/main/docs/TERMS.md';
-  static const String privacyUrl =
-      'https://github.com/0xJ1nn/ezcore/blob/main/docs/PRIVACY.md';
-  static const String iosSubscriptionsUrl =
-      'https://apps.apple.com/account/subscriptions';
-  static const String androidSubscriptionsUrl =
-      'https://play.google.com/store/account/subscriptions';
 }

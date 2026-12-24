@@ -9,15 +9,15 @@ import 'package:flutter/material.dart';
 import '../brand/brand_mark.dart';
 import '../emu/pcm_output.dart';
 import 'bios_screen.dart';
+import 'document_screen.dart';
 import '../services/player_window.dart';
 import '../services/art_backfill.dart';
 import '../services/game_art.dart';
 import '../services/gamepad.dart';
 import '../services/haptics.dart';
-import '../support/diamond_section.dart';
+import '../support/support_section.dart';
 import '../support/entitlement.dart';
-import '../support/open_url.dart';
-import '../support/plans_sheet.dart';
+import '../support/purchase_store.dart';
 import '../support/support_ui.dart';
 import '../support/thanks_overlay.dart';
 import '../support/tips_sheet.dart';
@@ -36,6 +36,7 @@ import '../version.dart';
 import '../widgets/collection_view.dart' show libraryViewKey;
 import '../widgets/orbit_widgets.dart';
 import '../widgets/orbit_toast.dart';
+import '../widgets/supporter_badge.dart';
 
 /// Settings — the six local-preference sections from the studio plate.
 ///
@@ -70,7 +71,7 @@ const _tabs = <_SettingsTabData>[
   _SettingsTabData('Controls', Symbols.sportsEsports),
   _SettingsTabData('Audio', Symbols.volumeUp),
   _SettingsTabData('Storage', Symbols.folder),
-  _SettingsTabData('Diamond', Symbols.diamond),
+  _SettingsTabData('Support', Symbols.favorite),
   _SettingsTabData('About', Symbols.info),
 ];
 
@@ -248,11 +249,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           productId: event.productId ?? 'tip.coffee',
           tally: _entitlement.tipTally,
         );
-      case SupportEventKind.diamond:
+      case SupportEventKind.supporter:
         showOrbitToast(
           context,
-          message: 'Diamond is active on this device.',
-          icon: Symbols.diamond,
+          message: 'Thank you. You are a supporter now.',
+          icon: Symbols.favorite,
           iconColor: Tokens.iconBlue,
         );
     }
@@ -333,7 +334,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     'Controls' => 'ctl.a',
     'Audio' => 'audio.sounds',
     'Storage' => 'store.games',
-    'Diamond' => 'diamond.hero',
+    'Support' => 'support.hero',
     _ => 'about.version',
   };
 
@@ -1156,12 +1157,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         );
         break;
-      case 'Diamond':
-        return DiamondSection(
+      case 'Support':
+        return SupportSection(
           entitlement: _entitlement,
-          onSeePlans: () => showPlansSheet(context, entitlement: _entitlement),
+          onSupport: () => _entitlement.buy(supporterId),
           onRestore: () => _entitlement.restore(),
-          onManage: () => openSupportUrl(manageSubscriptionsUrl()),
           onTips: () => showTipsSheet(context, entitlement: _entitlement),
         );
       default:
@@ -1173,6 +1173,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
             trailing: _ValuePill(value: appVersion),
           ),
         );
+        if (_entitlement.isSupporter) {
+          add(
+            _row(
+              id: 'about.supporter',
+              label: 'Supported by you',
+              description: 'Thank you for keeping ezCORE free for everyone.',
+              trailing: const SupporterBadge(),
+            ),
+          );
+        }
         add(
           _row(
             id: 'about.license',
@@ -1194,7 +1204,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             id: 'about.dmca',
             label: 'DMCA',
             description: 'How rights holders reach the project.',
-            trailing: _ValuePill(value: 'See DMCA.md', quiet: true),
+            trailing: _ValuePill(value: 'Read'),
+            onTap: () => openDocument(context, 'DMCA', 'DMCA.md'),
           ),
         );
         add(
@@ -1204,7 +1215,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
             description:
                 'Your library, saves and settings stay on this device. '
                 'Download builds make one update request a day.',
-            trailing: _ValuePill(value: 'On device', quiet: true),
+            trailing: _ValuePill(value: 'Read'),
+            onTap: () => openDocument(context, 'Privacy', 'docs/PRIVACY.md'),
+          ),
+        );
+        add(
+          _row(
+            id: 'about.terms',
+            label: 'Terms of use',
+            description: 'For the app, the Supporter purchase and tips.',
+            trailing: _ValuePill(value: 'Read'),
+            onTap: () => openDocument(context, 'Terms of use', 'docs/TERMS.md'),
           ),
         );
         if (_updates.supported) {

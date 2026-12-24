@@ -1,10 +1,10 @@
 # Privacy
 
-**Last updated: 18 November 2026**
+**Last updated: 24 December 2026**
 
 ezCORE runs on your device. There is no account, no server and no data
 collection. This page describes the small amount of information the app keeps
-locally and the two cases where a request leaves the device.
+locally and the cases where a request leaves the device.
 
 ## What is stored on your device
 
@@ -17,8 +17,8 @@ Nothing is uploaded.
   belong to.
 - **Settings** — appearance, controls, audio and the other local preferences
   described in Settings.
-- **Tip tally** — a local count of the tips you have sent, shown so you can see
-  your own support history. It is only a number on this device.
+- **Support** — whether you made the Supporter purchase, and a count of the
+  tips you have sent, so the app can thank you. Both stay on this device.
 
 You can remove any of this by clearing the app's data or deleting its folder.
 
@@ -26,8 +26,8 @@ You can remove any of this by clearing the app's data or deleting its folder.
 
 Ordinarily, nothing. There are three exceptions:
 
-- **Store purchases.** In the App Store and Google Play builds, a Diamond
-  subscription or a tip is checked by Apple or Google on the device. ezCORE
+- **Store purchases.** In the App Store and Google Play builds, the
+  Supporter purchase or a tip is checked by Apple or Google on the device. ezCORE
   only reads the result of that check to know what you have bought. The store
   handles the payment and your purchase details; ezCORE never receives them.
 - **Update check on desktop download builds.** The Windows, Linux and macOS
