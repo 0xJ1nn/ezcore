@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../theme/tokens.dart';
+import 'disc_path.dart';
 
 /// The studio-plate backdrop: a planet limb low on the right, a drifting
 /// nebula wash and twinkling stars — exactly the reference plate's scene.
@@ -261,9 +262,8 @@ class SpaceScenePainter extends CustomPainter {
 
     // Keep the shader in viewport coordinates. A shader based on the
     // off-screen disc rectangle is liable to be mis-clipped by Impeller.
-    canvas.drawCircle(
-      c,
-      r,
+    canvas.drawPath(
+      discPath(c, r),
       Paint()
         ..shader = LinearGradient(
           begin: Alignment.topCenter,

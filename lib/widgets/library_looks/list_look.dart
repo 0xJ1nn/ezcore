@@ -121,79 +121,87 @@ class _ListRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final selected = actions.selected(game);
     final badge = lookBadge(game, actions.state);
-    return actions.focusable(game, LookTile(
-      onTap: () => actions.onTap(game),
-      radius: 12,
-      lift: 1,
-      semanticLabel: game.title,
-      semanticHint: selected ? 'Resume' : 'Show details',
-      child: Container(
-        height: LookTheme.listRowHeight,
-        decoration: BoxDecoration(
-          color: selected ? const Color(0x1ADDE6F4) : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-          border: selected ? Border.all(color: const Color(0x99007BFF)) : null,
-          boxShadow: selected
-              ? null
-              : const [
-                  BoxShadow(color: Color(0x10DDE6F4), offset: Offset(0, 1)),
-                ],
-        ),
-        child: _RowLayout(
-          child: [
-            Center(
-              child: LibraryCover(
-                gameId: game.id,
-                title: libraryCoverTitle(game.title, coverWidth: 38),
-                systemId: game.system,
-                width: LookTheme.listThumb.width,
-                height: LookTheme.listThumb.height,
-                radius: 4,
-                contentPresent: contentPresentFor(
-                  game,
-                  actions.state.romFolders,
+    return actions.focusable(
+      game,
+      LookTile(
+        onTap: () => actions.onTap(game),
+        radius: 12,
+        lift: 1,
+        semanticLabel: game.title,
+        semanticHint: selected ? 'Resume' : 'Show details',
+        child: Container(
+          height: LookTheme.listRowHeight,
+          decoration: BoxDecoration(
+            color: selected ? const Color(0x1ADDE6F4) : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+            border: selected
+                ? Border.all(color: const Color(0x99007BFF))
+                : null,
+            boxShadow: selected
+                ? null
+                : const [
+                    BoxShadow(color: Color(0x10DDE6F4), offset: Offset(0, 1)),
+                  ],
+          ),
+          child: _RowLayout(
+            child: [
+              Center(
+                child: LibraryCover(
+                  gameId: game.id,
+                  title: libraryCoverTitle(game.title, coverWidth: 38),
+                  systemId: game.system,
+                  width: LookTheme.listThumb.width,
+                  height: LookTheme.listThumb.height,
+                  radius: 4,
+                  contentPresent: contentPresentFor(
+                    game,
+                    actions.state.romFolders,
+                  ),
                 ),
               ),
-            ),
-            // The title cell is flexible, so the marks after it must be
-            // bounded too: at a large text size the badge alone is wider
-            // than the cell.
-            Row(
-              children: [
-                Flexible(
-                  child: Text(
-                    game.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Tokens.body(
-                      size: 16,
-                      weight: FontWeight.w700,
-                      color: selected ? Tokens.text : Tokens.muted,
-                      height: 1,
+              // The title cell is flexible, so the marks after it must be
+              // bounded too: at a large text size the badge alone is wider
+              // than the cell.
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      game.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Tokens.body(
+                        size: 16,
+                        weight: FontWeight.w700,
+                        color: selected ? Tokens.text : Tokens.muted,
+                        height: 1,
+                      ),
                     ),
                   ),
-                ),
-                if (game.favorite) ...[
-                  const SizedBox(width: 10),
-                  favoriteGlyph(),
+                  if (game.favorite) ...[
+                    const SizedBox(width: 10),
+                    favoriteGlyph(),
+                  ],
+                  if (badge != null) ...[
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: LookBadge(
+                        text: badge,
+                        color: lookBadgeColor(badge),
+                      ),
+                    ),
+                  ],
                 ],
-                if (badge != null) ...[
-                  const SizedBox(width: 10),
-                  Flexible(
-                    child: LookBadge(text: badge, color: lookBadgeColor(badge)),
-                  ),
-                ],
-              ],
-            ),
-            _Fact(systemLabel(game.system)),
-            _Fact(listLastPlayedLabel(game.lastPlayedMs)),
-            _Fact(playedLabel(actions.state, game.id)),
-            _Fact(snapshotsLabel(game)),
-            _Fact(sizeLabel(game)),
-          ],
+              ),
+              _Fact(systemLabel(game.system)),
+              _Fact(listLastPlayedLabel(game.lastPlayedMs)),
+              _Fact(playedLabel(actions.state, game.id)),
+              _Fact(snapshotsLabel(game)),
+              _Fact(sizeLabel(game)),
+            ],
+          ),
         ),
       ),
-    ),);
+    );
   }
 }
 
@@ -225,84 +233,87 @@ class _PhoneList extends StatelessWidget {
       itemBuilder: (context, i) {
         final game = actions.games[i];
         final selected = actions.selected(game);
-        return actions.focusable(game, LookTile(
-          onTap: () => actions.onTap(game),
-          radius: 10,
-          lift: 1,
-          semanticLabel: game.title,
-          semanticHint: selected ? 'Resume' : 'Show details',
-          child: Container(
-            height: 64,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            decoration: BoxDecoration(
-              color: selected ? const Color(0x14007BFF) : Colors.transparent,
-              borderRadius: BorderRadius.circular(10),
-              border: selected
-                  ? Border.all(color: const Color(0x80007BFF))
-                  : null,
-            ),
-            child: Row(
-              children: [
-                LibraryCover(
-                  gameId: game.id,
-                  title: libraryCoverTitle(game.title, coverWidth: 38),
-                  systemId: game.system,
-                  width: 36,
-                  height: 48,
-                  radius: 4,
-                  contentPresent: contentPresentFor(
-                    game,
-                    actions.state.romFolders,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        game.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Tokens.body(
-                          size: 15,
-                          weight: FontWeight.w700,
-                          color: selected ? Tokens.text : Tokens.muted,
-                          height: 1,
-                        ),
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        systemLabel(game.system),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Tokens.body(
-                          size: 12,
-                          color: Tokens.muted,
-                          height: 1,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                // The playtime is the least important fact in a thumb-width
-                // row: it goes away rather than cutting the title.
-                if (MediaQuery.sizeOf(context).width >= 340)
-                  Text(
-                    playedLabel(actions.state, game.id),
-                    maxLines: 1,
-                    style: Tokens.body(
-                      size: 12,
-                      color: Tokens.muted,
-                      height: 1,
+        return actions.focusable(
+          game,
+          LookTile(
+            onTap: () => actions.onTap(game),
+            radius: 10,
+            lift: 1,
+            semanticLabel: game.title,
+            semanticHint: selected ? 'Resume' : 'Show details',
+            child: Container(
+              height: 64,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              decoration: BoxDecoration(
+                color: selected ? const Color(0x14007BFF) : Colors.transparent,
+                borderRadius: BorderRadius.circular(10),
+                border: selected
+                    ? Border.all(color: const Color(0x80007BFF))
+                    : null,
+              ),
+              child: Row(
+                children: [
+                  LibraryCover(
+                    gameId: game.id,
+                    title: libraryCoverTitle(game.title, coverWidth: 38),
+                    systemId: game.system,
+                    width: 36,
+                    height: 48,
+                    radius: 4,
+                    contentPresent: contentPresentFor(
+                      game,
+                      actions.state.romFolders,
                     ),
                   ),
-              ],
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          game.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Tokens.body(
+                            size: 15,
+                            weight: FontWeight.w700,
+                            color: selected ? Tokens.text : Tokens.muted,
+                            height: 1,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          systemLabel(game.system),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Tokens.body(
+                            size: 12,
+                            color: Tokens.muted,
+                            height: 1,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  // The playtime is the least important fact in a thumb-width
+                  // row: it goes away rather than cutting the title.
+                  if (MediaQuery.sizeOf(context).width >= 340)
+                    Text(
+                      playedLabel(actions.state, game.id),
+                      maxLines: 1,
+                      style: Tokens.body(
+                        size: 12,
+                        color: Tokens.muted,
+                        height: 1,
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
-        ),);
+        );
       },
     );
   }

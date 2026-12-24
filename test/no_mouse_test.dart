@@ -33,9 +33,27 @@ void main() {
   });
 
   const games = [
-    GameEntry(id: 'a', title: 'Amber Road', filePath: '/a.gb', extension: '.gb', system: 'gb'),
-    GameEntry(id: 'b', title: 'Blue Harbor', filePath: '/b.gb', extension: '.gb', system: 'gb'),
-    GameEntry(id: 'c', title: 'Copper Sky', filePath: '/c.nes', extension: '.nes', system: 'nes'),
+    GameEntry(
+      id: 'a',
+      title: 'Amber Road',
+      filePath: '/a.gb',
+      extension: '.gb',
+      system: 'gb',
+    ),
+    GameEntry(
+      id: 'b',
+      title: 'Blue Harbor',
+      filePath: '/b.gb',
+      extension: '.gb',
+      system: 'gb',
+    ),
+    GameEntry(
+      id: 'c',
+      title: 'Copper Sky',
+      filePath: '/c.nes',
+      extension: '.nes',
+      system: 'nes',
+    ),
   ];
 
   Future<void> pump(
@@ -48,8 +66,7 @@ void main() {
     t.view.physicalSize = size;
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
-    final state = AppState.ephemeral()
-      ..games = games;
+    final state = AppState.ephemeral()..games = games;
     await state.setSetting(libraryViewKey, look);
     await t.pumpWidget(
       MaterialApp(
@@ -60,8 +77,8 @@ void main() {
           child: child!,
         ),
         home: Scaffold(
-          body: page?.call(state) ??
-              HomeScreen(state: state, onOpenCores: () {}),
+          body:
+              page?.call(state) ?? HomeScreen(state: state, onOpenCores: () {}),
         ),
       ),
     );
@@ -171,13 +188,15 @@ void main() {
       page: (_) => Focus(focusNode: hidden, child: const SizedBox.expand()),
     );
     owner.attachBar([hidden], edge: OrbitFocusEdge.top);
-    t.state<NavigatorState>(find.byType(Navigator)).push(
-      MaterialPageRoute<void>(
-        builder: (_) => Scaffold(
-          body: TextButton(onPressed: () {}, child: const Text('Only one')),
-        ),
-      ),
-    );
+    t
+        .state<NavigatorState>(find.byType(Navigator))
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => Scaffold(
+              body: TextButton(onPressed: () {}, child: const Text('Only one')),
+            ),
+          ),
+        );
     await t.pumpAndSettle();
     await t.sendKeyEvent(LogicalKeyboardKey.tab);
     await t.pumpAndSettle();

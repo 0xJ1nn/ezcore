@@ -46,6 +46,18 @@ class _TimedSaves extends SaveSyncProvider {
   }
 }
 
+/// Saves that each kept a picture: one white pixel.
+class _PictureSaves extends _TimedSaves {
+  _PictureSaves(super.times);
+
+  @override
+  Future<Uint8List?> thumbnail(String gameId, String slot) async =>
+      base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/'
+        'PchI7wAAAABJRU5ErkJggg==',
+      );
+}
+
 CoreManifest core(String id) => CoreManifest(
   id: id,
   name: id.toUpperCase(),
@@ -126,6 +138,14 @@ void main() {
     await t.pumpAndSettle();
     return s;
   }
+
+  testWidgets('a snapshot shows the picture saved with it', (t) async {
+    await pump(t, saves: _PictureSaves({'auto': DateTime.now()}));
+    // Decoding a picture needs real time.
+    await t.runAsync(() => Future<void>.delayed(const Duration(seconds: 1)));
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('snapshot-still-auto')), findsOneWidget);
+  });
 
   test('saves get readable names', () {
     expect(saveName('auto'), 'Autosave');

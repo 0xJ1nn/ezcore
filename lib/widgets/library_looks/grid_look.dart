@@ -53,32 +53,37 @@ class GridLook extends StatelessWidget {
           itemBuilder: (context, i) {
             final game = games[i];
             final badge = lookBadge(game, actions.state);
-            return actions.focusable(game, LookTile(
-              onTap: () => actions.onTap(game),
-              radius: Tokens.radiusCover,
-              lift: 1.02,
-              semanticLabel: game.title,
-              semanticHint: actions.selected(game) ? 'Resume' : 'Show details',
-              child: LibraryCover(
-                gameId: game.id,
-                title: libraryCoverTitle(game.title, coverWidth: coverWidth),
-                systemId: game.system,
-                year: game.year,
-                favorite: game.favorite,
-                badgeText: badge,
-                badgeColor: lookBadgeColor(badge),
-                // The selected ring is drawn inside the same box: widening
-                // the cover for it would break its 132:176 shape.
-                width: coverWidth,
-                height: height,
+            return actions.focusable(
+              game,
+              LookTile(
+                onTap: () => actions.onTap(game),
                 radius: Tokens.radiusCover,
-                selected: actions.selected(game),
-                contentPresent: contentPresentFor(
-                  game,
-                  actions.state.romFolders,
+                lift: 1.02,
+                semanticLabel: game.title,
+                semanticHint: actions.selected(game)
+                    ? 'Resume'
+                    : 'Show details',
+                child: LibraryCover(
+                  gameId: game.id,
+                  title: libraryCoverTitle(game.title, coverWidth: coverWidth),
+                  systemId: game.system,
+                  year: game.year,
+                  favorite: game.favorite,
+                  badgeText: badge,
+                  badgeColor: lookBadgeColor(badge),
+                  // The selected ring is drawn inside the same box: widening
+                  // the cover for it would break its 132:176 shape.
+                  width: coverWidth,
+                  height: height,
+                  radius: Tokens.radiusCover,
+                  selected: actions.selected(game),
+                  contentPresent: contentPresentFor(
+                    game,
+                    actions.state.romFolders,
+                  ),
                 ),
               ),
-            ),);
+            );
           },
         );
       },

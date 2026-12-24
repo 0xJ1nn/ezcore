@@ -191,6 +191,17 @@ class EmulationWorker implements CoreSessionBackend {
   @override
   Future<Uint8List> save() async => await _request('save') as Uint8List;
   @override
+  Future<GamePicture?> picture() async {
+    final value = await _request('picture') as Map?;
+    if (value == null) return null;
+    return (
+      width: value['width'] as int,
+      height: value['height'] as int,
+      rgba: value['rgba'] as Uint8List,
+    );
+  }
+
+  @override
   Future<void> restore(Uint8List bytes) async {
     await _request('restore', bytes);
   }
@@ -375,6 +386,15 @@ Future<void> _workerMain(SendPort ready) async {
           case 'pointer':
             final a = value as List;
             active.setPointer(a[0] as int, a[1] as int, a[2] as bool);
+          case 'picture':
+            final rgba = active.frameBytes();
+            if (rgba != null) {
+              result = {
+                'width': active.frameWidth,
+                'height': active.frameHeight,
+                'rgba': rgba,
+              };
+            }
           case 'save':
             result = active.saveState();
             if (result == null) {

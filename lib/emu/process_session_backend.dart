@@ -344,6 +344,10 @@ class ProcessSessionBackend implements CoreSessionBackend {
   Future<Uint8List> save() async =>
       (await _call(_Writer()..u8(_opSave))).blob();
 
+  /// Every frame of this backend already comes to the app as pixels.
+  @override
+  Future<GamePicture?> picture() async => null;
+
   @override
   Future<void> restore(Uint8List bytes) => _call(
     _Writer()

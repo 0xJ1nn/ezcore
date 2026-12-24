@@ -12,6 +12,8 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'core_session_backend.dart' show GamePicture;
+
 /// The setting that hands frame pacing to the runtime-owned run thread. It has
 /// no user interface: on Linux and Windows the loop is the default player path,
 /// and the literal `timer` keeps the per-frame timer for one release.
@@ -112,6 +114,9 @@ abstract interface class NativeLoopBinding {
   /// Returns null when the core has no save states.
   Uint8List? saveState(int loop, int size);
   bool loadState(int loop, Uint8List data);
+
+  /// The newest finished frame, or null when none is waiting to be read.
+  GamePicture? picture(int loop);
   bool reset(int loop);
 
   /// Applies cheats through the loop's control queue and returns the indices
@@ -236,6 +241,15 @@ class NativeLoopSession {
     // the state size is available even before the first sample arrives.
     final stats = lastStats ?? binding.stats(loop);
     return binding.saveState(loop, stats?.stateSize ?? 0);
+  }
+
+  GamePicture? _picture;
+
+  /// The picture on screen. A paused core makes no new frames, so the last one
+  /// read is kept.
+  GamePicture? picture() {
+    final loop = _loop;
+    return loop == null ? _picture : _picture = binding.picture(loop) ?? _picture;
   }
 
   bool loadState(Uint8List data) {
@@ -389,6 +403,11 @@ typedef _SpeedDart = int Function(Pointer<Void>, int);
 typedef _WaitNative = Bool Function(Pointer<Void>, Uint64, Uint32, Pointer<Bool>);
 typedef _StopWithinNative = Bool Function(Pointer<Void>, Uint32);
 typedef _StopWithinDart = bool Function(Pointer<Void>, int);
+typedef _FrameNative = Pointer<Uint8> Function(
+  Pointer<Void>,
+  Pointer<Uint32>,
+  Pointer<Uint32>,
+);
 typedef _WaitDart = bool Function(Pointer<Void>, int, int, Pointer<Bool>);
 typedef _StatsNative = Bool Function(Pointer<Void>, Pointer<_LoopStats>);
 typedef _StatsDart = bool Function(Pointer<Void>, Pointer<_LoopStats>);
@@ -436,6 +455,8 @@ class FfiNativeLoopBinding implements NativeLoopBinding {
   _SpeedDart? _speed;
   _SpeedDart? _slow;
   _WaitDart? _wait;
+  _FrameNative? _frame;
+  _VoidDart? _frameRelease;
   _StatsDart? _statsFn;
   _SaveDart? _save;
   _LoadDart? _load;
@@ -458,6 +479,12 @@ class FfiNativeLoopBinding implements NativeLoopBinding {
             .lookup<NativeFunction<_StopWithinNative>>('ezcore_loop_stop_within')
             .asFunction<_StopWithinDart>();
       }
+      _frame = lib
+          .lookup<NativeFunction<_FrameNative>>('ezcore_loop_frame')
+          .asFunction<_FrameNative>();
+      _frameRelease = lib
+          .lookup<NativeFunction<_VoidNative>>('ezcore_loop_frame_release')
+          .asFunction<_VoidDart>();
       _button = lib
           .lookup<NativeFunction<_ButtonNative>>('ezcore_loop_set_button')
           .asFunction<_ButtonDart>();
@@ -575,6 +602,37 @@ class FfiNativeLoopBinding implements NativeLoopBinding {
     if (within != null) return within(pointer, 1500);
     _stop?.call(pointer);
     return true;
+  }
+
+  @override
+  GamePicture? picture(int loop) {
+    final frame = _frame;
+    final release = _frameRelease;
+    if (frame == null || release == null) return null;
+    final pointer = Pointer<Void>.fromAddress(loop);
+    final size = _alloc(8).cast<Uint32>();
+    try {
+      final pixels = frame(pointer, size, size + 1);
+      if (pixels == nullptr) return null;
+      try {
+        final width = size[0];
+        final height = size[1];
+        final rgba = Uint8List(width * height * 4);
+        final from = pixels.asTypedList(rgba.length);
+        // The runtime keeps blue first and leaves the fourth byte unset.
+        for (var i = 0; i < rgba.length; i += 4) {
+          rgba[i] = from[i + 2];
+          rgba[i + 1] = from[i + 1];
+          rgba[i + 2] = from[i];
+          rgba[i + 3] = 255;
+        }
+        return (width: width, height: height, rgba: rgba);
+      } finally {
+        release(pointer);
+      }
+    } finally {
+      _free(size.cast());
+    }
   }
 
   @override

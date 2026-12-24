@@ -409,20 +409,35 @@ class PlayerController extends ChangeNotifier {
     for (var i = 3; i < pixels.length; i += 4) {
       pixels[i] = 255;
     }
-    final completer = Completer<ui.Image>();
-    ui.decodeImageFromPixels(
-      pixels,
-      width,
-      height,
-      ui.PixelFormat.rgba8888,
-      completer.complete,
-    );
-    final placeholder = await completer.future;
+    final placeholder = await _decode(pixels, width, height);
     if (_closed) {
       placeholder.dispose();
       return;
     }
     frame = placeholder;
+  }
+
+  static Future<ui.Image> _decode(Uint8List rgba, int width, int height) {
+    final done = Completer<ui.Image>();
+    ui.decodeImageFromPixels(
+      rgba,
+      width,
+      height,
+      ui.PixelFormat.rgba8888,
+      done.complete,
+    );
+    return done.future;
+  }
+
+  /// A copy of the picture on screen; the caller disposes it. Where the frames
+  /// go straight to the screen, [frame] is only a black image of their size.
+  Future<ui.Image?> still() async {
+    if (!_usingNativeLoop && !usingTexture) return frame?.clone();
+    final picture = _usingNativeLoop
+        ? _loop?.picture()
+        : await worker.picture();
+    if (picture == null) return null;
+    return _decode(picture.rgba, picture.width, picture.height);
   }
 
   Future<void> _startAudio() async {
@@ -484,15 +499,11 @@ class PlayerController extends ChangeNotifier {
         } else {
           final data = packet['rgba'] as Uint8List?;
           if (data != null) {
-            final completer = Completer<ui.Image>();
-            ui.decodeImageFromPixels(
+            final next = await _decode(
               data,
               packet['width'] as int,
               packet['height'] as int,
-              ui.PixelFormat.rgba8888,
-              completer.complete,
             );
-            final next = await completer.future;
             if (_closed || paused) {
               next.dispose();
               return;

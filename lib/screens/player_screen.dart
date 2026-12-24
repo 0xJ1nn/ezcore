@@ -550,7 +550,6 @@ class _PlayerScreenState extends State<PlayerScreen>
       if (slot != null && mounted && !leaving) {
         await _action(
           () => player.restore(widget.state.saves, game.id, slot),
-          'Loaded $slot',
         );
       }
       if (mounted) {
@@ -671,7 +670,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Future<void> _screenshot() async {
-    final image = player.frame?.clone();
+    final image = await player.still();
     if (image == null) throw StateError('No video frame yet');
     try {
       final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
@@ -775,11 +774,10 @@ class _PlayerScreenState extends State<PlayerScreen>
         return null;
       }
     }
-    final source = _frame;
-    if (source == null) return null;
     ui.Image? copy;
     try {
-      copy = source.clone();
+      copy = await player.still() ?? widget.preview?.frame?.clone();
+      if (copy == null) return null;
       final data = await copy.toByteData(format: ui.ImageByteFormat.png);
       return data?.buffer.asUint8List();
     } catch (_) {
@@ -917,7 +915,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (e.code == quickSave || e.code == fastForwardButton) {
       if (e.pressed) {
         if (e.code == quickSave) {
-          if (_canSave) unawaited(_action(_saveMoment, 'Snapshot saved'));
+          if (_canSave) unawaited(_action(_saveMoment));
         } else {
           unawaited(_hostInput('fast_forward'));
         }
@@ -1871,7 +1869,9 @@ class _PlayerScreenState extends State<PlayerScreen>
         // The 1x / 2x / 4x buttons beside the label already show the value,
         // so the row carries no separate hint that could collide with them.
         enabled: _running,
-        chooser: _speedChooser(),
+        // The row is one stop for keys and pads; the chips are for a pointer.
+        chooser: ExcludeFocus(child: _speedChooser()),
+        onStep: _stepSpeed,
       ),
       _MenuEntry(
         'cheats',
@@ -2250,7 +2250,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           await _closeMenu();
           return;
         }
-        await _action(_saveMoment, 'Snapshot saved');
+        await _action(_saveMoment);
         await _closeMenu();
       case 'load':
         if (!_canSave) {
@@ -2742,6 +2742,7 @@ class _MenuEntry {
     this.hint,
     this.enabled = true,
     this.chooser,
+    this.onStep,
   });
 
   final String id;
@@ -2754,6 +2755,9 @@ class _MenuEntry {
   /// A row that carries its own choices instead of opening something: the
   /// Speed row shows 1x / 2x / 4x side by side.
   final Widget? chooser;
+
+  /// Left (-1) and right (1) on the focused row.
+  final ValueChanged<int>? onStep;
 }
 
 /// One pause row: 54 px on the wide panel, 46 on a phone.
@@ -2849,6 +2853,22 @@ class _MenuButtonState extends State<_MenuButton> {
               return null;
             },
           ),
+          if (e.onStep case final onStep?)
+            DirectionalFocusIntent: CallbackAction<DirectionalFocusIntent>(
+              onInvoke: (intent) {
+                switch (intent.direction) {
+                  case TraversalDirection.left:
+                    onStep(-1);
+                  case TraversalDirection.right:
+                    onStep(1);
+                  case final direction:
+                    FocusManager.instance.primaryFocus?.focusInDirection(
+                      direction,
+                    );
+                }
+                return null;
+              },
+            ),
         },
         child: GestureDetector(
           onTap: e.enabled ? widget.onTap : null,
@@ -2979,7 +2999,7 @@ class _SpeedChipState extends State<_SpeedChip> {
           child: SizedBox(
             // In a row that shares its width the chip fills its share exactly;
             // in an endless row (the wide panel scrolls) it keeps its own size.
-            width: widget.fill ? double.infinity : null,
+            width: widget.fill ? double.infinity : 48,
             height: widget.height,
             child: AnimatedContainer(
               key: ValueKey('speed-chip-${widget.speed}'),

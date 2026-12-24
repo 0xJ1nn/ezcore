@@ -28,9 +28,7 @@ class WallLook extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, c) {
-        final size = compact
-            ? const Size(116, 156)
-            : LookTheme.wallCover;
+        final size = compact ? const Size(116, 156) : LookTheme.wallCover;
         final step = compact ? 96.0 : _step;
         final left = compact ? 12.0 : _left;
         final games = inDesignLookOrder(actions.games);
@@ -117,33 +115,36 @@ class _WallCard extends StatelessWidget {
         child: Transform(
           transform: matrix,
           alignment: Alignment.center,
-          child: actions.focusable(game, LookTile(
-            onTap: () => actions.onTap(game),
-            radius: 7,
-            lift: 1,
-            semanticLabel: game.title,
-            semanticHint: selected ? 'Resume' : 'Show details',
-            child: Transform.scale(
-              scale: scale,
-              child: LibraryCover(
-                gameId: game.id,
-                title: libraryCoverTitle(game.title, coverWidth: size.width),
-                systemId: game.system,
-                year: game.year,
-                favorite: game.favorite,
-                badgeText: badge,
-                badgeColor: lookBadgeColor(badge),
-                width: size.width,
-                height: size.height,
-                radius: 7,
-                selected: selected,
-                contentPresent: contentPresentFor(
-                  game,
-                  actions.state.romFolders,
+          child: actions.focusable(
+            game,
+            LookTile(
+              onTap: () => actions.onTap(game),
+              radius: 7,
+              lift: 1,
+              semanticLabel: game.title,
+              semanticHint: selected ? 'Resume' : 'Show details',
+              child: Transform.scale(
+                scale: scale,
+                child: LibraryCover(
+                  gameId: game.id,
+                  title: libraryCoverTitle(game.title, coverWidth: size.width),
+                  systemId: game.system,
+                  year: game.year,
+                  favorite: game.favorite,
+                  badgeText: badge,
+                  badgeColor: lookBadgeColor(badge),
+                  width: size.width,
+                  height: size.height,
+                  radius: 7,
+                  selected: selected,
+                  contentPresent: contentPresentFor(
+                    game,
+                    actions.state.romFolders,
+                  ),
                 ),
               ),
             ),
-          ),),
+          ),
         ),
       ),
     );

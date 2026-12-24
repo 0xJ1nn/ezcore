@@ -50,9 +50,7 @@ class ShelfLook extends StatelessWidget {
     ]..removeWhere((row) => row.$2.isEmpty);
     if (rows.isEmpty) return const SizedBox.shrink();
 
-    final selectedRow = rows.indexWhere(
-      (row) => row.$2.any(actions.selected),
-    );
+    final selectedRow = rows.indexWhere((row) => row.$2.any(actions.selected));
     final focus = selectedRow < 0 ? 0 : selectedRow;
 
     return ClipRect(
@@ -110,30 +108,33 @@ class _ShelfRow extends StatelessWidget {
           final game = games[i];
           final selected = actions.selected(game);
           final badge = lookBadge(game, actions.state);
-          return actions.focusable(game, LookTile(
-            onTap: () => actions.onTap(game),
-            radius: 8,
-            lift: 1.02,
-            semanticLabel: game.title,
-            semanticHint: selected ? 'Resume' : 'Show details',
-            child: LibraryCover(
-              gameId: game.id,
-              title: libraryCoverTitle(game.title),
-              systemId: game.system,
-              year: game.year,
-              favorite: game.favorite,
-              badgeText: badge,
-              badgeColor: lookBadgeColor(badge),
-              width: selected ? selectedWidth : coverWidth,
-              height: height,
+          return actions.focusable(
+            game,
+            LookTile(
+              onTap: () => actions.onTap(game),
               radius: 8,
-              selected: selected,
-              contentPresent: contentPresentFor(
-                game,
-                actions.state.romFolders,
+              lift: 1.02,
+              semanticLabel: game.title,
+              semanticHint: selected ? 'Resume' : 'Show details',
+              child: LibraryCover(
+                gameId: game.id,
+                title: libraryCoverTitle(game.title),
+                systemId: game.system,
+                year: game.year,
+                favorite: game.favorite,
+                badgeText: badge,
+                badgeColor: lookBadgeColor(badge),
+                width: selected ? selectedWidth : coverWidth,
+                height: height,
+                radius: 8,
+                selected: selected,
+                contentPresent: contentPresentFor(
+                  game,
+                  actions.state.romFolders,
+                ),
               ),
             ),
-          ),);
+          );
         },
       ),
     );
@@ -155,9 +156,7 @@ class _ShelfRow extends StatelessWidget {
     }
 
     return SizedBox(
-      height: compact
-          ? height + 58
-          : LookTheme.shelfRowHeight,
+      height: compact ? height + 58 : LookTheme.shelfRowHeight,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

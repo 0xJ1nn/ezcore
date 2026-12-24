@@ -21,6 +21,7 @@ import '../state/input_mode.dart';
 import '../theme/layout.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
+import '../widgets/disc_path.dart';
 import '../widgets/orbit_widgets.dart';
 
 /// Import (Add games) — Orbit §8.5.
@@ -577,7 +578,11 @@ class _ImportScreenState extends State<ImportScreen>
       }
       await state.persist();
       if (mounted) {
-        orbitToast(context, added == 1 ? 'Added 1 game' : 'Added $added games');
+        orbitToast(
+          context,
+          added == 1 ? 'Added 1 game' : 'Added $added games',
+          aboveDock: true,
+        );
         Navigator.of(context).pop();
       }
     } catch (e) {
@@ -1895,25 +1900,17 @@ class _Radar extends StatelessWidget {
         clipBehavior: Clip.none,
         children: [
           Positioned.fill(
-            child: Container(
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: const Color(0x403B8BFF)),
-              ),
-            ),
+            child: CustomPaint(painter: const RingPainter(Color(0x403B8BFF))),
           ),
           for (final inset in rings)
             Positioned.fill(
               child: Padding(
                 padding: EdgeInsets.all(inset * scale),
-                child: Container(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: inset == rings.first
-                          ? const Color(0x2E3B8BFF)
-                          : const Color(0x243B8BFF),
-                    ),
+                child: CustomPaint(
+                  painter: RingPainter(
+                    inset == rings.first
+                        ? const Color(0x2E3B8BFF)
+                        : const Color(0x243B8BFF),
                   ),
                 ),
               ),
