@@ -114,13 +114,14 @@ ezCORE hosts the best open-source emulators through the [libretro](https://www.l
 | Nintendo 64 | RCP64 (Mupen64Plus-Next) | Boots, saves and renders · Linux, software renderer (recorded frame) |
 | PC Engine · Atari 2600 · Saturn | CardCon · Joystick · TwinSH | Verification in progress |
 | DOS · SCUMM adventures | RealMode (DOSBox Pure) · PointClick (ScummVM) | Verification in progress |
-| PSP · Dreamcast · GameCube / Wii | PortComp · DreamArc · PowerCube | Boots and saves on Linux; no frame recorded yet, and DreamArc's earlier capture was black. Other platforms in progress |
+| PSP · Dreamcast | PortComp · DreamArc | Boots and saves on Linux; no frame recorded yet, and DreamArc's earlier capture was black. Other platforms in progress |
 | Watara Supervision | SpritePocket (Potator) | Boots, saves and renders · Linux (recorded frame). On-demand download published for Linux x64 only |
 | LCD handheld | PocketTick (GW) | Loads and draws real content on Linux, and refuses other systems' files; its core has no save states, so it stops short of the full check above. On-demand download published for Linux x64 only |
 | Super Nintendo · Genesis · Arcade | SuperFX · BlastProc · CoinBox | Build your own: their licences forbid redistribution |
+| GameCube / Wii | PowerCube (Dolphin) | Build your own: its source contains Wii keys, so ezCORE does not distribute it. Boots and saves on Linux; no frame recorded yet |
 | 3DS · Switch | — | Held by project policy |
 
-> ezCORE ships **no games, BIOS files or keys**. It is the shelves, not the discs. System names describe compatibility only; the marks belong to their owners ([`TRADEMARKS.md`](TRADEMARKS.md)).
+> ezCORE ships **no games or console BIOS files**. It is the shelves, not the discs. Some emulators contain console keys in their own open source code. The PSP core includes PSP keys and the DS core includes one DSi key. The GameCube/Wii core contains Wii keys, so ezCORE does not distribute it. System names describe compatibility only; the marks belong to their owners ([`TRADEMARKS.md`](TRADEMARKS.md)).
 
 ## Download
 

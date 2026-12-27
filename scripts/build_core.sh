@@ -1440,8 +1440,8 @@ TIER_ANDROID="pocketbit advancebit nesbyte joystick cardcon realmode pointclick 
 # iOS: pure-interpreter make cores only. mgba/melonds/JIT-default cores stay
 # out until an explicit interpreter flag is verified (manifest rule).
 TIER_IOS="pocketbit nesbyte joystick cardcon realmode pointclick"
-# Desktop (linux/windows native): everything shippable.
-TIER_DESKTOP="pocketbit advancebit nesbyte joystick cardcon twinsh pointclick realmode geometry1 rcp64 dualscreen portcomp dreamarc powercube zigzag"
+# Desktop (linux/windows native): everything shippable. powercube is build-your-own.
+TIER_DESKTOP="pocketbit advancebit nesbyte joystick cardcon twinsh pointclick realmode geometry1 rcp64 dualscreen portcomp dreamarc zigzag"
 
 trap '[ -z "$WIN_TMP" ] || rm -rf "$WIN_TMP"' EXIT
 

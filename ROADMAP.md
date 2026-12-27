@@ -354,7 +354,7 @@ Detection, validation, requirements, and user-provided firmware.
   version/region identification, richer validation, and a dedicated manager
   are not complete.
 - [ ] Planned — user-provided firmware catalog with provenance and safe
-  import/export. No proprietary BIOS or keys are distributed.
+  import/export. No proprietary BIOS is distributed.
 
 ## Mods
 

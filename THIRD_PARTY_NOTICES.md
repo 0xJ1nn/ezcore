@@ -5,9 +5,10 @@ this file is the human-readable index. The machine-readable source of truth
 for core licenses is `cores/<id>/manifest.json` (`license`, `license_url`),
 regenerated into `cores/catalog.json` by `scripts/build_catalog.py`.
 
-**No game content is bundled, ever.** No ROMs, BIOS/firmware, decryption
-keys, game art, or cheat databases ship with this project or its releases —
-see [`TRADEMARKS.md`](TRADEMARKS.md) and [`DMCA.md`](DMCA.md).
+**No game content is bundled, ever.** No ROMs, console BIOS/firmware,
+game art, or cheat databases ship with this project or its releases. Some
+emulators contain console keys in their own source code; see
+[`DMCA.md`](DMCA.md) and [`TRADEMARKS.md`](TRADEMARKS.md).
 
 ---
 

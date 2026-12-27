@@ -7,8 +7,9 @@ ezCORE you agree to them. If you do not agree, do not use the app.
 
 ## Using ezCORE
 
-ezCORE is a frontend for game systems. It does not include games, BIOS files,
-firmware or keys. You must own the games you play and provide your own game
+ezCORE is a frontend for game systems. It does not include games, console BIOS
+files or firmware. Some emulators contain console keys in their own source
+code; [`DMCA.md`](../DMCA.md) lists them. You must own the games you play and provide your own game
 files and, where a system needs them, your own firmware dumps. ezCORE is free
 on every platform: every feature and every core is available to everyone.
 

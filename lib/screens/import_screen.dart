@@ -1848,7 +1848,7 @@ class _PrivacyPanel extends StatelessWidget {
           ),
           const SizedBox(height: 14),
           Text(
-            'ezCORE ships no games, BIOS files or keys. Add the ones you '
+            'ezCORE ships no games or BIOS files. Add the ones you '
             'own. Scanning matches files by their contents, so names and '
             'folders don’t matter.',
             style: Tokens.body(

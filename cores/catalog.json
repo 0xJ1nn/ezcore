@@ -921,9 +921,7 @@
     "version": "1.0.5"
   },
   "powercube": {
-    "artifacts": {
-      "linux-x64": "932183e20d222d914850fa3c081dcd34c6d2acbde4a418a3dc1455545646c81e"
-    },
+    "artifacts": {},
     "bios_files": [
       "dolphin-emu/Sys/GC/USA/IPL.bin",
       "dolphin-emu/Sys/GC/EUR/IPL.bin",
@@ -937,10 +935,10 @@
     "cheats_supported": true,
     "delivery": {
       "android": "absent",
-      "ios": "bundled",
-      "linux": "download",
-      "macos": "download",
-      "windows": "download"
+      "ios": "absent",
+      "linux": "absent",
+      "macos": "absent",
+      "windows": "absent"
     },
     "execution": {
       "android": "dynarec",
@@ -964,7 +962,7 @@
     "license": "GPL-2.0-or-later",
     "license_url": "https://github.com/dolphin-emu/dolphin/blob/master/LICENSE",
     "name": "PowerCube",
-    "notes": "Desktop/Android only. No JIT on iOS so delivery.ios=absent. Heavy CPU/GPU \u2014 on-demand download, high-end devices. macOS artifact requires macOS 27+ (bundled curl pipe2); revisit with guarded curl for wider distribution.",
+    "notes": "Not distributed by ezCORE: the upstream source contains Wii encryption keys, so a build carries them. Build it from source and install it from a file. No JIT on iOS. A macOS build requires macOS 27+ (bundled curl pipe2).",
     "provenance": {
       "built_from": "https://github.com/libretro/dolphin",
       "license_note": "COPYING states GPLv2+ and 'in aggregate \u2026 compatible with the GPLv3 license'. 2 files grant v2-only; project's own aggregate statement governs.",

@@ -258,10 +258,10 @@ Three values ship (the delivery comment in `fill_manifest_data.py`):
 |---|---|---|
 | `bundled` | Artifact ships inside the app bundle (desktop/Android) or as embedded frameworks (iOS) | — |
 | `download` | Fetched on-demand from GitHub Releases; sha256-verified against the manifest pin before staging | hybrid core delivery |
-| `absent` | Not distributed by ezCORE | — |
+| `absent` | Not distributed by ezCORE, for example powercube, whose source contains Wii keys | — |
 
-Cores in `_DOWNLOAD_DESKTOP` — the giants pointclick (~170 MB), dreamarc
-(~39 MB) and powercube (~27 MB on linux-x64), plus potator and gw — ship as
+Cores in `_DOWNLOAD_DESKTOP` — the giants pointclick (~170 MB) and dreamarc
+(~39 MB on linux-x64), plus potator and gw — ship as
 `download` on macOS/Windows/Linux to keep the base package lightweight
 (`_delivery()`). Android bundles its tier cores, pointclick included (no
 download assets are published yet). iOS is never `download` — `build_catalog.py`

@@ -1,7 +1,15 @@
 # DMCA policy
 
-This project ships no copyrighted game content, BIOS/firmware, keys, or
-cheat databases, and links to none. If you believe any file in this
+This project ships no copyrighted game content, console BIOS/firmware, or
+cheat databases, and links to none.
+
+Some emulators contain console keys in their own open source code. The PSP
+core includes PSP keys and the DS core includes one DSi key. The GameCube/Wii
+core contains Wii keys, so ezCORE does not distribute it. The macOS downloads
+of v0.1.0 and v0.1.1 included that core, and v0.2.0 offered it for Linux until
+27 December 2026.
+
+If you believe any file in this
 repository or its releases infringes your rights:
 
 - **Fastest path:** GitHub's copyright claim form —
