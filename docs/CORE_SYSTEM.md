@@ -14,8 +14,8 @@ versioned, license-tagged, and **sha256-pinned** in per-core manifests.
 
 **Delivery is `bundled` by default:** most cores ship inside the app bundle
 (desktop, Android) or as embedded frameworks (iOS) and update together with
-app releases. Since v0.2.0 (hybrid core delivery) delivery is **hybrid**: the three
-desktop giants (`pointclick`, `dreamarc`, `powercube`) are `download` — the
+app releases. Since v0.2.0 (hybrid core delivery) delivery is **hybrid**: the two
+desktop giants (`pointclick`, `dreamarc`) are `download` — the
 Core Manager fetches them from this repository's GitHub Releases on first
 use and sha256-verifies every byte against the manifest pin before staging.
 Nothing is ever fetched on iOS by policy (App Review 2.5.2/4.7), and the
@@ -157,7 +157,7 @@ The authoritative per-system × platform status is
 [`docs/MATRIX.md`](MATRIX.md). Summary of the desktop set:
 
 GB/GBC · GBA · NES/FDS · SNES · Genesis/SMS/GG · Atari 2600 · DOS ·
-PC Engine/TG-16 · PS1 · N64 · DS · PSP · Dreamcast · GameCube/Wii (desktop) ·
+PC Engine/TG-16 · PS1 · N64 · DS · PSP · Dreamcast · GameCube/Wii (build your own) ·
 Saturn · Arcade/Neo Geo (gated) · ScummVM (pending macOS build).
 
 ### Core naming map (codename → upstream)

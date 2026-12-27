@@ -70,11 +70,13 @@ CHEATS = {
 # assets and sha256-verified before staging — hybrid core delivery), and `absent`.
 # iOS is never `download` (App Review 2.5.2/4.7; see CoreManifest.validate)
 # and desktop/mobile apps otherwise carry their tier, verified by MATRIX.md.
+# powercube is in no tier: its upstream source contains Wii encryption keys, so
+# ezCORE does not distribute a build of it.
 _TIER_DESKTOP = [
     "pocketbit", "advancebit", "nesbyte",
     "joystick", "cardcon", "twinsh", "pointclick",
     "realmode", "geometry1", "rcp64", "dualscreen", "portcomp",
-    "dreamarc", "powercube",
+    "dreamarc",
     "potator", "gw", "zigzag",
 ]
 _TIER_ANDROID = [
@@ -88,18 +90,18 @@ _TIER_IOS = [
     # Interpreter-only iOS builds, verified with the explicit interpreter
     # flags in scripts/build_core.sh (App Review 2.5.2/4.7: no JIT).
     "advancebit", "geometry1", "dualscreen", "rcp64",
-    "dreamarc", "dualvu", "lrps2", "twinsh", "portcomp", "powercube",
+    "dreamarc", "dualvu", "lrps2", "twinsh", "portcomp",
 ]
 
 # Hybrid download set (hybrid core delivery): staged giants (>= ~25 MB — pointclick
-# 170M, dreamarc 39M, powercube 27M on linux-x64) leave the desktop
+# 170M, dreamarc 39M on linux-x64) leave the desktop
 # package so the app stays lightweight; the app fetches them on demand,
 # sha256-verified against the manifest pin before staging. Android keeps
 # even the giants bundled (heuristic: ship built-in while the APK stays
 # reasonable; no android download assets are published yet). iOS keeps its
 # tier value — never `download` (App Review 2.5.2/4.7).
 _DOWNLOAD_DESKTOP = {
-    "pointclick", "dreamarc", "powercube",
+    "pointclick", "dreamarc",
     # Conservative first release for the new license-clean cores: on-demand
     # desktop download only, no mobile distribution until those builds exist.
     "potator", "gw",

@@ -37,17 +37,15 @@
     "android": "dynarec",
     "ios": "interpreter"
   },
-  "notes": "Desktop/Android only. No JIT on iOS so delivery.ios=absent. Heavy CPU/GPU — on-demand download, high-end devices. macOS artifact requires macOS 27+ (bundled curl pipe2); revisit with guarded curl for wider distribution.",
+  "notes": "Not distributed by ezCORE: the upstream source contains Wii encryption keys, so a build carries them. Build it from source and install it from a file. No JIT on iOS. A macOS build requires macOS 27+ (bundled curl pipe2).",
   "delivery": {
-    "macos": "download",
-    "windows": "download",
-    "linux": "download",
+    "macos": "absent",
+    "windows": "absent",
+    "linux": "absent",
     "android": "absent",
-    "ios": "bundled"
+    "ios": "absent"
   },
-  "artifacts": {
-    "linux-x64": "932183e20d222d914850fa3c081dcd34c6d2acbde4a418a3dc1455545646c81e"
-  },
+  "artifacts": {},
   "bios_notes": "Optional. The IPL is read per disc region from dolphin-emu/Sys/GC/<region>/IPL.bin; without it the core boots with its HLE IPL. User-supplied only.",
   "provenance": {
     "upstream_license": "GPL-2.0-or-later",

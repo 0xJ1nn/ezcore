@@ -379,7 +379,7 @@ void main() {
     });
 
     test('hybrid split: giants download on desktop, portcomp stays bundled', () {
-      for (final id in ['pointclick', 'dreamarc', 'powercube']) {
+      for (final id in ['pointclick', 'dreamarc']) {
         final d = (manifestOf(id)['delivery'] as Map).cast<String, String>();
         expect(d['linux'], 'download', reason: id);
         expect(d['macos'], 'download', reason: id);
@@ -394,13 +394,20 @@ void main() {
       final pc = (manifestOf('pointclick')['delivery'] as Map).cast<String, String>();
       expect(pc['android'], 'bundled');
       expect(pc['ios'], 'bundled');
-      // The console giants are now bundled on iOS as interpreter-only builds;
-      // they are still absent on Android, where no build exists yet.
-      for (final id in ['dreamarc', 'powercube']) {
-        final d = (manifestOf(id)['delivery'] as Map).cast<String, String>();
-        expect(d['android'], 'absent', reason: id);
-        expect(d['ios'], 'bundled', reason: id);
-      }
+      // dreamarc is bundled on iOS as an interpreter-only build; it is still
+      // absent on Android, where no build exists yet.
+      final dc =
+          (manifestOf('dreamarc')['delivery'] as Map).cast<String, String>();
+      expect(dc['android'], 'absent');
+      expect(dc['ios'], 'bundled');
+    });
+
+    test('powercube is never distributed: its source contains Wii keys', () {
+      final m = manifestOf('powercube');
+      expect((m['delivery'] as Map).values.toSet(), {'absent'});
+      expect(m['artifacts'], isEmpty);
+      expect(File('cores/published-sha256.txt').readAsStringSync(),
+          isNot(contains('powercube')));
     });
 
     test('no core anywhere declares ios delivery download', () {
@@ -415,7 +422,7 @@ void main() {
       final assets = (release['assets'] as Map<String, dynamic>)['linux-x64']
           as Map<String, dynamic>?;
       expect(assets?.keys.toSet(),
-          {'pointclick', 'dreamarc', 'powercube', 'potator', 'gw'});
+          {'pointclick', 'dreamarc', 'potator', 'gw'});
     });
   });
 }

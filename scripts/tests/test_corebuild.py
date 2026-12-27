@@ -136,6 +136,17 @@ class RecipeValidationTest(unittest.TestCase):
             p: "absent" for p in cb.PLATFORMS}
         self.assertTrue(any("shippable" in e.lower() for e in self.errors()))
 
+    def test_build_your_own_core_can_be_built_but_not_distributed(self):
+        self.r["distribution"] = "build-your-own"
+        self.assertTrue(any("must not be distributed" in e for e in self.errors()))
+        self.d["catalog"]["potator"]["delivery"] = {
+            p: "absent" for p in cb.PLATFORMS}
+        self.assertEqual(self.errors(), [])
+        self.d["catalog"]["potator"]["gated_reason"] = "not for distribution"
+        self.assertTrue(any("shippable" in e.lower() for e in self.errors()))
+        self.r["distribution"] = "sometimes"
+        self.assertTrue(any("distribution must be" in e for e in self.errors()))
+
     def test_wrong_output_suffix_is_an_error(self):
         self.r["outputs"]["linux-x64"] = "potator_libretro.dylib"
         self.assertTrue(any("linux-x64" in e for e in self.errors()))
@@ -172,9 +183,12 @@ class CoverageTest(unittest.TestCase):
 
     def test_every_shippable_core_has_one_recipe_and_one_lock_entry(self):
         shippable = {cid for cid, m in self.catalog.items() if cb.is_shippable(m)}
-        self.assertEqual(len(shippable), 19)
-        self.assertEqual(set(self.recipes), shippable)
-        self.assertEqual(set(self.lock["cores"]), shippable)
+        self.assertEqual(len(shippable), 18)
+        own = {cid for cid, rec in self.recipes.items()
+               if cb.is_build_your_own(rec, self.catalog[cid])}
+        self.assertEqual(own, {"powercube"})
+        self.assertEqual(set(self.recipes), shippable | own)
+        self.assertEqual(set(self.lock["cores"]), shippable | own)
         self.assertEqual(self.recipes.keys() & {"citra_hold", "switch_hold"}, set())
         errors = []
         for cid, rec in self.recipes.items():
