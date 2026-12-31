@@ -15,6 +15,8 @@ Uint8List zipOf(
   int? size,
   int? method,
   int flags = 0,
+  int versionMadeBy = 20,
+  int externalAttr = 0,
 }) {
   final out = BytesBuilder();
   final directory = BytesBuilder();
@@ -43,9 +45,9 @@ Uint8List zipOf(
       (0, 2),
     ]);
     directory
-      ..add(le([(0x02014b50, 4), (20, 2)]))
+      ..add(le([(0x02014b50, 4), (versionMadeBy, 2)]))
       ..add(common)
-      ..add(le([(0, 2), (0, 2), (0, 2), (0, 4), (out.length, 4)]))
+      ..add(le([(0, 2), (0, 2), (0, 2), (externalAttr, 4), (out.length, 4)]))
       ..add(name);
     out
       ..add(le([(0x04034b50, 4)]))

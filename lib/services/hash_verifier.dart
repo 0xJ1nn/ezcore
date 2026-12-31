@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
-import 'dart:convert';
 import 'dart:io';
 
+import 'core_artifact_layout.dart';
 import 'sha256.dart' as pure;
 
 /// Computes SHA-256 hashes of file contents.
@@ -28,19 +28,9 @@ Future<bool> verifyPinnedFile(
   final file = File(path);
   if (!file.existsSync()) return false;
   final stat = file.statSync();
-  final sidecar = File('$path.ezpin');
-  if (sidecar.existsSync()) {
-    try {
-      final record =
-          json.decode(sidecar.readAsStringSync()) as Map<String, dynamic>;
-      if ((record['pin'] as String?)?.toLowerCase() == want &&
-          record['size'] == stat.size &&
-          record['mtimeMs'] == stat.modified.millisecondsSinceEpoch) {
-        return true;
-      }
-    } catch (_) {
-      // Corrupt sidecar: fall through to a full verification.
-    }
+  final record = CoreArtifactLayout.readPinSidecar(path);
+  if (record != null && CoreArtifactLayout.pinSidecarMatches(record, want, stat)) {
+    return true;
   }
   final verifier = hashes ?? const PlatformHashVerifier();
   String actual;
@@ -51,21 +41,12 @@ Future<bool> verifyPinnedFile(
   }
   if (actual != want) {
     try {
-      sidecar.deleteSync();
+      final sidecar = CoreArtifactLayout.pinSidecar(path);
+      if (sidecar.existsSync()) sidecar.deleteSync();
     } catch (_) {}
     return false;
   }
-  try {
-    sidecar.writeAsStringSync(
-      json.encode({
-        'pin': want,
-        'size': stat.size,
-        'mtimeMs': stat.modified.millisecondsSinceEpoch,
-      }),
-    );
-  } catch (_) {
-    // Sidecar is a pure optimization; verification already succeeded.
-  }
+  CoreArtifactLayout.writePinSidecar(path, want, stat);
   return true;
 }
 

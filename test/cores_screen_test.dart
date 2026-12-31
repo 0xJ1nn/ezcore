@@ -9,11 +9,15 @@ import 'package:ezcore/models/core_manifest.dart';
 import 'package:ezcore/models/game_entry.dart';
 import 'package:ezcore/screens/core_manager_screen.dart';
 import 'package:ezcore/services/core_downloader.dart';
+import 'package:ezcore/services/core_package_installer.dart';
 import 'package:ezcore/services/core_path_resolver.dart';
+import 'package:ezcore/services/hash_verifier.dart';
 import 'package:ezcore/state/app_state.dart';
 import 'package:ezcore/theme/tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'support/zip_builder.dart';
 
 CoreManifest core(
   String id,
@@ -82,6 +86,8 @@ void main() {
     Size size, {
     ValueChanged<String>? onBrowse,
     bool? isIOS,
+    Future<String?> Function()? pickPackageFile,
+    Directory? vaultOverride,
   }) async {
     t.view.physicalSize = size;
     t.view.devicePixelRatio = 1;
@@ -95,6 +101,8 @@ void main() {
             state: s,
             onBrowseCore: onBrowse,
             isIOS: isIOS,
+            pickPackageFile: pickPackageFile,
+            packageVaultOverride: vaultOverride,
           ),
         ),
       ),
@@ -248,5 +256,122 @@ void main() {
   testWidgets('other platforms do not show the iOS sentence', (t) async {
     await pump(t, const Size(390, 844), isIOS: false);
     expect(find.textContaining('Apple does not allow'), findsNothing);
+  });
+
+  Future<void> settleAsync(WidgetTester t, bool Function() done) async {
+    for (var i = 0; i < 100 && !done(); i++) {
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await t.pump();
+    }
+    await t.pumpAndSettle();
+  }
+
+  testWidgets(
+      'installing an invalid .ezcore package shows one plain message with no '
+      'paths or hashes', (t) async {
+    late Directory tmp;
+    late File pkgFile;
+    await t.runAsync(() async {
+      tmp = await Directory.systemTemp.createTemp('ezcore_ui_bad_pkg');
+      final ext = PackageInstaller.libraryExtension;
+      pkgFile = File('${tmp.path}/tampered.ezcore')
+        ..writeAsBytesSync(
+          zipOf({
+            'manifest.json': utf8.encode(
+              jsonEncode({
+                'id': 'samplecore',
+                'name': 'SampleCore',
+                'version': '1.0.0',
+                'license': 'MIT',
+                'systems': ['nes'],
+                'extensions': ['nes'],
+                'delivery': {Platform.operatingSystem: 'bundled'},
+                'artifacts': {PackageInstaller.platformKey: '0' * 64},
+              }),
+            ),
+            'samplecore_libretro.$ext': List<int>.filled(64, 0x42),
+            'LICENSE': utf8.encode('MIT'),
+          }),
+        );
+    });
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final vault = Directory('${tmp.path}/vault');
+
+    await pump(
+      t,
+      const Size(1280, 800),
+      pickPackageFile: () async => pkgFile.path,
+      vaultOverride: vault,
+    );
+    await t.tap(find.text('Available'));
+    await t.pump();
+    await t.tap(find.text('Install core from file'));
+    await settleAsync(
+      t,
+      () => find.text('Could not install core').evaluate().isNotEmpty,
+    );
+
+    expect(find.text('Could not install core'), findsOneWidget);
+    expect(find.textContaining('failed verification'), findsOneWidget);
+    expect(find.textContaining(tmp.path), findsNothing);
+    expect(find.textContaining('0' * 64), findsNothing);
+  });
+
+  testWidgets('installing a valid .ezcore package asks consent and stages it',
+      (t) async {
+    late Directory tmp;
+    late File pkgFile;
+    final ext = PackageInstaller.libraryExtension;
+    await t.runAsync(() async {
+      tmp = await Directory.systemTemp.createTemp('ezcore_ui_good_pkg');
+      final libBytes = List<int>.filled(64, 0x55);
+      final libTmp = File('${tmp.path}/lib.tmp')..writeAsBytesSync(libBytes);
+      final pin = (await const DartHashVerifier().sha256File(libTmp.path))
+          .toLowerCase();
+      pkgFile = File('${tmp.path}/samplecore.ezcore')
+        ..writeAsBytesSync(
+          zipOf({
+            'manifest.json': utf8.encode(
+              jsonEncode({
+                'id': 'samplecore',
+                'name': 'SampleCore',
+                'version': '1.0.0',
+                'license': 'MIT',
+                'systems': ['nes'],
+                'extensions': ['nes'],
+                'delivery': {Platform.operatingSystem: 'bundled'},
+                'artifacts': {PackageInstaller.platformKey: pin},
+              }),
+            ),
+            'samplecore_libretro.$ext': libBytes,
+            'LICENSE': utf8.encode('MIT'),
+          }),
+        );
+    });
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final vault = Directory('${tmp.path}/vault');
+
+    await pump(
+      t,
+      const Size(1280, 800),
+      pickPackageFile: () async => pkgFile.path,
+      vaultOverride: vault,
+    );
+    await t.tap(find.text('Available'));
+    await t.pump();
+    await t.tap(find.text('Install core from file'));
+    await settleAsync(
+      t,
+      () => find.text('Install SampleCore?').evaluate().isNotEmpty,
+    );
+
+    expect(find.text('Install SampleCore?'), findsOneWidget);
+    await t.tap(find.widgetWithText(FilledButton, 'Install'));
+    final staged = File('${vault.path}/cores/samplecore/samplecore.$ext');
+    await settleAsync(t, () => staged.existsSync());
+
+    expect(staged.existsSync(), isTrue);
   });
 }

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
-import 'dart:convert';
 import 'dart:io';
 
 import '../cores/core_registry.dart';
 import '../models/core_manifest.dart';
+import 'core_artifact_layout.dart';
 import 'hash_verifier.dart';
 import 'local_data_dir.dart';
 
@@ -268,19 +268,11 @@ class CoreDownloader {
   /// Requests cancellation; polled before and while bytes stream in.
   void cancelDownload() => _cancel.cancel();
 
-  static void _deleteIfExists(File file) {
-    if (!file.existsSync()) return;
-    try {
-      file.deleteSync();
-    } catch (_) {}
-  }
-
   /// Leaves no half-installed directory behind after a refusal. An existing
   /// verified core in the same folder is never touched: the folder is only
   /// removed when it is empty.
   static void _cleanupFailed(Directory coreDir, File part) {
-    _deleteIfExists(part);
-    _deleteIfExists(File('${part.path}.ezpin'));
+    CoreArtifactLayout.deleteArtifactWithSidecarSync(part);
     try {
       if (coreDir.existsSync() && coreDir.listSync().isEmpty) {
         coreDir.deleteSync();
@@ -327,17 +319,16 @@ class CoreDownloader {
     final fallback = release.fallbackUri(platformKey, manifest.id);
     if (fallback != null) urls.add(fallback);
 
-    final ext = platformKey.startsWith('windows')
-        ? 'dll'
-        : (platformKey.startsWith('macos') || platformKey.startsWith('ios'))
-            ? 'dylib'
-            : 'so';
     final dir = await _dirProvider.localDataDir();
-    final coreDir = Directory('${dir.path}/cores/${manifest.id}');
+    final coreDir = CoreArtifactLayout.coreDir(dir, manifest.id);
     await coreDir.create(recursive: true);
-    final dest = File('${coreDir.path}/${manifest.id}.$ext');
+    final dest = CoreArtifactLayout.stagedLibrary(
+      dir,
+      manifest.id,
+      platformKey: platformKey,
+    );
     final part = File('${dest.path}.part');
-    _deleteIfExists(part);
+    CoreArtifactLayout.deleteArtifactWithSidecarSync(part);
 
     var fetched = false;
     for (var attempt = 0; attempt < urls.length; attempt++) {
@@ -414,24 +405,16 @@ class CoreDownloader {
       );
     }
 
-    _deleteIfExists(dest);
-    _deleteIfExists(File('${dest.path}.ezpin'));
+    CoreArtifactLayout.deleteArtifactWithSidecarSync(dest);
     part.renameSync(dest.path);
     // Carry the verified sidecar across the rename (rename preserves
     // mtime/size, so its record still matches the destination).
-    final partSidecar = File('${part.path}.ezpin');
-    final destSidecar = File('${dest.path}.ezpin');
+    final partSidecar = CoreArtifactLayout.pinSidecar(part.path);
+    final destSidecar = CoreArtifactLayout.pinSidecar(dest.path);
     if (partSidecar.existsSync()) {
       partSidecar.renameSync(destSidecar.path);
     } else {
-      final stat = dest.statSync();
-      destSidecar.writeAsStringSync(
-        json.encode({
-          'pin': pin,
-          'size': stat.size,
-          'mtimeMs': stat.modified.millisecondsSinceEpoch,
-        }),
-      );
+      CoreArtifactLayout.writePinSidecar(dest.path, pin, dest.statSync());
     }
 
     registry.install(manifest, expectedSha256: pin);
