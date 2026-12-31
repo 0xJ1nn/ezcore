@@ -1096,24 +1096,12 @@ const uint32_t *ezcore_loop_frame_generation(ezcore_loop *loop,
   int nobody = -1;
   if (!atomic_compare_exchange_strong(&loop->pinned, &nobody, EZCORE_PIN_CHOOSING))
     return NULL;
-  /* A frame the producer is copying right now will be the newest one. Waiting
-   * for it lets a display-rate reader show that frame instead of the one
-   * before it and then skipping it at the next refresh. The copy is a memcpy
-   * and realloc on another thread, so a few milliseconds is the most a reader
-   * waits; past that it takes the newest frame that is already complete. */
-  for (unsigned waited = 0; waited < 4; waited++) {
-    bool claimed = false;
-    for (unsigned i = 0; i < 3; i++) {
-      if (atomic_load_explicit(&loop->slots[i].state, memory_order_acquire) == 3) {
-        claimed = true;
-        break;
-      }
-    }
-    if (!claimed) break;
-    ez_nap_ms(1);
-  }
+  /* Never block the caller waiting for a slot the producer is still copying:
+   * on Windows Sleep(1) can stall up to 15.6 ms. With three slots, at least
+   * one completed frame remains ready after the first frame finishes. */
   for (;;) {
     frame_slot *best = NULL;
+    int best_index = -1;
     uint64_t newest = 0;
     for (unsigned i = 0; i < 3; i++) {
       frame_slot *slot = &loop->slots[i];
@@ -1121,11 +1109,12 @@ const uint32_t *ezcore_loop_frame_generation(ezcore_loop *loop,
       uint64_t value = atomic_load_explicit(&slot->generation, memory_order_acquire);
       if (!best || value > newest) {
         best = slot;
+        best_index = (int)i;
         newest = value;
       }
     }
     if (!best || !best->pixels) {
-      atomic_store(&loop->pinned, -1);
+      atomic_store_explicit(&loop->pinned, -1, memory_order_release);
       return NULL;
     }
     int expected = 1;
@@ -1134,10 +1123,11 @@ const uint32_t *ezcore_loop_frame_generation(ezcore_loop *loop,
                                                   memory_order_relaxed)) {
       continue; /* the producer reclaimed it between the scan and the pin */
     }
-    for (unsigned i = 0; i < 3; i++) {
-      if (&loop->slots[i] == best) atomic_store(&loop->pinned, (int)i);
-    }
-    if (generation) *generation = newest;
+    /* Read metadata after pinning so a reclaim-and-republish between the scan
+     * and the CAS cannot report an older generation for the newer frame. */
+    atomic_store_explicit(&loop->pinned, best_index, memory_order_release);
+    if (generation)
+      *generation = atomic_load_explicit(&best->generation, memory_order_relaxed);
     if (w) *w = best->w;
     if (h) *h = best->h;
     return best->pixels;

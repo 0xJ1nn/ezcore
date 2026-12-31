@@ -277,6 +277,8 @@ static int check_display_rate_reader(const char *synth_core) {
    * delay either thread at any time, but a loop that loses frames by itself
    * loses them in every round. */
   bool fast_ok = false;
+  bool p99_ok = false;
+  double last_p99_ms = 0.0;
   for (unsigned round = 0; round < 8 && !fast_ok; round++) {
     /* The reader and the loop run at the same rate. If both happened to tick
      * at the same moment, the smallest delay would skip a frame. Read halfway
@@ -297,10 +299,13 @@ static int check_display_rate_reader(const char *synth_core) {
     const uint64_t frames_run = after.frames_run - before.frames_run;
     const uint64_t dropped = after.dropped_frames - before.dropped_frames;
     const uint64_t shown = reader.changes - changes;
-    printf("display60: frames=%llu shown=%llu dropped=%llu\n",
+    last_p99_ms = after.frame_p99_ms;
+    printf("display60: frames=%llu shown=%llu dropped=%llu p99=%.2fms\n",
            (unsigned long long)frames_run, (unsigned long long)shown,
-           (unsigned long long)dropped);
-    fast_ok = frames_run >= 120 && dropped <= 1 && shown + 3 >= frames_run;
+           (unsigned long long)dropped, last_p99_ms);
+    p99_ok = last_p99_ms > 0.0 && last_p99_ms < 20.0;
+    fast_ok = frames_run >= 120 && dropped == 0 && shown + 3 >= frames_run &&
+              p99_ok;
   }
   bool got = fast_ok;
 
@@ -341,7 +346,8 @@ static int check_display_rate_reader(const char *synth_core) {
   ezcore_loop_stop(loop);
   ezcore_unload(session);
   CHECK(fast_ok,
-        "a 60 Hz reader keeps up with a 60 fps loop after the first second");
+        "a 60 Hz reader keeps up with a 60 fps loop after the first second with zero drops");
+  CHECK(p99_ok, "p99 frame time stays below 20 ms");
   CHECK(slow_dropped > 0, "a slow reader is counted as losing frames");
   CHECK(got, "fast-forward control and statistics available");
   CHECK(ff_frames > 120, "fast-forward produced more frames than display refreshes");
