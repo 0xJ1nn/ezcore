@@ -1208,7 +1208,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             id: 'store.policy',
             label: 'Content policy',
             description:
-                'ezCORE ships no games, BIOS files or keys. You add the ones '
+                'ezCORE ships no games or BIOS files. You add the ones '
                 'you own.',
             trailing: _ValuePill(value: 'Your files', quiet: true),
           ),

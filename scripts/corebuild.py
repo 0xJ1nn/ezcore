@@ -99,6 +99,16 @@ def is_shippable(entry: dict) -> bool:
     return any(v != "absent" for v in delivery.values())
 
 
+def is_build_your_own(recipe: dict, entry: dict) -> bool:
+    """A core people may build themselves but that ezCORE never distributes."""
+    if not isinstance(recipe, dict) or not isinstance(entry, dict):
+        return False
+    if entry.get("blocked_reason") or entry.get("gated_reason"):
+        return False
+    return (recipe.get("distribution") == "build-your-own"
+            and not is_shippable(entry))
+
+
 def _safe_relative(value, allow_empty: bool = False) -> bool:
     if allow_empty and value == "":
         return True
@@ -108,19 +118,25 @@ def _safe_relative(value, allow_empty: bool = False) -> bool:
 
 def validate_coverage(recipes: dict, lock: dict, catalog: dict,
                       toolchain: dict) -> list[str]:
-    """One recipe and one lock entry for each shippable core, and no others."""
+    """One recipe and one lock entry for each shippable core, and no others.
+
+    A recipe marked build-your-own is the one exception: it stays buildable
+    while its core is absent from every platform.
+    """
     errors: list[str] = []
     shippable = {cid for cid, m in catalog.items() if is_shippable(m)}
+    buildable = shippable | {cid for cid, rec in recipes.items()
+                             if is_build_your_own(rec, catalog.get(cid))}
     for cid in sorted(shippable - set(recipes)):
         errors.append(f"{cid}: shippable core has no recipe")
-    for cid in sorted(set(recipes) - shippable):
+    for cid in sorted(set(recipes) - buildable):
         reason = "on legal hold" if catalog.get(cid, {}).get("blocked_reason") \
             else "gated from distribution"
         errors.append(f"{cid}: recipe for a core {reason}")
     locked = set(lock.get("cores") or {})
     for cid in sorted(shippable - locked):
         errors.append(f"{cid}: shippable core has no lock entry")
-    for cid in sorted(locked - shippable):
+    for cid in sorted(locked - buildable):
         reason = "on legal hold" if catalog.get(cid, {}).get("blocked_reason") \
             else "gated from distribution"
         errors.append(f"{cid}: lock entry for a core {reason}")
@@ -498,7 +514,12 @@ def validate_recipe(recipe: dict, lock: dict, catalog: dict, toolchain: dict,
         return errors + [f"{cid}: not in catalog.json"]
     if entry.get("blocked_reason"):
         return errors + [f"{cid}: on legal hold, never shippable"]
-    if not is_shippable(entry):
+    distribution = recipe.get("distribution")
+    if distribution not in (None, "build-your-own"):
+        errors.append(f"{cid}: distribution must be build-your-own or left out")
+    elif distribution and is_shippable(entry):
+        errors.append(f"{cid}: build-your-own core must not be distributed")
+    elif not is_shippable(entry) and not is_build_your_own(recipe, entry):
         errors.append(f"{cid}: not a shippable catalog core")
 
     pin = recipe.get("pin")

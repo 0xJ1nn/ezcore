@@ -319,7 +319,7 @@ Rules — the same at install, at staging and before every session
 - At most 128 MiB and 20 000 files.
 - No file may carry the name of one of the manifest's `bios_files`. System
   data is the core's own data under the core's licence; **BIOS, firmware
-  and keys are never shipped** (§6).
+  and key files are never shipped** (§6).
 
 Copying: the app copies each declared folder into the system directory and
 writes `.ezcore-system-data` (`<core id> <version>`) inside it last. The copy

@@ -29,6 +29,7 @@
       "src": "Data/Sys"
     }
   ],
+  "distribution": "build-your-own",
   "hooks": [
     "dolphin_ios_fix"
   ],

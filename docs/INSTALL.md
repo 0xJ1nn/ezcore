@@ -115,7 +115,7 @@ with the catalog id in parentheses:
 | PlayStation | Geometry1 (`geometry1`) | `scph5500.bin` / `scph5501.bin` / `scph5502.bin` | optional — OpenBIOS fallback built in |
 | Dreamcast | DreamArc (`dreamarc`) | `dc/dc_boot.bin`, `dc/dc_flash.bin` | optional — HLE BIOS fallback built in |
 | DS | DualScreen (`dualscreen`) | `bios7.bin`, `bios9.bin`, `firmware.bin` | optional — FreeBIOS fallback built in |
-| GameCube/Wii | PowerCube (`powercube`) | `dolphin-emu/Sys/GC/<region>/IPL.bin` | optional (HLE default) |
+| GameCube/Wii | PowerCube (`powercube`) | `dolphin-emu/Sys/GC/<region>/IPL.bin` | optional (HLE default). Not distributed: build this core yourself |
 | NES (FDS) | NesByte (`nesbyte`) | `disksys.rom` | FDS titles only, optional |
 | PlayStation 2 | PlayStation 2 (LRPS2) (`lrps2`) | a folder `pcsx2/bios` with your dump | required (boot gate) |
 
@@ -129,8 +129,9 @@ with the catalog id in parentheses:
 
 ## Notice
 
-**ezCORE ships zero copyrighted content.** No ROMs, BIOS, firmware, keys,
-game art, or cheat databases are included or linked. You must provide your
+**ezCORE ships no game content.** No ROMs, console BIOS,
+firmware, game art, or cheat databases are included or linked. Some emulators
+contain console keys in their own source code; [DMCA.md](../DMCA.md) lists them. You must provide your
 own game dumps and firmware. See
 [TRADEMARKS.md](../TRADEMARKS.md), [DMCA.md](../DMCA.md),
 [CONTRIBUTING.md](../CONTRIBUTING.md).
