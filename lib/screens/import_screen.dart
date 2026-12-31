@@ -2288,7 +2288,7 @@ class _ReviewRow extends StatelessWidget {
         '${systemLabel(system)} · same file as one you have',
       _FileKind.noCore =>
         coreAvailable
-            ? '${systemLabel(system)} · install it in Systems, then add this again'
+            ? '${systemLabel(system)} · install it in Cores, then add this again'
             : '${systemLabel(system)} · cannot be played on this device yet',
       _FileKind.refused ||
       _FileKind.notGame => result.skippedReason ?? result.error ?? 'Not a game',

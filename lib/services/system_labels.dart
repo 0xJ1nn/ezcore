@@ -29,6 +29,7 @@ const systemLabels = <String, String>{
   'gg': 'Game Gear',
   'sg1000': 'SG-1000',
   'scd': 'Mega CD',
+  'segacd': 'Mega CD',
   'scumm': 'SCUMM',
   '3ds': 'Nintendo 3DS',
   'switch': 'Nintendo Switch',
@@ -36,6 +37,9 @@ const systemLabels = <String, String>{
   'wii': 'Wii',
   'naomi': 'NAOMI',
   'fds': 'Famicom Disk System',
+  'lcdhandheld': 'LCD Handheld',
+  'watara': 'Supervision',
+  'msx': 'MSX',
 };
 
 /// Short labels for compact surfaces (pickers, chip rows, tile corners).
@@ -65,6 +69,7 @@ const systemShortLabels = <String, String>{
   'gg': 'Game Gear',
   'sg1000': 'SG-1000',
   'scd': 'Mega CD',
+  'segacd': 'Mega CD',
   'scumm': 'SCUMM',
   '3ds': 'Nintendo 3DS',
   'switch': 'Nintendo Switch',
@@ -72,6 +77,9 @@ const systemShortLabels = <String, String>{
   'wii': 'Wii',
   'naomi': 'NAOMI',
   'fds': 'Famicom Disk',
+  'lcdhandheld': 'LCD Handheld',
+  'watara': 'Supervision',
+  'msx': 'MSX',
 };
 
 /// Manufacturer grouping, so the system picker can show the plate's
@@ -139,6 +147,9 @@ const systemCodes = <String, String>{
   'psx': 'PS1',
   'dc': 'DC',
   'psp': 'PSP',
+  'lcdhandheld': 'LCD',
+  'watara': 'SV',
+  'msx': 'MSX',
 };
 
 /// The design's compact code for [system], falling back to the short label.

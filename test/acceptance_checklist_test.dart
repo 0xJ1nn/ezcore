@@ -74,7 +74,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    for (final label in const ['Systems', 'Capsule', 'Settings']) {
+    for (final label in const ['Cores', 'Saves', 'Settings']) {
       expect(
         find.descendant(of: bar, matching: find.text(label)),
         findsOneWidget,

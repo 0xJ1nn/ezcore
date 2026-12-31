@@ -485,9 +485,9 @@ void main() {
         if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
       }
       expect(find.byType(AlertDialog), findsOneWidget);
-      // Once in the card's status line, once in the dialog.
+      // Once in the card, once in the detail panel, once in the dialog.
       expect(find.text(CoreDownloadFailure.checksumMismatch.sentence),
-          findsNWidgets(2));
+          findsNWidgets(3));
       // The status line carries the same sentence once the dialog closes.
       await tester.tap(find.widgetWithText(TextButton, 'Close'));
       for (var i = 0; i < 8; i++) {
@@ -684,14 +684,12 @@ void main() {
             CoreRelease.fromJson(shippedRelease()).unavailableMessage(platformKey)!;
         await pumpAbsent(tester, message);
         expect(find.text(message), findsWidgets);
-        expect(find.text('Not installed · ready to install'), findsNothing);
+        expect(find.text('Available to download'), findsNothing);
         expect(
           find.byWidgetPredicate(
-            (w) => w is Semantics &&
-                w.properties.label == 'Install' &&
-                w.properties.enabled == false,
+            (w) => w is Semantics && w.properties.label == 'Install',
           ),
-          findsOneWidget,
+          findsNothing,
           reason: 'no install button for a platform with no assets',
         );
       });
@@ -711,7 +709,7 @@ void main() {
       ));
       await tester.tap(find.text('Available'));
       await tester.pump();
-      expect(find.text('Not installed · ready to install'), findsWidgets);
+      expect(find.text('Available to download'), findsWidgets);
       expect(
         find.byWidgetPredicate(
           (w) => w is Semantics &&

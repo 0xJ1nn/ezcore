@@ -130,9 +130,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(
-      tester.getSemantics(find.bySemanticsLabel(RegExp('^Capsule'))),
+      tester.getSemantics(find.bySemanticsLabel(RegExp('^Saves'))),
       matchesSemantics(
-        label: 'Capsule',
+        label: 'Saves',
         isButton: true,
         hasSelectedState: true,
         isSelected: true,
@@ -159,7 +159,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('Systems, one needs a file'), findsOneWidget);
+    expect(find.bySemanticsLabel('Cores, one needs a file'), findsOneWidget);
     await tester.pumpWidget(
       _host(
         OrbitNav(
@@ -173,7 +173,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('Systems, 2 need a file'), findsOneWidget);
+    expect(find.bySemanticsLabel('Cores, 2 need a file'), findsOneWidget);
     await tester.pumpWidget(
       _host(
         OrbitNav(

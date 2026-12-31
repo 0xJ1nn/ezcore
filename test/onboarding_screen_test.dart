@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:ezcore/brand/brand_mark.dart';
 import 'package:ezcore/main.dart';
+import 'package:ezcore/models/core_manifest.dart';
 import 'package:ezcore/models/game_entry.dart';
 import 'package:ezcore/screens/import_screen.dart';
 import 'package:ezcore/screens/onboarding_screen.dart';
+import 'package:ezcore/services/core_downloader.dart';
+import 'package:ezcore/services/core_path_resolver.dart';
+import 'package:ezcore/services/hash_verifier.dart';
+import 'package:ezcore/services/local_data_dir.dart';
 import 'package:ezcore/state/app_state.dart';
+import 'package:ezcore/state/save_sync.dart';
 import 'package:ezcore/theme/symbols.dart';
 import 'package:ezcore/theme/tokens.dart';
 import 'package:ezcore/widgets/collection_view.dart' show libraryViewKey;
@@ -34,6 +43,55 @@ Widget _gated(AppState state) => MaterialApp(
     ),
   ),
 );
+
+class _FakeDirs implements LocalDataDirProvider {
+  _FakeDirs(this.dir);
+  final Directory dir;
+
+  @override
+  Future<Directory> localDataDir() async => dir;
+
+  @override
+  String localDataDirPath() => dir.path;
+}
+
+class _FakeFetcher implements CoreAssetFetcher {
+  _FakeFetcher(this.respond);
+  final Stream<List<int>> Function(Uri url) respond;
+  final List<Uri> seen = [];
+
+  @override
+  Stream<List<int>> open(Uri url) {
+    seen.add(url);
+    return respond(url);
+  }
+}
+
+CoreManifest _manifest(
+  String id,
+  List<String> systems, {
+  String? name,
+  String delivery = 'bundled',
+  required String pin,
+  String blockedReason = '',
+}) {
+  final key = CorePathResolver.currentPlatformKey();
+  return CoreManifest(
+    id: id,
+    name: name ?? (id[0].toUpperCase() + id.substring(1)),
+    version: '1.0',
+    license: 'GPL-2.0-or-later',
+    systems: systems,
+    extensions: const ['bin'],
+    cheatFamilies: const [],
+    cheatsSupported: false,
+    delivery: {Platform.operatingSystem: delivery},
+    artifacts: blockedReason.isEmpty && delivery != 'absent'
+        ? {key: pin}
+        : const {},
+    blockedReason: blockedReason,
+  );
+}
 
 void main() {
   group('first-run gate', () {
@@ -148,7 +206,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 800));
 
     expect(state.settings[libraryViewKey], 'shelf');
-    expect(find.text('Where are your games?'), findsOneWidget);
+    expect(find.text('Pick systems to set up'), findsOneWidget);
   });
 
   testWidgets('each look shows its own arrangement of covers', (tester) async {
@@ -198,7 +256,190 @@ void main() {
 
     expect(tester.getSize(find.byKey(const Key('step-dot-2'))).width, 24);
     expect(tester.getSize(find.byKey(const Key('step-dot-0'))).width, 6);
-    expect(tester.getSize(find.byKey(const Key('step-dot-3'))).width, 6);
+    expect(tester.getSize(find.byKey(const Key('step-dot-4'))).width, 6);
+  });
+
+  testWidgets(
+    'systems step installs selected downloadable cores and advances to game import',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final tmpDir = Directory.systemTemp.createTempSync('ezcore_onboard_dl');
+      addTearDown(() {
+        if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+      });
+      final bytes = utf8.encode('verified-dreamarc-bytes');
+      final pin = await tester.runAsync(() async {
+        final f = File('${tmpDir.path}/pin')..writeAsBytesSync(bytes);
+        return const DartHashVerifier().sha256File(f.path);
+      });
+      final fetcher = _FakeFetcher((_) => Stream.fromIterable([bytes]));
+      final dirs = _FakeDirs(tmpDir);
+      final dl = CoreDownloader(
+        dirs: dirs,
+        fetcher: fetcher,
+        hashes: const DartHashVerifier(),
+        isIOS: () => false,
+      );
+      final state = AppState.internal(
+        persistence: null,
+        saves: MemorySaveSyncProvider(),
+        coreDirProvider: dirs,
+        downloader: dl,
+      )..loaded = true;
+      final key = CorePathResolver.currentPlatformKey();
+      final dreamarc = _manifest(
+        'dreamarc',
+        ['dc'],
+        name: 'DreamArc',
+        delivery: 'download',
+        pin: pin!,
+      );
+      final held = _manifest(
+        'switch_hold',
+        ['switch'],
+        name: 'Switch',
+        delivery: 'absent',
+        pin: '',
+        blockedReason: 'on hold',
+      );
+      final absent = _manifest(
+        'bsnes',
+        ['snes'],
+        name: 'SuperBit',
+        delivery: 'absent',
+        pin: '',
+      );
+      state.registry.loadCatalog({
+        dreamarc.id: jsonEncode(dreamarc.toJson()),
+        held.id: jsonEncode(held.toJson()),
+        absent.id: jsonEncode(absent.toJson()),
+      });
+      state.coreRelease = CoreRelease.fromJson({
+        'repo': '0xJ1nn/ezcore',
+        'tag': 'v0.2.0',
+        'assets': {
+          key: {'dreamarc': 'dreamarc_libretro-$key.so'},
+        },
+      });
+
+      await tester.pumpWidget(
+        _app(OnboardingScreen(state: state, initialStep: 3)),
+      );
+      await tester.pump();
+
+      expect(find.text('Pick systems to set up'), findsOneWidget);
+      // Installable downloadable core is offered; held and absent cores are hidden.
+      expect(find.byKey(const Key('onboarding-core-dreamarc')), findsOneWidget);
+      expect(find.text('Dreamcast'), findsOneWidget);
+      expect(find.text('Nintendo Switch'), findsNothing);
+      expect(find.text('Super Nintendo'), findsNothing);
+
+      // Select Dreamcast and trigger install.
+      await tester.tap(find.byKey(const Key('onboarding-core-dreamarc')));
+      await tester.pump();
+      expect(find.text('Install 1 core'), findsOneWidget);
+
+      await tester.tap(find.text('Install 1 core'));
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        if (find.text('Where are your games?').evaluate().isNotEmpty) break;
+      }
+
+      // Core was downloaded, verified, and installed in the registry.
+      expect(fetcher.seen, hasLength(1));
+      expect(state.registry.isInstalled('dreamarc'), isTrue);
+      // Flow advanced cleanly to the games folder step, ready to import & play.
+      expect(find.text('Where are your games?'), findsOneWidget);
+
+      await tester.tap(find.text('Choose a folder'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.byType(ImportScreen), findsOneWidget);
+      expect(state.settings[OnboardingScreen.completeKey], isTrue);
+    },
+  );
+
+  testWidgets('systems step reports download failure cleanly and lets player continue', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final tmpDir = Directory.systemTemp.createTempSync('ezcore_onboard_fail');
+    addTearDown(() {
+      if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+    });
+    final pin = await tester.runAsync(() async {
+      final f = File('${tmpDir.path}/pin')..writeAsBytesSync(utf8.encode('good'));
+      return const DartHashVerifier().sha256File(f.path);
+    });
+    final fetcher = _FakeFetcher((_) => Stream.fromIterable([utf8.encode('bad')]));
+    final dirs = _FakeDirs(tmpDir);
+    final dl = CoreDownloader(
+      dirs: dirs,
+      fetcher: fetcher,
+      hashes: const DartHashVerifier(),
+      isIOS: () => false,
+    );
+    final state = AppState.internal(
+      persistence: null,
+      saves: MemorySaveSyncProvider(),
+      coreDirProvider: dirs,
+      downloader: dl,
+    )..loaded = true;
+    final key = CorePathResolver.currentPlatformKey();
+    final dreamarc = _manifest(
+      'dreamarc',
+      ['dc'],
+      name: 'DreamArc',
+      delivery: 'download',
+      pin: pin!,
+    );
+    state.registry.loadCatalog({dreamarc.id: jsonEncode(dreamarc.toJson())});
+    state.coreRelease = CoreRelease.fromJson({
+      'repo': '0xJ1nn/ezcore',
+      'tag': 'v0.2.0',
+      'assets': {
+        key: {'dreamarc': 'dreamarc_libretro-$key.so'},
+      },
+    });
+
+    await tester.pumpWidget(
+      _app(OnboardingScreen(state: state, initialStep: 3)),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('onboarding-core-dreamarc')));
+    await tester.pump();
+    await tester.tap(find.text('Install 1 core'));
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      if (find
+          .text(CoreDownloadFailure.checksumMismatch.sentence)
+          .evaluate()
+          .isNotEmpty) {
+        break;
+      }
+    }
+
+    expect(state.registry.isInstalled('dreamarc'), isFalse);
+    expect(
+      find.text(CoreDownloadFailure.checksumMismatch.sentence),
+      findsOneWidget,
+    );
+    // Player is not trapped: Skip advances to the games folder step.
+    await tester.tap(find.text('Skip'));
+    await tester.pump();
+    expect(find.text('Where are your games?'), findsOneWidget);
   });
 
   testWidgets('Not now finishes first run and lands on the library', (
@@ -213,6 +454,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     await tester.tap(find.text('Get started'));
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(find.text('Continue'));
     await tester.pump(const Duration(milliseconds: 250));
     await tester.tap(find.text('Continue'));
     await tester.pump(const Duration(milliseconds: 250));
@@ -242,7 +485,7 @@ void main() {
 
     final state = AppState.ephemeral();
     await tester.pumpWidget(
-      _app(OnboardingScreen(state: state, initialStep: 3)),
+      _app(OnboardingScreen(state: state, initialStep: 4)),
     );
     await tester.pump(const Duration(milliseconds: 700));
 

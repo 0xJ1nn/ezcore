@@ -19,8 +19,8 @@ class OrbitNavStop {
 /// The four switching spaces, in order. Add games is drawn separately.
 const orbitNavStops = <OrbitNavStop>[
   OrbitNavStop('library', 'Library', OrbitNavIcon.library),
-  OrbitNavStop('cores', 'Systems', OrbitNavIcon.systems),
-  OrbitNavStop('capsule', 'Capsule', OrbitNavIcon.capsule),
+  OrbitNavStop('cores', 'Cores', OrbitNavIcon.systems),
+  OrbitNavStop('capsule', 'Saves', OrbitNavIcon.capsule),
   OrbitNavStop('settings', 'Settings', OrbitNavIcon.settings),
 ];
 
@@ -464,7 +464,7 @@ class OrbitNavTab extends StatelessWidget {
   final bool showLabel;
   final double labelSize;
 
-  /// The amber dot on Systems when a system with games needs a file.
+  /// The amber dot on Cores when a system with games needs a file.
   final bool badge;
   final String badgeLabel;
   final FocusNode? focusNode;
@@ -680,7 +680,7 @@ class _TopLight extends CustomPainter {
   bool shouldRepaint(_TopLight old) => old.radius != radius;
 }
 
-/// The one navigation bar: Library, Systems, Capsule, Settings and Add games.
+/// The one navigation bar: Library, Cores, Saves, Settings and Add games.
 ///
 /// Its place comes from [OrbitNavPlacement]; its size from the room it is
 /// given (see [OrbitNavFit]).

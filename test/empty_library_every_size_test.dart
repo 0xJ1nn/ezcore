@@ -71,7 +71,7 @@ void main() {
           of: find.byType(EmptyLibrary),
           matching: find.byType(Scrollable),
         );
-        for (final label in ['Add games', 'Open Systems']) {
+        for (final label in ['Add games', 'Open Cores']) {
           final finder = find.text(label);
           expect(finder, findsOneWidget, reason: label);
           // A short window scrolls: bring the action into view the way a

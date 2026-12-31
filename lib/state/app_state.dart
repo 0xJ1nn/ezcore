@@ -332,10 +332,10 @@ class AppState extends ChangeNotifier {
 
   /// Why [m] cannot be installed here, or null when it can.
   ///
-  /// A manifest that says `download` on a platform with no published asset is
-  /// not installable: the Core Manager says so instead of offering a button
-  /// that would fail. The sentence comes from the generated release map, so
-  /// the message and the assets never disagree.
+  /// A manifest that says `download` on a platform with no published asset, or
+  /// a bundled core with no build for this device's architecture, is not
+  /// installable: the Cores screen and onboarding hide it instead of offering
+  /// a button that would fail.
   String? coreUnavailableReason(CoreManifest m) {
     final key = CorePathResolver.currentPlatformKey();
     final delivery = m.delivery[Platform.operatingSystem];
@@ -352,20 +352,43 @@ class AppState extends ChangeNotifier {
       if (release == null || release.assetName(key, m.id) == null) {
         return plainAbsence();
       }
+      if (m.artifacts.isEmpty ||
+          (m.artifacts[key] == null &&
+              m.artifacts.keys.any((k) => k.contains('-')))) {
+        return 'Not available on this device';
+      }
       return null;
     }
-    // Bundled cores install offline — except on a platform that publishes
-    // no binaries at all (today: Windows). There is no verified build to
-    // install there, so offering the button would be a lie.
-    final release = coreRelease;
-    if (m.artifacts[key] == null &&
-        release != null &&
-        !release.hasAssetsFor(key) &&
-        release.unavailableMessage(key) != null) {
+    // Bundled cores install offline only when a build for this device exists.
+    if (m.artifacts.isEmpty) {
       return plainAbsence();
+    }
+    if (m.artifacts[key] == null) {
+      final release = coreRelease;
+      if (release != null &&
+          !release.hasAssetsFor(key) &&
+          release.unavailableMessage(key) != null) {
+        return plainAbsence();
+      }
+      if (m.artifacts.keys.any((k) => k.contains('-'))) {
+        return 'Not available on this device';
+      }
     }
     return null;
   }
+
+  /// Whether [m] can be installed on this device (not on hold and has a
+  /// deliverable build here).
+  bool isCoreInstallable(CoreManifest m) =>
+      !m.blocked && coreUnavailableReason(m) == null;
+
+  /// Cores shown in the default catalog for this device: installed cores
+  /// (including user packages) plus cores that can actually be installed here.
+  /// Held cores and cores with no build for this device are excluded.
+  List<CoreManifest> get availableCatalog => [
+    for (final m in registry.catalog)
+      if (registry.isInstalled(m.id) || isCoreInstallable(m)) m,
+  ];
 
   /// Adds a core to the registry. Download-delivery cores without a
   /// verified vault copy are fetched first (sha256-checked against the

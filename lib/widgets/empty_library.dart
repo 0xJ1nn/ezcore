@@ -38,7 +38,7 @@ class EmptyLibrary extends StatelessWidget {
   Widget build(BuildContext context) {
     final secondaryLabel = onOpenSystems == null
         ? 'Choose a folder'
-        : 'Open Systems';
+        : 'Open Cores';
     return LayoutBuilder(
       builder: (context, c) {
         final contentHeight = c.maxHeight;
