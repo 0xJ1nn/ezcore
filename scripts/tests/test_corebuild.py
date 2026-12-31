@@ -183,10 +183,10 @@ class CoverageTest(unittest.TestCase):
 
     def test_every_shippable_core_has_one_recipe_and_one_lock_entry(self):
         shippable = {cid for cid, m in self.catalog.items() if cb.is_shippable(m)}
-        self.assertEqual(len(shippable), 18)
+        self.assertEqual(len(shippable), 17)
         own = {cid for cid, rec in self.recipes.items()
                if cb.is_build_your_own(rec, self.catalog[cid])}
-        self.assertEqual(own, {"powercube"})
+        self.assertEqual(own, {"dualvu", "powercube"})
         self.assertEqual(set(self.recipes), shippable | own)
         self.assertEqual(set(self.lock["cores"]), shippable | own)
         self.assertEqual(self.recipes.keys() & {"citra_hold", "switch_hold"}, set())
