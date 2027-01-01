@@ -105,11 +105,15 @@ class PackageValidationReport {
   ///   [defaultMaxPackageBytes].
   /// - [maxManifestBytes]: byte cap for `manifest.json`; defaults to
   ///   [defaultMaxManifestBytes].
+  /// - [checkDirectoryName]: whether `manifest.id` must equal the package
+  ///   directory's basename. True for on-disk directory packages; false when
+  ///   validating an extracted single-file archive.
   static Future<PackageValidationReport> validate(
     Directory package, {
     Set<String>? allowedFields,
     int? maxPackageBytes,
     int? maxManifestBytes,
+    bool checkDirectoryName = true,
   }) async {
     final report = PackageValidationReport._(
       package.path,
@@ -119,13 +123,13 @@ class PackageValidationReport {
     final manifestCap = maxManifestBytes ?? defaultMaxManifestBytes;
 
     if (!await package.exists()) {
-      report.errors.add('package directory does not exist: ${package.path}');
+      report.errors.add('package directory does not exist');
       return report;
     }
 
     final manifest = File('${package.path}/manifest.json');
     if (!await manifest.exists()) {
-      report.errors.add('manifest.json is missing in ${package.path}');
+      report.errors.add('manifest.json is missing');
       await _scanPackage(package, report, cap);
       return report;
     }
@@ -133,8 +137,8 @@ class PackageValidationReport {
     List<int> bytes;
     try {
       bytes = await manifest.readAsBytes();
-    } catch (e) {
-      report.errors.add('manifest.json could not be read: $e');
+    } catch (_) {
+      report.errors.add('manifest.json could not be read');
       await _scanPackage(package, report, cap);
       return report;
     }
@@ -145,12 +149,19 @@ class PackageValidationReport {
       );
     }
 
-    final text = utf8.decode(bytes);
+    final String text;
+    try {
+      text = utf8.decode(bytes);
+    } catch (_) {
+      report.errors.add('manifest.json is not valid UTF-8');
+      await _scanPackage(package, report, cap);
+      return report;
+    }
     dynamic json;
     try {
       json = jsonDecode(text);
-    } catch (e) {
-      report.errors.add('manifest.json is not valid JSON: $e');
+    } catch (_) {
+      report.errors.add('manifest.json is not valid JSON');
       await _scanPackage(package, report, cap);
       return report;
     }
@@ -162,7 +173,12 @@ class PackageValidationReport {
       return report;
     }
 
-    _validateManifest(json as Map<String, dynamic>, report, package);
+    _validateManifest(
+      json as Map<String, dynamic>,
+      report,
+      package,
+      checkDirectoryName: checkDirectoryName,
+    );
     // layouts/ (controls as data): every file a valid layout for a system this core
     // declares. Same rules the loader applies at play time.
     final systems = json['systems'];
@@ -204,8 +220,9 @@ class PackageValidationReport {
   static void _validateManifest(
     Map<String, dynamic> manifest,
     PackageValidationReport report,
-    Directory package,
-  ) {
+    Directory package, {
+    required bool checkDirectoryName,
+  }) {
     // Unknown top-level fields.
     for (final key in manifest.keys) {
       if (!report.allowedFields.contains(key)) {
@@ -213,7 +230,8 @@ class PackageValidationReport {
       }
     }
 
-    // id: present, well-formed, and matching the package directory name.
+    // id: present, well-formed, and matching the package directory name when
+    // validating a directory package on disk.
     final id = manifest['id'];
     if (id == null || id is! String || id.isEmpty) {
       report.errors.add('missing or non-string "id"');
@@ -221,13 +239,17 @@ class PackageValidationReport {
       if (!_idRegex.hasMatch(id)) {
         report.errors.add('id "$id" must match [a-z0-9_]+');
       }
-      final parts = package.path.split(RegExp(r'[\\/]'));
-      final dirName = parts.lastWhere(
-        (p) => p.isNotEmpty,
-        orElse: () => package.path,
-      );
-      if (id != dirName) {
-        report.errors.add('id "$id" does not match directory name "$dirName"');
+      if (checkDirectoryName) {
+        final parts = package.path.split(RegExp(r'[\\/]'));
+        final dirName = parts.lastWhere(
+          (p) => p.isNotEmpty,
+          orElse: () => package.path,
+        );
+        if (id != dirName) {
+          report.errors.add(
+            'id "$id" does not match directory name "$dirName"',
+          );
+        }
       }
     }
 
@@ -242,7 +264,7 @@ class PackageValidationReport {
           if (pin is! String || !_pinRegex.hasMatch(pin)) {
             report.errors.add(
               'artifact pin for "${e.key}" is not a 64-char lowercase hex '
-              'string: $pin',
+              'string',
             );
           }
         }
@@ -299,28 +321,27 @@ class PackageValidationReport {
         followLinks: false,
       )) {
         if (entity is Link) {
-          report.errors.add('symlink found in package: ${entity.path}');
+          report.errors.add('symlink found in package');
           continue;
         }
         if (entity is File) {
           int size = 0;
           try {
             size = await entity.length();
-          } catch (e) {
-            report.warnings.add('cannot read size of ${entity.path}: $e');
+          } catch (_) {
+            report.warnings.add('cannot read size of a file in package');
           }
           totalBytes += size;
           if (totalBytes > maxPackageBytes && !oversize) {
             oversize = true;
             report.errors.add(
-              'package exceeds size cap of $maxPackageBytes bytes '
-              '(running total $totalBytes at ${entity.path})',
+              'package exceeds size cap of $maxPackageBytes bytes',
             );
           }
         }
       }
-    } catch (e) {
-      report.errors.add('failed to scan package: $e');
+    } catch (_) {
+      report.errors.add('failed to scan package');
     }
   }
 }

@@ -3,6 +3,7 @@
 import 'dart:io';
 
 import '../models/core_manifest.dart';
+import 'core_artifact_layout.dart';
 import 'hash_verifier.dart';
 import 'local_data_dir.dart';
 
@@ -26,43 +27,17 @@ class CorePath {
 
 /// Resolves core artifacts on disk and verifies their SHA-256 pins.
 ///
-/// The current platform-arch key is derived from `Platform.operatingSystem`
-/// and the host `Platform.version` / `abi`. The artifact lives under
-/// `<localDataDir>/cores/<id>/<id>.so|dylib|dll`. Before launch, the file
-/// is hashed and compared to the pin in the manifest; mismatches throw.
+/// The current platform-arch key comes from [CoreArtifactLayout.platformKey].
+/// The artifact lives under `<localDataDir>/cores/<id>/<id>.so|dylib|dll`.
+/// Before launch, the file is hashed and compared to the pin in the manifest;
+/// mismatches throw.
 class CorePathResolver {
   CorePathResolver(this._dirProvider, this._hashVerifier);
   final LocalDataDirProvider _dirProvider;
   final HashVerifier _hashVerifier;
 
   /// Resolves the platform-arch key for the running host.
-  ///
-  /// macOS on ARM returns `macos-arm64`, macOS on x64 returns `macos-x64`,
-  /// Linux on x64 returns `linux-x64`, Windows on x64 returns `windows-x64`,
-  /// Android on ARM64 returns `android-arm64`, iOS on ARM64 returns `ios-arm64`.
-  static String currentPlatformKey() {
-    final os = Platform.operatingSystem;
-    String arch = 'unknown';
-    if (Platform.isMacOS) {
-      // ARM detection: Process.run 'uname -m' is the canonical check.
-      try {
-        final r = Process.runSync('uname', ['-m']);
-        if (r.exitCode == 0) {
-          final out = r.stdout.toString().trim();
-          arch = out == 'arm64' ? 'arm64' : 'x64';
-        }
-      } catch (_) {
-        arch = 'arm64'; // assume ARM on modern Apple Silicon
-      }
-    } else if (Platform.isLinux || Platform.isWindows) {
-      arch = 'x64';
-    } else if (Platform.isAndroid) {
-      arch = 'arm64';
-    } else if (Platform.isIOS) {
-      arch = 'arm64';
-    }
-    return '$os-$arch';
-  }
+  static String currentPlatformKey() => CoreArtifactLayout.platformKey;
 
   /// Resolves a core's artifact path from the manifest.
   ///
@@ -74,12 +49,11 @@ class CorePathResolver {
     final sha = manifest.artifacts[key];
     if (sha == null) return null;
     final dir = await _dirProvider.localDataDir();
-    final ext = Platform.isWindows
-        ? 'dll'
-        : Platform.isMacOS || Platform.isIOS
-            ? 'dylib'
-            : 'so';
-    final file = File('${dir.path}/cores/${manifest.id}/${manifest.id}.$ext');
+    final file = CoreArtifactLayout.stagedLibrary(
+      dir,
+      manifest.id,
+      platformKey: key,
+    );
     if (!file.existsSync()) return null;
     return CorePath(path: file.path, sha256: sha, platformKey: key);
   }
