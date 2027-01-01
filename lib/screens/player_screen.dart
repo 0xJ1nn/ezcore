@@ -248,8 +248,25 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool leaving = false;
   late final Future<void> opening;
 
-  Future<void> _recordPlaytime(int ms) =>
-      widget.state.addPlaytime(widget.gameId, ms);
+  bool _disposing = false;
+
+  Future<void> _recordPlaytime(int ms) {
+    if (_disposing) {
+      final done = Completer<void>();
+      // Defer AppState notification past widget teardown so listeners do not
+      // trigger markNeedsBuild while the widget tree is locked.
+      scheduleMicrotask(() async {
+        try {
+          await widget.state.addPlaytime(widget.gameId, ms);
+          done.complete();
+        } catch (e, st) {
+          done.completeError(e, st);
+        }
+      });
+      return done.future;
+    }
+    return widget.state.addPlaytime(widget.gameId, ms);
+  }
 
   /// Starts or stops the play clock to match the session: it runs only while
   /// the game does, and so does the hold on the display.
@@ -703,6 +720,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   @override
   void dispose() {
+    _disposing = true;
     padNavigationEnabled.value = true;
     leaving = true;
     _cancelPad?.call();

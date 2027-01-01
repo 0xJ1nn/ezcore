@@ -20,6 +20,7 @@ import 'dart:ui' as ui;
 
 import 'package:ezcore/controls/control_layout.dart';
 import 'package:ezcore/controls/control_overlay.dart';
+import 'package:ezcore/controls/retro_keys.dart';
 import 'package:ezcore/emu/pcm_output.dart';
 import 'package:ezcore/emu/player_controller.dart';
 import 'package:ezcore/main.dart';
@@ -254,6 +255,9 @@ class _Run {
           file.absolute.path,
           knownShas: state.games.map((g) => g.sha1).toSet(),
           catalog: {for (final m in state.registry.catalog) m.id: m},
+          installedCoreIds: state.registry.installedCores
+              .map((m) => m.id)
+              .toSet(),
         );
     final game = imported.game;
     if (game == null) {
@@ -270,6 +274,7 @@ class _Run {
     state.addGame(game);
     await state.persist();
     await start(game.id);
+    core = state.games.firstWhere((g) => g.id == game.id).coreId;
 
     await picture();
     await sound();
@@ -683,7 +688,10 @@ class _Run {
       : ValueKey('pause-row-$id');
 
   Future<void> menu() async {
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    final key = keyboardFirstSystems.contains(system)
+        ? LogicalKeyboardKey.f12
+        : LogicalKeyboardKey.escape;
+    await tester.sendKeyEvent(key);
     await _until(
       tester,
       () => find.byKey(_row('resume')).evaluate().isNotEmpty,

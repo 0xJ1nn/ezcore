@@ -7,6 +7,9 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- Launching a game whose saved core is not installed now picks an installed core for that game's system before falling back by file extension, so `.bin` and `.exe` games do not start under another system's core. Importing games likewise prefers an installed core, then a core available on the current platform, over cores marked absent for the platform. [ios, android, macos, linux, windows]
+- Closing the player screen directly while play time is running no longer notifies listeners during widget teardown. [ios, android, macos, linux, windows]
+- PlayStation executables with the `PS-X EXE` header are recognised as PlayStation games at import instead of being rejected as invalid `.exe` files, while DOS `MZ` executables remain recognised as DOS and unrecognised `.exe` files stay rejected. [ios, android, macos, linux, windows]
 - Leaving a game can no longer crash the app while its last picture is still being read. [linux, windows]
 - Synced snapshots created independently under the same name on multiple devices now converge to the same slot assignment in any merge order without losing either snapshot. [ios, android, macos, linux, windows]
 - Games on Android run on their own thread, as on Linux and Windows, so a busy screen in the app no longer makes a game stutter. [android]

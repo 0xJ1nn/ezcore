@@ -562,6 +562,124 @@ void main() {
       expect(result.game!.system, 'nes');
     });
 
+    test('prefers a platform-deliverable core over an earlier absent core',
+        () async {
+      final os = Platform.operatingSystem;
+      final platformCatalog = <String, CoreManifest>{
+        'alpha_absent': CoreManifest(
+          id: 'alpha_absent',
+          name: 'Alpha Absent',
+          version: '1.0',
+          license: 'MIT',
+          systems: const ['snes'],
+          extensions: const ['sfc'],
+          cheatFamilies: const [],
+          cheatsSupported: false,
+          delivery: {os: 'absent'},
+          artifacts: const {},
+        ),
+        'zeta_ready': CoreManifest(
+          id: 'zeta_ready',
+          name: 'Zeta Ready',
+          version: '1.0',
+          license: 'MIT',
+          systems: const ['snes'],
+          extensions: const ['sfc'],
+          cheatFamilies: const [],
+          cheatsSupported: false,
+          delivery: {os: 'bundled'},
+          artifacts: const {},
+        ),
+      };
+      final file = await createFakeRom(tmpDir, 'harbor_quest', 'sfc');
+      hashVerifier = FakeHashVerifier({file.path: 'sha-harbor'});
+      importer = ContentImporter(hashVerifier);
+
+      final result = await importer.importFile(
+        file.path,
+        knownShas: {},
+        catalog: platformCatalog,
+      );
+      expect(result.isSuccess, isTrue,
+          reason: result.skippedReason ?? result.error);
+      expect(result.game!.coreId, 'zeta_ready');
+    });
+
+    test('prefers an installed core over an earlier deliverable core',
+        () async {
+      final os = Platform.operatingSystem;
+      final platformCatalog = <String, CoreManifest>{
+        'alpha_deliverable': CoreManifest(
+          id: 'alpha_deliverable',
+          name: 'Alpha Deliverable',
+          version: '1.0',
+          license: 'MIT',
+          systems: const ['snes'],
+          extensions: const ['sfc'],
+          cheatFamilies: const [],
+          cheatsSupported: false,
+          delivery: {os: 'bundled'},
+          artifacts: const {},
+        ),
+        'zeta_installed': CoreManifest(
+          id: 'zeta_installed',
+          name: 'Zeta Installed',
+          version: '1.0',
+          license: 'MIT',
+          systems: const ['snes'],
+          extensions: const ['sfc'],
+          cheatFamilies: const [],
+          cheatsSupported: false,
+          delivery: {os: 'absent'},
+          artifacts: const {},
+        ),
+      };
+      final file = await createFakeRom(tmpDir, 'lantern_valley', 'sfc');
+      hashVerifier = FakeHashVerifier({file.path: 'sha-lantern'});
+      importer = ContentImporter(hashVerifier);
+
+      final result = await importer.importFile(
+        file.path,
+        knownShas: {},
+        catalog: platformCatalog,
+        installedCoreIds: const {'zeta_installed'},
+      );
+      expect(result.isSuccess, isTrue,
+          reason: result.skippedReason ?? result.error);
+      expect(result.game!.coreId, 'zeta_installed');
+    });
+
+    test('falls back to a non-blocked core when all matching cores are absent on the platform',
+        () async {
+      final platformCatalog = <String, CoreManifest>{
+        'alpha_absent': const CoreManifest(
+          id: 'alpha_absent',
+          name: 'Alpha Absent',
+          version: '1.0',
+          license: 'MIT',
+          systems: ['snes'],
+          extensions: ['sfc'],
+          cheatFamilies: [],
+          cheatsSupported: false,
+          delivery: {'linux': 'absent'},
+          artifacts: {},
+        ),
+      };
+      final file = await createFakeRom(tmpDir, 'cinder_ridge', 'sfc');
+      hashVerifier = FakeHashVerifier({file.path: 'sha-cinder'});
+      importer = ContentImporter(hashVerifier);
+
+      final result = await importer.importFile(
+        file.path,
+        knownShas: {},
+        catalog: platformCatalog,
+        platform: 'linux',
+      );
+      expect(result.isSuccess, isTrue,
+          reason: result.skippedReason ?? result.error);
+      expect(result.game!.coreId, 'alpha_absent');
+    });
+
   });
 }
 
