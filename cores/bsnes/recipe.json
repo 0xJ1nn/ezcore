@@ -1,0 +1,52 @@
+{
+  "build": {
+    "args": {
+      "android-arm64": [
+        "openmp=false"
+      ],
+      "default": [
+        "target=libretro",
+        "local=false"
+      ]
+    },
+    "dir": "bsnes",
+    "jobs": 2,
+    "system": "make",
+    "target": "libretro"
+  },
+  "hooks": [],
+  "id": "bsnes",
+  "license_files": [
+    "LICENSE.txt",
+    "GPLv3.txt"
+  ],
+  "outputs": {
+    "android-arm64": "out/bsnes_libretro.so",
+    "linux-x64": "out/bsnes_libretro.so"
+  },
+  "patches": [
+    {
+      "path": "patches/bsnes/0001-libretro-unix-link.patch",
+      "repo": "."
+    }
+  ],
+  "pin": "11fa5e7608b6cc887d900541feef38a5947a8c6f",
+  "pin_verified": true,
+  "pinned_targets": [
+    "android-arm64",
+    "linux-x64"
+  ],
+  "platforms": [
+    "android-arm64",
+    "linux-x64"
+  ],
+  "schema": 1,
+  "sign": {},
+  "source_dir": "bsnes",
+  "strip": {
+    "android-arm64": "llvm-strip -g",
+    "linux-x64": "strip -g"
+  },
+  "submodules": false,
+  "upstream": "https://github.com/bsnes-emu/bsnes.git"
+}

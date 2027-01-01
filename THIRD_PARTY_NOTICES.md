@@ -51,6 +51,7 @@ remain in-tree as build recipes. Licenses and upstream sources:
 | `gw` | PocketTick (invented ezCORE name) | Zlib (zlib/libpng, © 2015 Andre Leiradella) | libretro/gw-libretro (Andre Leiradella) |
 | `potator` | SpritePocket (invented ezCORE name) | Unlicense (public-domain dedication) | libretro/potator (based on Normmatt's emulator) |
 | `zigzag` | ZigZag (invented ezCORE name) | GPL-3.0-only | drhelius/Gearsystem (libretro target) |
+| `bsnes` | SuperBit (invented ezCORE name) | GPL-3.0-only | bsnes-emu/bsnes (in-tree libretro target) |
 
 Notes:
 

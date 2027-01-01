@@ -184,6 +184,7 @@ credited by name wherever the core appears (repo description, core README,
 | RealMode | DOS | DOSBox Pure (libretro/dosbox-pure) | GPL-2.0-or-later |
 | PointClick | SCUMM / adventure | ScummVM (scummvm/scummvm) | GPL-3.0-or-later |
 | ZigZag | Master System / Game Gear | Gearsystem (drhelius/Gearsystem) | GPL-3.0-only |
+| SuperBit | SNES | bsnes (bsnes-emu/bsnes) | GPL-3.0-only |
 
 Cores with a non-commercial upstream licence are not part of ezCORE and are
 never distributed as binaries.

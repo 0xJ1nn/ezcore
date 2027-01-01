@@ -90,6 +90,8 @@ class BuildCoreRecipeTest(unittest.TestCase):
         self.assertIn("https://github.com/bsnes-emu/bsnes.git", body)
         self.assertIn('fetch --depth 1 origin "$BSNES_SHA"', body)
         self.assertIn('--detach "$BSNES_SHA"', body)
+        self.assertIn("openmp=false", body)
+        self.assertIn("-static-libstdc++", body)
         self.assertNotIn("bsnes-mercury", body)
 
     def test_held_cores_have_no_source(self):

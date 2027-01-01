@@ -183,7 +183,7 @@ class CoverageTest(unittest.TestCase):
 
     def test_every_shippable_core_has_one_recipe_and_one_lock_entry(self):
         shippable = {cid for cid, m in self.catalog.items() if cb.is_shippable(m)}
-        self.assertEqual(len(shippable), 17)
+        self.assertEqual(len(shippable), 18)
         own = {cid for cid, rec in self.recipes.items()
                if cb.is_build_your_own(rec, self.catalog[cid])}
         self.assertEqual(own, {"dualvu", "powercube"})
@@ -215,6 +215,7 @@ class CoverageTest(unittest.TestCase):
 
     def test_known_pins_are_the_recorded_build_commits(self):
         recorded = {
+            "bsnes": "11fa5e7608b6cc887d900541feef38a5947a8c6f",
             "dualvu": "d44bfa1814b729d4a3ed3c6c3a945432d5ee5bbe",
             "gw": "91d599b951e7bfe7e040347f58667cba20074adc",
             "potator": "227c5f6f3ce74d32e9002ce24c1420288559a860",
@@ -390,7 +391,7 @@ class DriverArgumentTest(unittest.TestCase):
         rc, text = self.quiet(["--platform", "linux", "--all", "--dry-run",
                                "--out", str(out_dir)])
         self.assertEqual(rc, 0, text)
-        self.assertIn("19 core(s)", text)
+        self.assertIn("20 core(s)", text)
         self.assertIn("potator", text)
         self.assertIn("227c5f6f3ce74d32e9002ce24c1420288559a860", text)
         self.assertFalse(out_dir.exists())

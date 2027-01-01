@@ -42,6 +42,9 @@ void main() {
   /// A core leaves this map when a release ships it; the entry exists so an
   /// unverified pin cannot hide behind "not published yet".
   const neverPublished = <String, String>{
+    'bsnes':
+        'added after the last release; the pin records two clean builds of the '
+        'pinned commit that gave the same bytes, and no package has it yet',
     'lrps2':
         'added after the last release; its Linux library has never been built '
         'into a package, so the pin records a build no one has received',
