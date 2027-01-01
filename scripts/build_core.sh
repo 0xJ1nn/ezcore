@@ -368,9 +368,15 @@ build_bsnes() {
     git -C "$SRC_DIR/bsnes" apply "$patch"
   fi
   local plat="$MAKE_PLATFORM"
-  [ "$PLATFORM" = android ] && plat="platform=unix"
+  local extra=()
+  if [ "$PLATFORM" = android ]; then
+    plat="platform=unix"
+    # Android ships neither libc++_shared.so nor libomp.so: disable OpenMP and
+    # link the C++ runtime statically so dlopen succeeds on a device.
+    extra=(openmp=false "LDFLAGS=${LDFLAGS:-} -static-libstdc++")
+  fi
   MAKE_PLATFORM_OVERRIDE="$plat" \
-    core_make "$SRC_DIR/bsnes/bsnes" target=libretro local=false
+    core_make "$SRC_DIR/bsnes/bsnes" target=libretro local=false ${extra[@]+"${extra[@]}"}
   # The libretro target names its output bsnes_libretro.<ext> on every
   # platform; iOS appends _ios to the dylib name.
   out="bsnes_libretro.$LIB_SUFFIX"
@@ -1436,7 +1442,7 @@ TIER1="pocketbit advancebit realmode"
 
 # Platform tiers (docs/MATRIX.md records per-core results).
 # Android: dynarec allowed; software + JIT-capable make/cmake cores.
-TIER_ANDROID="pocketbit advancebit nesbyte joystick cardcon realmode pointclick zigzag"
+TIER_ANDROID="pocketbit advancebit nesbyte bsnes joystick cardcon realmode pointclick zigzag"
 # iOS: pure-interpreter make cores only. mgba/melonds/JIT-default cores stay
 # out until an explicit interpreter flag is verified (manifest rule).
 TIER_IOS="pocketbit nesbyte joystick cardcon realmode pointclick"

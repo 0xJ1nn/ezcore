@@ -22,11 +22,14 @@
   "delivery": {
     "macos": "absent",
     "windows": "absent",
-    "linux": "absent",
-    "android": "absent",
+    "linux": "bundled",
+    "android": "bundled",
     "ios": "absent"
   },
-  "artifacts": {},
+  "artifacts": {
+    "linux-x64": "8fff24a44760b6eaf569234a1a26d90dbeb873a3eb0db2f611bed7ece5c9bc46",
+    "android-arm64": "754d812f7920f5bd72def08a79b028465089a8ac2ad00d9e6400150bedf1f222"
+  },
   "execution": {
     "macos": "interpreter",
     "windows": "interpreter",

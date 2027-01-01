@@ -2,7 +2,7 @@ diff --git i/bsnes/target-libretro/GNUmakefile w/bsnes/target-libretro/GNUmakefi
 index 53ebb7dda..2965e5561 100644
 --- i/bsnes/target-libretro/GNUmakefile
 +++ w/bsnes/target-libretro/GNUmakefile
-@@ -17,7 +17,14 @@ objects := $(patsubst %,obj/%.o,$(objects))
+@@ -17,7 +17,15 @@ objects := $(patsubst %,obj/%.o,$(objects))
  obj/libretro.o: target-libretro/libretro.cpp
  
  all: $(objects)
@@ -10,10 +10,11 @@ index 53ebb7dda..2965e5561 100644
 +ifeq ($(platform),unix)
 +	# Non-desktop Unix hosts (Android, BSD-style toolchains) have no link
 +	# branch upstream. Link like Linux, but leave -lgomp out of the command:
-+	# $(options) already carries -fopenmp, and the compiler driver then picks
-+	# the runtime that matches it (libgomp with GCC, libomp with clang on
-+	# Android).
-+	$(strip $(compiler) -o out/$(name).so -shared $(objects) -Wl,--no-undefined -Wl,--version-script=target-libretro/link.T -Wl,-Bdynamic $(options))
++	# $(options) already carries -fopenmp when openmp=true, and the compiler
++	# driver then picks the runtime that matches it (libgomp with GCC,
++	# libomp with clang). $(LDFLAGS) lets Android pass -static-libstdc++ so
++	# the library does not depend on libc++_shared.so.
++	$(strip $(compiler) -o out/$(name).so -shared $(objects) -Wl,--no-undefined -Wl,--version-script=target-libretro/link.T -Wl,-Bdynamic $(options) $(LDFLAGS))
 +else ifeq ($(platform),linux)
  	$(strip $(compiler) -o out/$(name).so -shared $(objects) -Wl,--no-undefined -Wl,--version-script=target-libretro/link.T -lgomp -Wl,-Bdynamic $(options))
  else ifeq ($(platform),haiku)

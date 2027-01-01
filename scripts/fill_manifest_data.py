@@ -57,6 +57,8 @@ EXECUTION = {
     "gw": INTERP_ALL,
     # Gearsystem's Z80 is interpreted on every platform we ship.
     "zigzag": INTERP_ALL,
+    # bsnes (SuperBit) interprets the 65c816/SPC700 on every platform we ship.
+    "bsnes": INTERP_ALL,
 }
 
 # Verified against libretro docs/.info (cheats = "true"); families must exist
@@ -114,6 +116,13 @@ _DOWNLOAD_DESKTOP = {
 # Android/iOS need separate packaging. Bundled like the other verifiable
 # desktop cores (the download set is reserved for the staged giants).
 _PLATFORM_LIMITED = {
+    "bsnes": {
+        "macos": "absent",
+        "windows": "absent",
+        "linux": "bundled",
+        "android": "bundled",
+        "ios": "absent",
+    },
     "lrps2": {
         "macos": "absent",
         "windows": "absent",

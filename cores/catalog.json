@@ -54,15 +54,18 @@
     "version": "0.11-dev"
   },
   "bsnes": {
-    "artifacts": {},
+    "artifacts": {
+      "android-arm64": "754d812f7920f5bd72def08a79b028465089a8ac2ad00d9e6400150bedf1f222",
+      "linux-x64": "8fff24a44760b6eaf569234a1a26d90dbeb873a3eb0db2f611bed7ece5c9bc46"
+    },
     "bios_files": [],
     "bios_required": false,
     "cheat_families": [],
     "cheats_supported": false,
     "delivery": {
-      "android": "absent",
+      "android": "bundled",
       "ios": "absent",
-      "linux": "absent",
+      "linux": "bundled",
       "macos": "absent",
       "windows": "absent"
     },
