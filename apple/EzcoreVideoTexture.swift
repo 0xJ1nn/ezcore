@@ -46,22 +46,25 @@ final class EzcoreVideoTexture: NSObject, FlutterTexture {
     }
 
     /// Flutter calls this on the raster thread. The returned buffer is
-    /// retained; the caller releases it. Re-presenting the last buffer until a
-    /// new frame arrives avoids blank frames between copies.
+    /// retained; the caller releases it. A newly ready frame replaces the
+    /// presented slot; repeating the last presented buffer when idle avoids
+    /// blank frames between copies.
     func copyPixelBuffer() -> Unmanaged<CVPixelBuffer>? {
         lock.lock()
         defer { lock.unlock() }
+        if let index = ready, index < slots.count {
+            if let previous = presented, previous != index, previous < states.count {
+                states[previous] = .free
+            }
+            states[index] = .presented
+            presented = index
+            ready = nil
+            return Unmanaged.passRetained(slots[index])
+        }
         if let index = presented, index < slots.count {
             return Unmanaged.passRetained(slots[index])
         }
-        guard let index = ready, index < slots.count else { return nil }
-        if let previous = presented, previous != index, previous < states.count {
-            states[previous] = .free
-        }
-        states[index] = .presented
-        presented = index
-        ready = nil
-        return Unmanaged.passRetained(slots[index])
+        return nil
     }
 
     /// Copies one XRGB8888 frame into a locked pool buffer and presents it.
@@ -73,9 +76,18 @@ final class EzcoreVideoTexture: NSObject, FlutterTexture {
               width <= Self.maxDimension, height <= Self.maxDimension else { return false }
 
         lock.lock()
-        guard let index = acquireSlot(width: width, height: height),
-              CVPixelBufferLockBaseAddress(slots[index], CVPixelBufferLockFlags(rawValue: 0)) == kCVReturnSuccess,
-              let base = CVPixelBufferGetBaseAddress(slots[index]) else {
+        guard let index = acquireSlot(width: width, height: height) else {
+            lock.unlock()
+            return false
+        }
+        guard CVPixelBufferLockBaseAddress(slots[index], CVPixelBufferLockFlags(rawValue: 0)) == kCVReturnSuccess else {
+            abortWrite(index)
+            lock.unlock()
+            return false
+        }
+        guard let base = CVPixelBufferGetBaseAddress(slots[index]) else {
+            CVPixelBufferUnlockBaseAddress(slots[index], CVPixelBufferLockFlags(rawValue: 0))
+            abortWrite(index)
             lock.unlock()
             return false
         }
@@ -111,9 +123,18 @@ final class EzcoreVideoTexture: NSObject, FlutterTexture {
               width <= Self.maxDimension, height <= Self.maxDimension else { return nil }
 
         lock.lock()
-        guard let index = acquireSlot(width: width, height: height),
-              CVPixelBufferLockBaseAddress(slots[index], CVPixelBufferLockFlags(rawValue: 0)) == kCVReturnSuccess,
-              let base = CVPixelBufferGetBaseAddress(slots[index]) else {
+        guard let index = acquireSlot(width: width, height: height) else {
+            lock.unlock()
+            return nil
+        }
+        guard CVPixelBufferLockBaseAddress(slots[index], CVPixelBufferLockFlags(rawValue: 0)) == kCVReturnSuccess else {
+            abortWrite(index)
+            lock.unlock()
+            return nil
+        }
+        guard let base = CVPixelBufferGetBaseAddress(slots[index]) else {
+            CVPixelBufferUnlockBaseAddress(slots[index], CVPixelBufferLockFlags(rawValue: 0))
+            abortWrite(index)
             lock.unlock()
             return nil
         }
@@ -163,9 +184,23 @@ final class EzcoreVideoTexture: NSObject, FlutterTexture {
     /// Caller holds `lock`.
     private func commit(_ index: Int) {
         guard index < states.count, states[index] == .writing else { return }
+        if let stale = ready, stale != index, stale < states.count, states[stale] == .ready {
+            states[stale] = .free
+        }
         states[index] = .ready
         ready = index
         writing = nil
+    }
+
+    /// Caller holds `lock`. Returns a writing slot to free when locking its
+    /// pixel buffer fails so the pool never leaks a slot.
+    private func abortWrite(_ index: Int) {
+        if index < states.count, states[index] == .writing {
+            states[index] = .free
+        }
+        if writing == index {
+            writing = nil
+        }
     }
 
     private static func makeBuffer(width: Int, height: Int) -> CVPixelBuffer? {

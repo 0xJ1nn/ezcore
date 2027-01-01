@@ -53,6 +53,42 @@ void main() {
           reason: 'the runtime must be able to write a locked buffer directly');
     });
 
+    test('copyPixelBuffer advances to a newly ready frame before repeating',
+        () {
+      final source = shared.readAsStringSync();
+      final copyStart = source.indexOf('func copyPixelBuffer()');
+      expect(copyStart, greaterThanOrEqualTo(0));
+      final copyEnd = source.indexOf('\n    ///', copyStart);
+      final body = source.substring(
+        copyStart,
+        copyEnd > copyStart ? copyEnd : source.length,
+      );
+      final readyPos = body.indexOf('if let index = ready');
+      final presentedPos = body.indexOf('if let index = presented');
+      expect(readyPos, greaterThanOrEqualTo(0),
+          reason: 'copyPixelBuffer must promote a ready frame when available');
+      expect(presentedPos, greaterThanOrEqualTo(0),
+          reason: 'copyPixelBuffer must still repeat presented when idle');
+      expect(readyPos, lessThan(presentedPos),
+          reason: 'checking presented first freezes output on the first frame');
+    });
+
+    test('commit frees a superseded ready slot and lock failure rolls back',
+        () {
+      final source = shared.readAsStringSync();
+      final commitStart = source.indexOf('private func commit(');
+      expect(commitStart, greaterThanOrEqualTo(0));
+      final commitEnd = source.indexOf('\n    private static func', commitStart);
+      final commitBody = source.substring(
+        commitStart,
+        commitEnd > commitStart ? commitEnd : source.length,
+      );
+      expect(commitBody, contains('if let stale = ready'),
+          reason: 'an unread ready slot must be returned to free on overwrite');
+      expect(source, contains('private func abortWrite('),
+          reason: 'a failed pixel buffer lock must release the writing slot');
+    });
+
     test('both Xcode targets compile the shared Swift source', () {
       for (final project in <File>[iosProject, macosProject]) {
         expect(project.existsSync(), isTrue);

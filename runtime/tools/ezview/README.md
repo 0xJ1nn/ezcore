@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception -->
+
 # ezview
 
 A windowed or headless debug player for one libretro core, run through the app's own

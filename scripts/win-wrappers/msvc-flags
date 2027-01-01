@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
+
 # CMAKE_CXX_COMPILER_LAUNCHER for MinGW cross builds of CMake cores whose
 # upstream CMakeLists append MSVC-only flags when the target is Windows
 # (/EHsc /MP in Play!'s Dependencies Header.cmake), whatever compiler is

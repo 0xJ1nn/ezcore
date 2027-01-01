@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
+
 # CMAKE_CXX_COMPILER_LAUNCHER for the MinGW cross build of Dolphin.
 # Dolphin passes -fno-exceptions globally, but Externals/watcher propagates
 # -fexceptions to whoever links it (common), and clang tags libc++ inline
