@@ -40,6 +40,8 @@ const systemLabels = <String, String>{
   'lcdhandheld': 'LCD Handheld',
   'watara': 'Supervision',
   'msx': 'MSX',
+  'windows': 'Windows PC',
+  'pc': 'PC',
 };
 
 /// Short labels for compact surfaces (pickers, chip rows, tile corners).
@@ -80,6 +82,8 @@ const systemShortLabels = <String, String>{
   'lcdhandheld': 'LCD Handheld',
   'watara': 'Supervision',
   'msx': 'MSX',
+  'windows': 'Windows PC',
+  'pc': 'PC',
 };
 
 /// Manufacturer grouping, so the system picker can show the plate's
@@ -150,6 +154,8 @@ const systemCodes = <String, String>{
   'lcdhandheld': 'LCD',
   'watara': 'SV',
   'msx': 'MSX',
+  'windows': 'PC',
+  'pc': 'PC',
 };
 
 /// The design's compact code for [system], falling back to the short label.

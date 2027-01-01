@@ -57,6 +57,13 @@ class AdapterRegistry {
     _adapters.add(adapter);
   }
 
+  /// Removes a registered adapter by id. Returns true when an entry was removed.
+  bool unregister(String id) {
+    final before = _adapters.length;
+    _adapters.removeWhere((a) => a.descriptor.id == id);
+    return _adapters.length != before;
+  }
+
   /// Looks up a registered adapter by id, or returns null when absent.
   EmulatorAdapter? byId(String id) {
     for (final adapter in _adapters) {

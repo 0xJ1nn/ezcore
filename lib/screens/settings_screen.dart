@@ -38,9 +38,12 @@ import '../update/update_service.dart';
 import '../version.dart';
 import '../widgets/collection_view.dart' show libraryViewKey;
 import '../widgets/controllers_sheet.dart';
+import '../widgets/external_runners_panel.dart';
 import '../widgets/orbit_widgets.dart';
 import '../widgets/orbit_toast.dart';
 import '../widgets/supporter_badge.dart';
+
+export '../widgets/external_runners_panel.dart' show externalRunnersSettingsTab;
 
 /// Settings — the six local-preference sections from the studio plate.
 ///
@@ -52,6 +55,7 @@ class SettingsScreen extends StatefulWidget {
     super.key,
     required this.state,
     this.initialTab,
+    this.tabRequests,
     this.entitlement,
   });
 
@@ -59,6 +63,10 @@ class SettingsScreen extends StatefulWidget {
 
   /// Opens straight into a section (used by tests and deep links).
   final String? initialTab;
+
+  /// Optional section switch requests from the shell (for example, opening
+  /// External runners from a blocked game launch).
+  final ValueListenable<String?>? tabRequests;
 
   /// Membership and tip state. Defaults to an inert instance so existing
   /// holders of this widget keep working; the app passes a live one.
@@ -75,6 +83,7 @@ const _tabs = <_SettingsTabData>[
   _SettingsTabData('Controls', Symbols.sportsEsports),
   _SettingsTabData('Audio', Symbols.volumeUp),
   _SettingsTabData('Storage', Symbols.folder),
+  _SettingsTabData(externalRunnersSettingsTab, Symbols.openWith),
   _SettingsTabData('Support', Symbols.favorite),
   _SettingsTabData('About', Symbols.info),
 ];
@@ -194,6 +203,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (mounted) setState(() {});
     });
     _updates.addListener(_onUpdateChanged);
+    widget.tabRequests?.addListener(_onTabRequested);
+  }
+
+  void _onTabRequested() {
+    final requested = widget.tabRequests?.value;
+    if (requested == null || !mounted) return;
+    setState(() {
+      tab = requested;
+      _phoneSection = requested;
+      _focusId = _firstRowId(requested);
+      _haloOn = false;
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant SettingsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.tabRequests != widget.tabRequests) {
+      oldWidget.tabRequests?.removeListener(_onTabRequested);
+      widget.tabRequests?.addListener(_onTabRequested);
+    }
   }
 
   /// One reconciliation point for all three local preference gates.
@@ -215,6 +245,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _supportSub?.cancel();
     _cancelPadConn?.call();
     _updates.removeListener(_onUpdateChanged);
+    widget.tabRequests?.removeListener(_onTabRequested);
     super.dispose();
   }
 
@@ -344,6 +375,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     'Controls' => 'ctl.players',
     'Audio' => 'audio.sounds',
     'Storage' => 'store.games',
+    externalRunnersSettingsTab => 'ext.runners',
     'Support' => 'support.hero',
     _ => 'about.version',
   };
@@ -498,20 +530,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 SizedBox(
                   width: 240,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final t in _tabs)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 6),
-                          child: _TabButton(
-                            data: t,
-                            active: tab == t.label,
-                            reduceMotion: reduceMotion,
-                            onTap: () => _selectTab(t.label),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final t in _tabs)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: _TabButton(
+                              data: t,
+                              active: tab == t.label,
+                              reduceMotion: reduceMotion,
+                              onTap: () => _selectTab(t.label),
+                            ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(width: 36),
@@ -1214,6 +1249,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         );
         break;
+      case externalRunnersSettingsTab:
+        return ExternalRunnersPanel(state: _state);
       case 'Support':
         return SupportSection(
           entitlement: _entitlement,
