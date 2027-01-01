@@ -192,7 +192,7 @@ void main() {
       await pumpShell(tester, size);
       final nav = find.byType(OrbitNav);
       expect(nav, findsOneWidget, reason: '$size');
-      for (final label in ['Library', 'Systems', 'Capsule', 'Settings']) {
+      for (final label in ['Library', 'Cores', 'Saves', 'Settings']) {
         // The bar's stops are all named for a screen reader; the side bar
         // and a slimmed phone bar draw icons only, so the spoken name is the
         // check everywhere.
@@ -210,7 +210,7 @@ void main() {
         findsOneWidget,
         reason: 'Add games at $size',
       );
-      for (final gone in ['Cores', 'Continue', 'Favorites']) {
+      for (final gone in ['Systems', 'Capsule', 'Continue', 'Favorites']) {
         expect(
           find.descendant(of: nav, matching: find.text(gone)),
           findsNothing,
@@ -244,7 +244,7 @@ void main() {
       ),
       reason: 'the bar floats above the edge and the gesture area',
     );
-    for (final label in ['Library', 'Systems', 'Capsule', 'Settings']) {
+    for (final label in ['Library', 'Cores', 'Saves', 'Settings']) {
       expect(
         find.descendant(of: nav, matching: find.text(label)),
         findsOneWidget,
@@ -402,7 +402,7 @@ void main() {
     await pumpShell(tester, const Size(640, 320));
     final bar = find.byType(OrbitNav);
     expect(tester.widget<OrbitNav>(bar).placement, OrbitNavPlacement.side);
-    for (final label in ['Library', 'Systems', 'Capsule', 'Settings']) {
+    for (final label in ['Library', 'Cores', 'Saves', 'Settings']) {
       final target = find.descendant(
         of: bar,
         matching: find.bySemanticsLabel(RegExp('^$label')),
@@ -433,7 +433,7 @@ void main() {
       find
           .descendant(
             of: find.byType(VaultScreen),
-            matching: find.text('Capsule'),
+            matching: find.text('Saves'),
           )
           .hitTestable(),
       findsOneWidget,
@@ -445,7 +445,7 @@ void main() {
 
   testWidgets('the top bar carries the brand on every space', (tester) async {
     await pumpShell(tester, const Size(1280, 720));
-    for (final space in ['Systems', 'Capsule', 'Settings', 'Library']) {
+    for (final space in ['Cores', 'Saves', 'Settings', 'Library']) {
       await tester.tap(
         find.descendant(
           of: find.byType(OrbitNav),

@@ -6,21 +6,27 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../brand/brand_mark.dart';
+import '../cores/core_registry.dart';
+import '../models/core_manifest.dart';
+import '../services/core_downloader.dart';
 import '../services/gamepad.dart';
 import '../state/app_state.dart';
 import '../theme/symbols.dart';
 import '../theme/tokens.dart';
-import '../widgets/disc_path.dart';
-import '../widgets/tv_text.dart';
 import '../widgets/collection_view.dart' show libraryViewKey;
+import '../widgets/disc_path.dart';
+import '../widgets/hardware_art.dart';
 import '../widgets/library_header.dart' show LibraryLook;
 import '../widgets/onboarding_look_picker.dart';
+import '../widgets/tv_text.dart';
+import 'core_manager_screen.dart' show coreTitle, groupCoresBySystem;
 import 'import_screen.dart';
 
-/// A four-step first run for a new library: the mark, the controller, the
-/// collection look, and the games folder.
+/// A five-step first run for a new library: the mark, the controller, the
+/// collection look, systems to set up (installing chosen cores), and the games
+/// folder.
 ///
-/// First run sits outside the shell, so it has no top bar or navigation rail;
+/// First run sits outside the shell, so it has no top bar or navigation bar;
 /// the planet limb and the step dots are the only chrome. It appears once,
 /// while the library is empty and the person has not finished or dismissed
 /// it. Answering the last step saves [completeKey], so a later empty library
@@ -50,10 +56,22 @@ class OnboardingScreen extends StatefulWidget {
 }
 
 class _OnboardingScreenState extends State<OnboardingScreen> {
-  static const _stepCount = 4;
+  static const _stepCount = 5;
 
   late int _step;
   late LibraryLook _look;
+
+  /// Cores selected by the user to install during step 3.
+  final Set<String> _selectedCoreIds = {};
+
+  /// Core currently being installed or downloaded during step 3.
+  String? _installingCoreId;
+
+  /// Whether a batch install is in progress on step 3.
+  bool _installing = false;
+
+  /// Plain-language failure message per core from the last install attempt.
+  final Map<String, String> _coreErrors = {};
 
   @override
   void initState() {
@@ -62,9 +80,75 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     _look = LibraryLook.fromSetting(widget.state.settings[libraryViewKey]);
   }
 
+  List<CoreManifest> get _setupCores {
+    final groups = groupCoresBySystem(widget.state.availableCatalog);
+    return [for (final g in groups) ...g.cores];
+  }
+
+  List<CoreManifest> get _pendingSelection => [
+    for (final m in _setupCores)
+      if (_selectedCoreIds.contains(m.id) &&
+          !widget.state.registry.isInstalled(m.id))
+        m,
+  ];
+
   void _goTo(int step) {
     if (!mounted) return;
     setState(() => _step = step.clamp(0, _stepCount - 1));
+  }
+
+  void _toggleCore(CoreManifest m) {
+    if (_installing || widget.state.registry.isInstalled(m.id)) return;
+    setState(() {
+      _coreErrors.remove(m.id);
+      if (!_selectedCoreIds.add(m.id)) {
+        _selectedCoreIds.remove(m.id);
+      }
+    });
+  }
+
+  Future<void> _installSelectedCores() async {
+    if (_installing) return;
+    final targets = _pendingSelection;
+    if (targets.isEmpty) {
+      _goTo(4);
+      return;
+    }
+    setState(() {
+      _installing = true;
+      for (final m in targets) {
+        _coreErrors.remove(m.id);
+      }
+    });
+    var anyFailed = false;
+    for (final m in targets) {
+      if (!mounted) return;
+      setState(() => _installingCoreId = m.id);
+      try {
+        await widget.state.addCore(m);
+        if (!mounted) return;
+        setState(() {
+          _selectedCoreIds.remove(m.id);
+        });
+      } catch (e) {
+        anyFailed = true;
+        if (!mounted) return;
+        final message = e is CoreDownloadException
+            ? e.failure.sentence
+            : e.toString().replaceFirst('StateError: ', '');
+        setState(() {
+          _coreErrors[m.id] = message;
+        });
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _installing = false;
+      _installingCoreId = null;
+    });
+    if (!anyFailed) {
+      _goTo(4);
+    }
   }
 
   Future<void> _continue() async {
@@ -76,6 +160,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       await widget.state.setSetting(libraryViewKey, _look.value);
       if (!mounted) return;
       _goTo(3);
+      return;
+    }
+    if (_step == 3) {
+      if (_pendingSelection.isNotEmpty) {
+        await _installSelectedCores();
+      } else {
+        _goTo(4);
+      }
     }
   }
 
@@ -115,9 +207,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               ),
               LayoutBuilder(
                 builder: (context, constraints) => SingleChildScrollView(
+                  padding: const EdgeInsets.only(bottom: 104),
                   child: ConstrainedBox(
                     constraints: BoxConstraints(
-                      minHeight: constraints.maxHeight,
+                      minHeight: math.max(0, constraints.maxHeight - 104),
                     ),
                     child: Center(child: _centredContent(true, motion)),
                   ),
@@ -161,9 +254,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   Widget _content(bool wide, bool motion) {
     if (_step == 2 && !wide) {
-      // The footer (Continue and the dots) is drawn over the bottom of this
-      // list, so the list keeps room for it: the last card scrolls clear of
-      // the button instead of running under it.
       final footer = _footerHeight(context);
       return SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(16, 82, 16, footer + 24),
@@ -198,6 +288,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       );
     }
 
+    if (_step == 3 && !wide) {
+      final footer = _footerHeight(context);
+      return SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(16, 64, 16, footer + 24),
+        child: _systems(false),
+      );
+    }
+
     return LayoutBuilder(
       builder: (context, constraints) => SingleChildScrollView(
         child: ConstrainedBox(
@@ -220,6 +318,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               0 => _welcome(wide, motion),
               1 => _controller(wide),
               2 => _looks(wide),
+              3 => _systems(wide),
               _ => _folder(wide),
             },
             if (wide) ...[const SizedBox(height: 44), _actions(wide: true)],
@@ -329,6 +428,210 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     );
   }
 
+  Widget _systems(bool wide) {
+    final cores = _setupCores;
+    return ListenableBuilder(
+      listenable: widget.state,
+      builder: (context, _) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: wide
+            ? CrossAxisAlignment.center
+            : CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Pick systems to set up',
+            textAlign: wide ? TextAlign.center : TextAlign.start,
+            style: _titleStyle(wide),
+          ),
+          SizedBox(height: wide ? 14 : 8),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: wide ? 680 : 360),
+            child: Text(
+              cores.isEmpty
+                  ? 'You can install cores any time from Cores.'
+                  : 'Choose the systems you play so their cores are ready '
+                        'before you add games. You can change these any time '
+                        'in Cores.',
+              textAlign: wide ? TextAlign.center : TextAlign.start,
+              style: _bodyStyle(wide),
+            ),
+          ),
+          if (cores.isNotEmpty) ...[
+            SizedBox(height: wide ? 24 : 16),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: wide ? 860 : 680),
+              child: wide
+                  ? Wrap(
+                      spacing: 12,
+                      runSpacing: 12,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        for (final m in cores)
+                          SizedBox(width: 274, child: _coreSetupTile(m)),
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < cores.length; i++) ...[
+                          if (i > 0) const SizedBox(height: 10),
+                          _coreSetupTile(cores[i]),
+                        ],
+                      ],
+                    ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _coreSetupTile(CoreManifest m) {
+    final installed = widget.state.registry.isInstalled(m.id);
+    final selected = _selectedCoreIds.contains(m.id);
+    final busy = _installingCoreId == m.id;
+    final error = _coreErrors[m.id];
+    final downloads = widget.state.needsDownload(m);
+    final ver = displayCoreVersion(m.version);
+    final coreLine = ver.isEmpty ? m.name : '${m.name} $ver';
+    final statusText = busy
+        ? (downloads ? 'Downloading…' : 'Installing…')
+        : installed
+        ? 'Ready'
+        : error ?? (downloads ? 'Download' : 'Included');
+    final statusColor = busy
+        ? Tokens.systemLabelFg
+        : installed
+        ? Tokens.ok
+        : error != null
+        ? Tokens.warn
+        : downloads
+        ? Tokens.systemLabelFg
+        : Tokens.muted;
+    final lit = selected || busy;
+
+    return Semantics(
+      button: !installed,
+      selected: selected || installed,
+      label: '${coreTitle(m)}, $coreLine. $statusText',
+      child: GestureDetector(
+        key: Key('onboarding-core-${m.id}'),
+        onTap: installed || _installing ? null : () => _toggleCore(m),
+        behavior: HitTestBehavior.opaque,
+        child: AnimatedContainer(
+          duration: Tokens.fastDur,
+          curve: Tokens.ease,
+          constraints: const BoxConstraints(minHeight: 68),
+          clipBehavior: Clip.antiAlias,
+          decoration:
+              (lit ? Tokens.coreCardSelectedDecor : Tokens.coreCardDecor)
+                  .copyWith(borderRadius: BorderRadius.circular(14)),
+          child: Stack(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
+                child: Row(
+                  children: [
+                    SizedBox.square(
+                      dimension: 44,
+                      child: CoreConsoleArt(
+                        systems: m.systems,
+                        radius: 8,
+                        showLabel: false,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            coreTitle(m),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: Tokens.body(
+                              size: 15,
+                              weight: FontWeight.w700,
+                              color: Colors.white,
+                              height: 1.15,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            coreLine,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Tokens.body(
+                              size: 12.5,
+                              color: Tokens.muted,
+                              height: 1.1,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            statusText,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: Tokens.body(
+                              size: 12.5,
+                              weight: FontWeight.w600,
+                              color: statusColor,
+                              height: 1.2,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ExcludeSemantics(
+                      child: busy
+                          ? SizedBox.square(
+                              dimension: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Tokens.systemLabelFg,
+                              ),
+                            )
+                          : installed
+                          ? const Icon(
+                              Icons.check_circle,
+                              size: 22,
+                              color: Tokens.ok,
+                            )
+                          : selected
+                          ? const Icon(
+                              Icons.check_circle,
+                              size: 22,
+                              color: Tokens.accent,
+                            )
+                          : Icon(
+                              Icons.radio_button_unchecked,
+                              size: 22,
+                              color: Tokens.muted.withValues(alpha: 0.6),
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+              if (busy)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: LinearProgressIndicator(
+                    minHeight: 3,
+                    color: Tokens.accent,
+                    backgroundColor: Tokens.systemLabelBg,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _folder(bool wide) {
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -374,12 +677,79 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 
   Widget _actions({required bool wide}) {
+    if (_step == 3) {
+      final pending = _pendingSelection.length;
+      final primaryLabel = _installing
+          ? 'Installing…'
+          : pending == 0
+          ? 'Continue'
+          : pending == 1
+          ? 'Install 1 core'
+          : 'Install $pending cores';
+      if (pending > 0 || _coreErrors.isNotEmpty) {
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (wide)
+              _FirstRunButton(
+                label: primaryLabel,
+                height: 58,
+                autofocus: true,
+                enabled: !_installing,
+                onTap: _continue,
+              )
+            else
+              Expanded(
+                flex: 3,
+                child: _FirstRunButton(
+                  label: primaryLabel,
+                  height: 56,
+                  autofocus: true,
+                  enabled: !_installing,
+                  onTap: _continue,
+                ),
+              ),
+            const SizedBox(width: 12),
+            if (wide)
+              _FirstRunButton(
+                label: 'Skip',
+                height: 58,
+                primary: false,
+                enabled: !_installing,
+                onTap: () => _goTo(4),
+              )
+            else
+              Expanded(
+                flex: 2,
+                child: _FirstRunButton(
+                  label: 'Skip',
+                  height: 56,
+                  primary: false,
+                  enabled: !_installing,
+                  onTap: () => _goTo(4),
+                ),
+              ),
+          ],
+        );
+      }
+      return SizedBox(
+        width: wide ? null : double.infinity,
+        child: _FirstRunButton(
+          label: primaryLabel,
+          height: wide ? 58 : 56,
+          autofocus: true,
+          enabled: !_installing,
+          onTap: _continue,
+        ),
+      );
+    }
+
     final primaryLabel = switch (_step) {
       0 => 'Get started',
       1 || 2 => 'Continue',
       _ => 'Choose a folder',
     };
-    if (_step == 3) {
+    if (_step == 4) {
       return Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -458,6 +828,7 @@ class _FirstRunButton extends StatefulWidget {
     required this.height,
     this.primary = true,
     this.autofocus = false,
+    this.enabled = true,
   });
 
   final String label;
@@ -465,6 +836,7 @@ class _FirstRunButton extends StatefulWidget {
   final double height;
   final bool primary;
   final bool autofocus;
+  final bool enabled;
 
   @override
   State<_FirstRunButton> createState() => _FirstRunButtonState();
@@ -476,12 +848,14 @@ class _FirstRunButtonState extends State<_FirstRunButton> {
   bool _pressed = false;
 
   OrbitButtonState get _state {
+    if (!widget.enabled) return OrbitButtonState.rest;
     if (_pressed) return OrbitButtonState.pressed;
     if (_hover || _focus) return OrbitButtonState.hover;
     return OrbitButtonState.rest;
   }
 
   void _activate() {
+    if (!widget.enabled) return;
     widget.onTap();
   }
 
@@ -490,60 +864,71 @@ class _FirstRunButtonState extends State<_FirstRunButton> {
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     return Semantics(
       button: true,
+      enabled: widget.enabled,
       label: widget.label,
-      child: FocusableActionDetector(
-        autofocus: widget.autofocus,
-        onShowFocusHighlight: (value) => setState(() => _focus = value),
-        onShowHoverHighlight: (value) => setState(() => _hover = value),
-        mouseCursor: SystemMouseCursors.click,
-        actions: {
-          ActivateIntent: CallbackAction<ActivateIntent>(
-            onInvoke: (_) {
-              _activate();
-              return null;
-            },
-          ),
-        },
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: (_) => setState(() => _pressed = true),
-          onTapUp: (_) => setState(() => _pressed = false),
-          onTapCancel: () => setState(() => _pressed = false),
-          onTap: _activate,
-          child: AnimatedScale(
-            scale: _pressed && !reduce ? Tokens.buttonPressScale : 1,
-            duration: reduce ? Duration.zero : Tokens.instantDur,
-            curve: Tokens.ease,
-            child: AnimatedContainer(
-              height: widget.height,
-              duration: reduce ? Duration.zero : Tokens.fastDur,
+      child: Opacity(
+        opacity: widget.enabled ? 1 : 0.45,
+        child: FocusableActionDetector(
+          enabled: widget.enabled,
+          autofocus: widget.autofocus && widget.enabled,
+          onShowFocusHighlight: (value) => setState(() => _focus = value),
+          onShowHoverHighlight: (value) => setState(() => _hover = value),
+          mouseCursor: widget.enabled
+              ? SystemMouseCursors.click
+              : SystemMouseCursors.basic,
+          actions: {
+            ActivateIntent: CallbackAction<ActivateIntent>(
+              onInvoke: (_) {
+                _activate();
+                return null;
+              },
+            ),
+          },
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: widget.enabled
+                ? (_) => setState(() => _pressed = true)
+                : null,
+            onTapUp: widget.enabled
+                ? (_) => setState(() => _pressed = false)
+                : null,
+            onTapCancel: () => setState(() => _pressed = false),
+            onTap: _activate,
+            child: AnimatedScale(
+              scale: _pressed && !reduce ? Tokens.buttonPressScale : 1,
+              duration: reduce ? Duration.zero : Tokens.instantDur,
               curve: Tokens.ease,
-              padding: const EdgeInsets.symmetric(horizontal: 26),
-              decoration: widget.primary
-                  ? Tokens.primaryButton(state: _state)
-                  : Tokens.secondaryButton(state: _state),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Flexible(
-                    child: Transform.translate(
-                      offset: const Offset(0, -2),
-                      child: Text(
-                        widget.label,
-                        maxLines: 1,
-                        textAlign: TextAlign.center,
-                        overflow: TextOverflow.ellipsis,
-                        style: Tokens.body(
-                          size: 17,
-                          weight: FontWeight.w600,
-                          color: widget.primary ? Colors.white : Tokens.text,
-                          height: null,
+              child: AnimatedContainer(
+                height: widget.height,
+                duration: reduce ? Duration.zero : Tokens.fastDur,
+                curve: Tokens.ease,
+                padding: const EdgeInsets.symmetric(horizontal: 26),
+                decoration: widget.primary
+                    ? Tokens.primaryButton(state: _state)
+                    : Tokens.secondaryButton(state: _state),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Flexible(
+                      child: Transform.translate(
+                        offset: const Offset(0, -2),
+                        child: Text(
+                          widget.label,
+                          maxLines: 1,
+                          textAlign: TextAlign.center,
+                          overflow: TextOverflow.ellipsis,
+                          style: Tokens.body(
+                            size: 17,
+                            weight: FontWeight.w600,
+                            color: widget.primary ? Colors.white : Tokens.text,
+                            height: null,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -553,7 +938,7 @@ class _FirstRunButtonState extends State<_FirstRunButton> {
   }
 }
 
-/// The four step dots. The current step is a 24 px pill; the rest are 6 px.
+/// The five step dots. The current step is a 24 px pill; the rest are 6 px.
 class _StepDots extends StatelessWidget {
   const _StepDots({required this.index, required this.count});
 
@@ -677,7 +1062,7 @@ class _SweepingMarkState extends State<_SweepingMark>
 }
 
 /// The first-run backdrop: the planet body and its lit limb, with no stars,
-/// so the four steps own the screen.
+/// so the five steps own the screen.
 class _FirstRunBackdrop extends CustomPainter {
   const _FirstRunBackdrop();
 

@@ -22,7 +22,7 @@ import '../widgets/snapshot_still.dart';
 import 'launch.dart' show autoSlot;
 import 'player_screen.dart';
 
-/// Capsule — every save, one timeline (handoff §8.6).
+/// Saves — every save, one timeline.
 ///
 /// The screen renders only the content area: the rail, OS bar, backdrop and
 /// hint row belong to the shell.
@@ -425,7 +425,7 @@ class _Header extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          'Capsule',
+          'Saves',
           style: Tokens.display(
             size: titleSize,
             weight: FontWeight.w600,

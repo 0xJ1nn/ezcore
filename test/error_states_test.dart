@@ -75,7 +75,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Add games'), findsOneWidget);
-      const systemsButton = 'Open Systems';
+      const systemsButton = 'Open Cores';
       expect(find.text(systemsButton), findsOneWidget);
       await t.ensureVisible(find.text('Add games'));
       await settle(t);
@@ -90,7 +90,7 @@ void main() {
     testWidgets('falls back to Choose a folder with no Systems route', (t) async {
       await t.pumpWidget(_host(EmptyLibrary(phone: true, onAddGames: () {})));
       expect(find.text('Choose a folder'), findsOneWidget);
-      expect(find.text('Open Systems'), findsNothing);
+      expect(find.text('Open Cores'), findsNothing);
     });
   });
 
@@ -170,7 +170,7 @@ void main() {
       expect(chosen, 'systems');
     });
 
-    testWidgets('missing core offers Open Systems', (t) async {
+    testWidgets('missing core offers Open Cores', (t) async {
       final s = AppState.ephemeral();
       s.games = [
         const GameEntry(
@@ -192,7 +192,7 @@ void main() {
       launchGame(ctx, s, s.games.first);
       await settle(t);
       expect(find.textContaining('isn’t installed'), findsOneWidget);
-      expect(find.text('Open Systems'), findsOneWidget);
+      expect(find.text('Open Cores'), findsOneWidget);
       expect(find.text('Not now'), findsOneWidget);
     });
   });

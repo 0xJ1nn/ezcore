@@ -132,8 +132,8 @@ void main() {
     final saves = _designVault();
     await _pump(tester, _state(saves), const Size(1440, 900));
 
-    expect(find.text('Capsule'), findsOneWidget);
-    expect(tester.getTopLeft(find.text('Capsule')).dx, 48);
+    expect(find.text('Saves'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('Saves')).dx, 48);
     expect(find.text('Local vault'), findsOneWidget);
     // 1.0 GB of snapshots in a 64 GB vault.
     expect(find.text('1.0 GB of 64 GB'), findsOneWidget);
@@ -158,8 +158,8 @@ void main() {
     // The vault meter collapses to one line under the title, and the header
     // keeps the design's 24 px phone margin instead of the rail's 48.
     expect(find.text('1.0 GB · kept on this device only'), findsOneWidget);
-    expect(tester.getTopLeft(find.text('Capsule')).dx, 24);
-    final title = tester.widget<Text>(find.text('Capsule'));
+    expect(tester.getTopLeft(find.text('Saves')).dx, 24);
+    final title = tester.widget<Text>(find.text('Saves'));
     expect(title.style?.fontSize, 30);
 
     // The card title steps down to the phone type scale while the slot
@@ -261,10 +261,10 @@ void main() {
   ) async {
     await _pump(tester, _state(_designVault()), const Size(844, 390));
 
-    expect(find.text('Capsule'), findsOneWidget);
+    expect(find.text('Saves'), findsOneWidget);
     expect(find.text('Local vault'), findsOneWidget);
     expect(find.text('4 snapshots · Nintendo DS'), findsOneWidget);
-    expect(tester.getTopLeft(find.text('Capsule')).dx, 20);
+    expect(tester.getTopLeft(find.text('Saves')).dx, 20);
     expect(tester.takeException(), isNull);
   });
 
@@ -275,8 +275,8 @@ void main() {
 
     expect(find.text('1.0 GB of 64 GB'), findsOneWidget);
     expect(find.text('4 snapshots · Nintendo DS'), findsOneWidget);
-    expect(tester.getTopLeft(find.text('Capsule')).dx, 48);
-    final title = tester.widget<Text>(find.text('Capsule'));
+    expect(tester.getTopLeft(find.text('Saves')).dx, 48);
+    final title = tester.widget<Text>(find.text('Saves'));
     expect(title.style?.fontSize, 44);
     expect(tester.takeException(), isNull);
   });
@@ -377,7 +377,7 @@ void main() {
 
   testWidgets('empty vault keeps the honest empty state', (tester) async {
     await _pump(tester, _state(_FixedSaves({})), const Size(1440, 900));
-    expect(find.text('Capsule'), findsOneWidget);
+    expect(find.text('Saves'), findsOneWidget);
     expect(find.text('Empty'), findsOneWidget);
     expect(find.text('No moments saved yet.'), findsOneWidget);
   });

@@ -93,4 +93,87 @@ void main() {
     expect(errors.keys, ['broken']);
     expect(reg.catalog, isEmpty);
   });
+
+  test('resolveStatus covers every core status honestly', () {
+    final reg = CoreRegistry();
+    final bundled = _advancebit();
+    final biosCore = CoreManifest.fromJson({
+      ..._advancebit().toJson(),
+      'id': 'psx_core',
+      'name': 'Geometry1',
+      'bios_required': true,
+      'bios_files': ['scph5501.bin'],
+    });
+    final blocked = _blocked();
+    reg.loadCatalog({
+      bundled.id: _json(bundled),
+      biosCore.id: _json(biosCore),
+      blocked.id: _json(blocked),
+    });
+
+    // Installing / downloading
+    expect(
+      reg.resolveStatus(bundled, needsDownload: false, busy: true).kind,
+      CoreStatusKind.installing,
+    );
+    expect(
+      reg.resolveStatus(bundled, needsDownload: true, busy: true).label,
+      'Downloading…',
+    );
+
+    // Blocked / held
+    final blockedInfo = reg.resolveStatus(blocked, needsDownload: false);
+    expect(blockedInfo.kind, CoreStatusKind.blocked);
+    expect(blockedInfo.canInstall, isFalse);
+
+    // Unavailable on this device
+    final unavail = reg.resolveStatus(
+      bundled,
+      needsDownload: true,
+      unavailableReason: 'Not available on this device',
+    );
+    expect(unavail.kind, CoreStatusKind.unavailable);
+    expect(unavail.canInstall, isFalse);
+
+    // Bundled & downloadable (not installed)
+    final bundledInfo = reg.resolveStatus(bundled, needsDownload: false);
+    expect(bundledInfo.kind, CoreStatusKind.bundled);
+    expect(bundledInfo.canInstall, isTrue);
+
+    final dlInfo = reg.resolveStatus(bundled, needsDownload: true);
+    expect(dlInfo.kind, CoreStatusKind.downloadable);
+    expect(dlInfo.canInstall, isTrue);
+
+    // Failed download
+    final failedInfo = reg.resolveStatus(
+      bundled,
+      needsDownload: true,
+      failureMessage: 'Download could not be verified.',
+    );
+    expect(failedInfo.kind, CoreStatusKind.downloadFailed);
+    expect(failedInfo.label, 'Download could not be verified.');
+    expect(failedInfo.canInstall, isTrue);
+
+    // Installed ready & needs BIOS
+    reg.install(bundled, expectedSha256: 'sha-advancebit');
+    reg.install(biosCore, expectedSha256: 'sha-advancebit');
+    expect(
+      reg.resolveStatus(bundled, needsDownload: false).kind,
+      CoreStatusKind.ready,
+    );
+    expect(
+      reg.resolveStatus(biosCore, needsDownload: false).kind,
+      CoreStatusKind.needsBios,
+    );
+
+    // Update available
+    final newer = CoreManifest.fromJson({
+      ...bundled.toJson(),
+      'version': '0.10.6',
+    });
+    reg.loadCatalog({newer.id: _json(newer)});
+    final upd = reg.resolveStatus(newer, needsDownload: false);
+    expect(upd.kind, CoreStatusKind.updateAvailable);
+    expect(upd.canUpdate, isTrue);
+  });
 }

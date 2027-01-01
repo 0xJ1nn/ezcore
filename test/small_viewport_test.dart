@@ -61,13 +61,13 @@ void main() {
   ) async {
     final state = AppState();
     await pumpPhone(tester, CoreManagerScreen(state: state));
-    expect(find.text('Systems'), findsOneWidget);
+    expect(find.text('Cores'), findsOneWidget);
   });
 
   testWidgets('vault empty state renders on a phone viewport', (tester) async {
     final state = AppState();
     await pumpPhone(tester, VaultScreen(state: state));
-    expect(find.text('Capsule'), findsOneWidget);
+    expect(find.text('Saves'), findsOneWidget);
   });
 
   testWidgets('settings render on a phone viewport', (tester) async {

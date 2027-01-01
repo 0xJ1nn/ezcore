@@ -51,12 +51,12 @@ Future<void> launchGame(
       context,
       title: '$system isn’t installed',
       body:
-          '${game.title} needs the $coreName core. Install it from Systems '
+          '${game.title} needs the $coreName core. Install it from Cores '
           'to play this game.',
       icon: Symbols.extensionOff,
       actions: const [
         LaunchErrorAction(
-          label: 'Open Systems',
+          label: 'Open Cores',
           value: 'systems',
           primary: true,
         ),

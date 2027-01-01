@@ -250,7 +250,7 @@ void main() {
       );
       final bar = t.widget<OrbitNav>(find.byType(OrbitNav));
       expect(bar.placement, OrbitNavPlacement.top);
-      for (final label in ['Library', 'Systems', 'Capsule', 'Settings']) {
+      for (final label in ['Library', 'Cores', 'Saves', 'Settings']) {
         expect(
           find.descendant(
             of: find.byType(OrbitNav),

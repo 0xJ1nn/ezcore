@@ -167,6 +167,15 @@ final _screens = <_Screen>[
     'first run: look',
     (s) => _app(OnboardingScreen(state: s, initialStep: 2)),
   ),
+  _Screen(
+    'first run: systems',
+    (s) => _app(
+      FutureBuilder(
+        future: _catalogLoaded(s),
+        builder: (context, _) => OnboardingScreen(state: s, initialStep: 3),
+      ),
+    ),
+  ),
 ];
 
 /// A flat still, the shape of a captured frame.

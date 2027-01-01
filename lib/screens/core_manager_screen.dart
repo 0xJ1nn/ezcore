@@ -9,22 +9,74 @@ import '../cores/core_registry.dart';
 import '../models/core_manifest.dart';
 import '../services/core_downloader.dart';
 import '../services/core_package_installer.dart';
+import '../services/core_path_resolver.dart';
 import '../services/system_labels.dart';
 import '../state/app_state.dart';
 import '../theme/layout.dart';
 import '../theme/tokens.dart';
-import '../widgets/scroll_fade.dart';
-import '../widgets/tv_text.dart';
 import '../widgets/hardware_art.dart';
 import '../widgets/orbit_widgets.dart';
+import '../widgets/scroll_fade.dart';
+import '../widgets/tv_text.dart';
 import 'core_options_screen.dart';
 
-/// Systems — the cores that play them (Orbit §8.4).
+/// One system heading and the cores that play it.
+class SystemCoreGroup {
+  const SystemCoreGroup({
+    required this.systemId,
+    required this.title,
+    required this.cores,
+  });
+
+  final String systemId;
+  final String title;
+  final List<CoreManifest> cores;
+}
+
+/// Groups [cores] by primary system using human-readable display names.
 ///
-/// A four-column grid of console cards, each showing its system, core and an
-/// honest status, with a glass detail panel beside it on wide screens. The
-/// Installed / Available tabs swap the catalog; installing a core from a file
-/// is a first-class action in the detail panel.
+/// Within each system group, cores sort alphabetically by name. Groups sort
+/// alphabetically by display title, or in room-facing order on TV.
+List<SystemCoreGroup> groupCoresBySystem(
+  List<CoreManifest> cores, {
+  bool tvOrder = false,
+}) {
+  final bySystem = <String, List<CoreManifest>>{};
+  for (final m in cores) {
+    final sys = m.systems.isNotEmpty ? m.systems.first : '';
+    bySystem.putIfAbsent(sys, () => []).add(m);
+  }
+  final groups = <SystemCoreGroup>[
+    for (final entry in bySystem.entries)
+      SystemCoreGroup(
+        systemId: entry.key,
+        title: entry.key.isEmpty ? 'Other' : systemLabel(entry.key),
+        cores: List<CoreManifest>.of(entry.value)
+          ..sort((a, b) => a.name.compareTo(b.name)),
+      ),
+  ];
+  if (tvOrder) {
+    const order = ['nds', 'snes', 'gba', 'gb', 'n64', 'psx', 'psp', 'nes'];
+    int rank(SystemCoreGroup g) {
+      final i = order.indexOf(g.systemId);
+      return i >= 0 ? i : order.length;
+    }
+
+    groups.sort((a, b) {
+      final r = rank(a).compareTo(rank(b));
+      return r != 0 ? r : a.title.compareTo(b.title);
+    });
+  } else {
+    groups.sort((a, b) => a.title.compareTo(b.title));
+  }
+  return groups;
+}
+
+/// Cores — the cores that play your games, grouped by system.
+///
+/// Shows only installed cores and cores that can actually install on this
+/// device (hiding held cores and cores with no build here). Cards, phone rows
+/// and the detail panel all read from one unified status model.
 class CoreManagerScreen extends StatefulWidget {
   const CoreManagerScreen({
     super.key,
@@ -76,10 +128,18 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
   AppState get state => widget.state;
   CoreRegistry get registry => state.registry;
 
-  List<CoreManifest> get _visible => [
+  List<CoreManifest> get _installedCores => [
     for (final m in registry.catalog)
-      if (registry.isInstalled(m.id) == _installedView) m,
+      if (registry.isInstalled(m.id)) m,
   ];
+
+  List<CoreManifest> get _availableCores => [
+    for (final m in registry.catalog)
+      if (!registry.isInstalled(m.id) && state.isCoreInstallable(m)) m,
+  ];
+
+  List<CoreManifest> get _visible =>
+      _installedView ? _installedCores : _availableCores;
 
   @override
   void dispose() {
@@ -98,7 +158,7 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
         builder: (context, _) => LayoutBuilder(
           builder: (context, c) {
             // One layout, five families: phone portrait turns the card grid into
-            // a list (§10); every other family keeps the grid.
+            // a list; every other family keeps the grid.
             final showPanel =
                 layout == OrbitLayout.desktop ||
                 (layout == OrbitLayout.tablet && c.maxWidth >= 1000);
@@ -115,39 +175,18 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
                 : MediaQuery.paddingOf(context).bottom > 0
                 ? 0.0
                 : (Layout.isPhone(layout) ? 16.0 : 32.0);
-            final list = _visible;
-            if (tv) {
-              // The 10-foot frame opens on Nintendo DS and walks the systems in
-              // the order the room-facing grid was drawn in, not catalog order.
-              const systems = [
-                'nds',
-                'snes',
-                'gba',
-                'gb',
-                'n64',
-                'psx',
-                'psp',
-                'nes',
-              ];
-              int rank(CoreManifest m) {
-                final ranks =
-                    m.systems.map(systems.indexOf).where((r) => r >= 0).toList()
-                      ..sort();
-                return ranks.isEmpty ? systems.length : ranks.first;
-              }
-
-              list.sort((a, b) => rank(a).compareTo(rank(b)));
-            }
-            final selected = showPanel && list.isNotEmpty
-                ? list.where((m) => m.id == _selectedId).firstOrNull ??
-                      list.first
+            final groups = groupCoresBySystem(_visible, tvOrder: tv);
+            final flat = [for (final g in groups) ...g.cores];
+            final selected = showPanel && flat.isNotEmpty
+                ? flat.where((m) => m.id == _selectedId).firstOrNull ??
+                      flat.first
                 : null;
             // Width the grid actually gets beside the detail panel.
             final gridWidth = showPanel
                 ? (c.maxWidth - side * 2 - 380 - 24).clamp(0.0, 830.0)
                 : c.maxWidth - side * 2;
             final content = _content(
-              list,
+              groups,
               selected,
               layout: layout,
               showPanel: showPanel,
@@ -211,7 +250,7 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
   }
 
   Widget _content(
-    List<CoreManifest> list,
+    List<SystemCoreGroup> groups,
     CoreManifest? selected, {
     required OrbitLayout layout,
     required bool showPanel,
@@ -230,9 +269,9 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
         SizedBox(height: phone ? 14 : (Layout.isShort(layout) ? 16 : 22)),
         Expanded(
           child: phone
-              ? _list(list, _selectedId)
+              ? _list(groups, _selectedId)
               : _grid(
-                  list,
+                  groups,
                   selected,
                   wide: showPanel,
                   compact: Layout.isShort(layout),
@@ -250,9 +289,9 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          'Systems',
+          'Cores',
           style: Tokens.displayScreen.copyWith(
-            // Phones hold the ×0.85 type scale (§3.2): 44 → 37.4.
+            // Phones hold the ×0.85 type scale: 44 → 37.4.
             fontSize: small ? Tokens.screenTitle * 0.85 : Tokens.screenTitle,
           ),
         ),
@@ -271,14 +310,14 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
   }
 
   Widget _tabs() {
-    final installed = registry.installedCores.length;
-    final available = registry.catalog.length - installed;
+    final installed = _installedCores.length;
+    final available = _availableCores.length;
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _SystemsTab(
+          _CoresTab(
             label: 'Installed',
             count: installed,
             active: _installedView,
@@ -288,7 +327,7 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
             }),
           ),
           const SizedBox(width: 8),
-          _SystemsTab(
+          _CoresTab(
             label: 'Available',
             count: available,
             active: !_installedView,
@@ -302,73 +341,137 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
     );
   }
 
+  Widget _groupHeader(SystemCoreGroup group, {bool first = false}) {
+    return Padding(
+      key: Key('system-group-${group.systemId}'),
+      padding: EdgeInsets.only(top: first ? 0 : 20, bottom: 10),
+      child: Row(
+        children: [
+          Flexible(
+            child: Text(
+              group.title,
+              style: Tokens.display(
+                size: 15,
+                weight: FontWeight.w600,
+                color: Tokens.text,
+                height: 1.2,
+              ),
+            ),
+          ),
+          if (group.cores.length > 1) ...[
+            const SizedBox(width: 8),
+            Text(
+              '${group.cores.length} cores',
+              style: Tokens.body(size: 12.5, color: Tokens.muted, height: 1.2),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _grid(
-    List<CoreManifest> list,
+    List<SystemCoreGroup> groups,
     CoreManifest? selected, {
     required bool wide,
     required bool compact,
     required int columns,
   }) {
-    if (list.isEmpty) {
+    if (groups.isEmpty) {
       return Align(alignment: Alignment.topLeft, child: _emptyMessage(compact));
     }
     // The card's text block grows with the text size, so its fixed height
     // follows: at 1.0 it is the design's 236 px, and larger text scales it.
     final textScale = MediaQuery.textScalerOf(context).scale(1);
-    return GridView.builder(
-      padding: EdgeInsets.only(bottom: _listFoot(compact ? 8 : 24)),
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: columns,
-        mainAxisExtent: 236 * (textScale > 1 ? textScale : 1),
-        mainAxisSpacing: 16,
-        crossAxisSpacing: 16,
-      ),
-      itemCount: list.length,
-      itemBuilder: (context, i) {
-        final m = list[i];
-        final busy = _busyId == m.id;
-        final status = coreStatus(m, busy: busy);
-        return _CoreCard(
-          manifest: m,
-          title: coreTitle(m),
-          status: status,
-          // The check marks a core that is installed and ready to play.
-          showCheck: !busy && status.color == Tokens.ok,
-          busy: busy,
-          selected: wide && selected?.id == m.id,
-          onTap: () => _open(m, wide),
-        );
-      },
+    return CustomScrollView(
+      slivers: [
+        for (var g = 0; g < groups.length; g++) ...[
+          SliverToBoxAdapter(
+            child: _groupHeader(groups[g], first: g == 0),
+          ),
+          SliverGrid(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns,
+              mainAxisExtent: 236 * (textScale > 1 ? textScale : 1),
+              mainAxisSpacing: 16,
+              crossAxisSpacing: 16,
+            ),
+            delegate: SliverChildBuilderDelegate((context, i) {
+              final m = groups[g].cores[i];
+              final busy = _busyId == m.id;
+              final status = coreStatus(m, busy: busy);
+              return _CoreCard(
+                manifest: m,
+                title: coreTitle(m),
+                status: status,
+                showCheck: !busy && status.info.kind == CoreStatusKind.ready,
+                busy: busy,
+                selected: wide && selected?.id == m.id,
+                onTap: () => _open(m, wide),
+              );
+            }, childCount: groups[g].cores.length),
+          ),
+        ],
+        SliverPadding(
+          padding: EdgeInsets.only(bottom: _listFoot(compact ? 8 : 24)),
+        ),
+      ],
     );
   }
 
-  /// Phone portrait: the grid becomes a list (§10), one row per core.
+  /// Phone portrait: the grid becomes a grouped list of rows.
   ///
-  /// Rows carry the name and the coloured status only — the art thumb is the
-  /// placeholder tile, and tapping a row opens the same detail as the desktop
-  /// panel, as a sheet from the bottom edge.
-  Widget _list(List<CoreManifest> list, String? selectedId) {
-    if (list.isEmpty) {
+  /// Rows carry the name and the coloured status only — tapping a row opens
+  /// the same detail as the desktop panel, as a bottom sheet.
+  Widget _list(List<SystemCoreGroup> groups, String? selectedId) {
+    if (groups.isEmpty) {
       return Align(alignment: Alignment.topLeft, child: _emptyMessage(true));
     }
-    return ListView.separated(
-      padding: EdgeInsets.only(bottom: _listFoot(8)),
-      itemCount: list.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 10),
-      itemBuilder: (context, i) {
-        final m = list[i];
+    final items = <Widget>[];
+    for (var g = 0; g < groups.length; g++) {
+      final group = groups[g];
+      items.add(_groupHeader(group, first: g == 0));
+      for (var i = 0; i < group.cores.length; i++) {
+        final m = group.cores[i];
         final busy = _busyId == m.id;
-        return _CoreRow(
-          key: ValueKey('row-${m.id}'),
-          manifest: m,
-          title: coreTitle(m),
-          status: coreStatus(m, busy: busy),
-          busy: busy,
-          selected: selectedId == m.id,
-          onTap: () => _openSheet(m),
+        items.add(
+          Padding(
+            padding: EdgeInsets.only(
+              bottom: i == group.cores.length - 1 ? 0 : 10,
+            ),
+            child: _CoreRow(
+              key: ValueKey('row-${m.id}'),
+              manifest: m,
+              title: coreTitle(m),
+              status: coreStatus(m, busy: busy),
+              busy: busy,
+              selected: selectedId == m.id,
+              onTap: () => _openSheet(m),
+            ),
+          ),
         );
-      },
+      }
+    }
+    return ListView(
+      padding: EdgeInsets.only(bottom: _listFoot(8)),
+      children: items,
     );
+  }
+
+  String _emptyAvailableText() {
+    final key = CorePathResolver.currentPlatformKey();
+    final hasHiddenUnavailable = registry.catalog.any(
+      (m) =>
+          !registry.isInstalled(m.id) &&
+          !m.blocked &&
+          state.coreUnavailableReason(m) != null,
+    );
+    if (hasHiddenUnavailable) {
+      final platformMsg = state.coreRelease?.unavailableMessage(key);
+      if (platformMsg != null && platformMsg.isNotEmpty) return platformMsg;
+      return 'No additional cores are available for this device.';
+    }
+    return 'Every core available for this device is installed.';
   }
 
   Widget _emptyMessage(bool compact) {
@@ -379,7 +482,7 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
       children: [
         Text(
           available
-              ? 'Every core in the catalog is installed.'
+              ? _emptyAvailableText()
               : 'No cores installed yet. Pick one from Available, or install '
                     'one from a file.',
           style: Tokens.body(size: 13, color: Tokens.muted, height: 1.6),
@@ -416,7 +519,7 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                     child: ListenableBuilder(
-                      listenable: state,
+                      listenable: Listenable.merge([state, _busy]),
                       builder: (context, _) => _CoreDetail(
                         manifest: m,
                         state: state,
@@ -459,38 +562,36 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
     );
   }
 
-  // ---- status and trust, in plain words ----
+  // ---- one unified status model for cards, rows and detail panel ----
 
-  /// One honest line about whether this core can be used here.
-  ({String text, Color color}) coreStatus(CoreManifest m, {bool busy = false}) {
-    if (busy) return (text: 'Installing…', color: Tokens.systemLabelFg);
-    if (m.blocked) return (text: 'On hold', color: Tokens.muted);
-    if (registry.isInstalled(m.id)) {
-      if (registry.statusOf(m) == CoreStatus.updateAvailable) {
-        return (text: 'Update available', color: Tokens.systemLabelFg);
-      }
-      if (m.biosRequired) {
-        return (text: 'Ready · needs BIOS files', color: Tokens.ok);
-      }
-      return (text: 'Ready', color: Tokens.ok);
-    }
-    final failure = _downloadFailures[m.id];
-    if (failure != null) {
-      return (text: failure.sentence, color: Tokens.warn);
-    }
-    final blocked = state.coreUnavailableReason(m);
-    if (blocked != null) return (text: blocked, color: Tokens.muted);
-    if (m.biosRequired) {
-      return (text: 'Not installed · needs BIOS', color: Tokens.muted);
-    }
-    return (text: 'Not installed · ready to install', color: Tokens.muted);
+  /// The single status source for [m]. Cards, phone rows and the detail panel
+  /// all render from this value so they never disagree.
+  ({CoreStatusInfo info, Color color}) coreStatus(
+    CoreManifest m, {
+    bool busy = false,
+  }) {
+    final info = registry.resolveStatus(
+      m,
+      needsDownload: state.needsDownload(m),
+      unavailableReason: state.coreUnavailableReason(m),
+      busy: busy,
+      failureMessage: _downloadFailures[m.id]?.sentence,
+    );
+    final color = switch (info.kind) {
+      CoreStatusKind.ready => Tokens.ok,
+      CoreStatusKind.needsBios || CoreStatusKind.downloadFailed => Tokens.warn,
+      CoreStatusKind.installing ||
+      CoreStatusKind.updateAvailable ||
+      CoreStatusKind.downloadable => Tokens.systemLabelFg,
+      CoreStatusKind.bundled ||
+      CoreStatusKind.blocked ||
+      CoreStatusKind.unavailable => Tokens.muted,
+    };
+    return (info: info, color: color);
   }
 
   String trustLabel(CoreManifest m) =>
       registry.isUserPackage(m.id) ? 'Unverified' : 'Verified';
-
-  bool canAdd(CoreManifest m) =>
-      !m.blocked && state.coreUnavailableReason(m) == null;
 
   // ---- actions ----
 
@@ -709,8 +810,8 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
 }
 
 /// One pill of the Installed / Available switch.
-class _SystemsTab extends StatelessWidget {
-  const _SystemsTab({
+class _CoresTab extends StatelessWidget {
+  const _CoresTab({
     required this.label,
     required this.count,
     required this.active,
@@ -785,7 +886,7 @@ class _CoreRow extends StatefulWidget {
 
   final CoreManifest manifest;
   final String title;
-  final ({String text, Color color}) status;
+  final ({CoreStatusInfo info, Color color}) status;
   final bool busy;
   final bool selected;
   final VoidCallback onTap;
@@ -804,7 +905,7 @@ class _CoreRowState extends State<_CoreRow> {
     return Semantics(
       button: true,
       selected: widget.selected,
-      label: '${widget.title}. ${widget.status.text}',
+      label: '${widget.title}. ${widget.status.info.label}',
       child: FocusableActionDetector(
         onShowHoverHighlight: (v) => setState(() => _hover = v),
         onShowFocusHighlight: (v) => setState(() => _focus = v),
@@ -853,9 +954,6 @@ class _CoreRowState extends State<_CoreRow> {
                           children: [
                             Text(
                               widget.title,
-                              // A core covering many systems lists them all;
-                              // the row grows with the text rather than
-                              // ending the list in "Game ...".
                               maxLines: 4,
                               overflow: TextOverflow.ellipsis,
                               style: Tokens.body(
@@ -867,14 +965,14 @@ class _CoreRowState extends State<_CoreRow> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              widget.status.text,
-                              maxLines: 1,
+                              widget.status.info.label,
+                              maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: Tokens.body(
                                 size: 13,
                                 weight: FontWeight.w600,
                                 color: widget.status.color,
-                                height: 1,
+                                height: 1.15,
                               ),
                             ),
                           ],
@@ -914,17 +1012,19 @@ class _CoreRowState extends State<_CoreRow> {
         ),
       );
     }
-    if (widget.status.color == Tokens.ok) {
+    if (widget.status.info.kind == CoreStatusKind.ready) {
       return const Icon(Icons.check_circle, size: 22, color: Tokens.ok);
     }
-    if (widget.status.color == Tokens.warn) {
+    if (widget.status.info.kind == CoreStatusKind.needsBios ||
+        widget.status.info.kind == CoreStatusKind.downloadFailed) {
       return const Icon(Icons.warning_rounded, size: 22, color: Tokens.warn);
     }
     return const SizedBox.shrink();
   }
 }
 
-/// A core as a console card: art, system, core and status.
+/// A core as a console card: art, system, core with friendly version, and
+/// unified status.
 class _CoreCard extends StatefulWidget {
   const _CoreCard({
     required this.manifest,
@@ -938,7 +1038,7 @@ class _CoreCard extends StatefulWidget {
 
   final CoreManifest manifest;
   final String title;
-  final ({String text, Color color}) status;
+  final ({CoreStatusInfo info, Color color}) status;
   final bool showCheck;
   final bool busy;
   final bool selected;
@@ -957,10 +1057,14 @@ class _CoreCardState extends State<_CoreCard> {
     final tv = Layout.isTv(Layout.modifierOf(context));
     // A 10-foot screen has no pointer: hover must never light a second card.
     final lit = widget.selected || (!tv && _hover) || _focus;
+    final ver = displayCoreVersion(widget.manifest.version);
+    final subtitle = ver.isEmpty
+        ? widget.manifest.name
+        : '${widget.manifest.name} $ver';
     return Semantics(
       button: true,
       selected: widget.selected,
-      label: '${widget.title}. ${widget.status.text}',
+      label: '${widget.title}. ${widget.status.info.label}',
       child: FocusableActionDetector(
         onShowHoverHighlight: (v) => setState(() => _hover = v),
         onShowFocusHighlight: (v) => setState(() => _focus = v),
@@ -998,9 +1102,7 @@ class _CoreCardState extends State<_CoreCard> {
                   right: 14,
                   top: 14,
                   height: 118,
-                  child: CoreConsoleArt(
-                    systems: widget.manifest.systems,
-                  ),
+                  child: CoreConsoleArt(systems: widget.manifest.systems),
                 ),
                 if (widget.showCheck)
                   Positioned(
@@ -1026,9 +1128,6 @@ class _CoreCardState extends State<_CoreCard> {
                       Flexible(
                         child: Text(
                           widget.title,
-                          // A core that covers many systems lists them; at a
-                          // narrow width or a large text size the list wraps
-                          // further instead of being cut.
                           maxLines: 4,
                           overflow: TextOverflow.ellipsis,
                           style: Tokens.body(
@@ -1041,7 +1140,7 @@ class _CoreCardState extends State<_CoreCard> {
                       ),
                       const SizedBox(height: 7),
                       Text(
-                        '${widget.manifest.name} ${widget.manifest.version}',
+                        subtitle,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: Tokens.body(
@@ -1052,7 +1151,7 @@ class _CoreCardState extends State<_CoreCard> {
                       ),
                       const SizedBox(height: 7),
                       Text(
-                        widget.status.text,
+                        widget.status.info.label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Tokens.body(
@@ -1177,7 +1276,8 @@ class _PanelButton extends StatelessWidget {
   }
 }
 
-/// Everything about one core and every action on it.
+/// Everything about one core and every action on it, reading from the same
+/// unified status model as the card.
 class _CoreDetail extends StatelessWidget {
   const _CoreDetail({
     super.key,
@@ -1199,10 +1299,12 @@ class _CoreDetail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final m = manifest;
+    final status = actions.coreStatus(m, busy: busy);
     final installed = state.registry.isInstalled(m.id);
     final trust = actions.trustLabel(m);
     final exts = m.extensions.map((e) => '.$e').join(' ');
-    final canAdd = actions.canAdd(m);
+    final ver = displayCoreVersion(m.version);
+    final coreLine = ver.isEmpty ? m.name : '${m.name} $ver';
 
     Widget fact(String label, String value, {Color? color}) => Container(
       padding: const EdgeInsets.symmetric(vertical: 11),
@@ -1236,17 +1338,11 @@ class _CoreDetail extends StatelessWidget {
 
     return Container(
       clipBehavior: Clip.antiAlias,
-      // A bottom sheet gets the modal surface (top corners only); the desktop
-      // side panel keeps the glass panel and its uniform ring.
       decoration: inSheet
           ? Tokens.sheetDecor
-          // A uniform ring: a border with per-side colours cannot be painted
-          // on a rounded surface.
           : Tokens.panelGlass.copyWith(
               border: Border.all(color: Tokens.lineStrong),
             ),
-      // The facts and buttons can run past a short panel or a TV's taller
-      // text; the fade at the edge says the panel scrolls.
       child: OrbitScrollFade(
         fadeColor: const Color(0xFF0C1522),
         child: ListView(
@@ -1270,10 +1366,7 @@ class _CoreDetail extends StatelessWidget {
               ),
               const SizedBox(height: 18),
             ],
-            SizedBox(
-              height: 170,
-              child: CoreConsoleArt(systems: m.systems),
-            ),
+            SizedBox(height: 170, child: CoreConsoleArt(systems: m.systems)),
             const SizedBox(height: 14),
             Text(
               coreTitle(m),
@@ -1284,7 +1377,7 @@ class _CoreDetail extends StatelessWidget {
               children: [
                 Flexible(
                   child: Text(
-                    '${m.name} ${m.version}',
+                    coreLine,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Tokens.body(
@@ -1300,10 +1393,19 @@ class _CoreDetail extends StatelessWidget {
             ),
             const SizedBox(height: 18),
             if (installed) ...[
+              if (status.info.canUpdate) ...[
+                _PanelButton(
+                  label: busy ? 'Updating…' : 'Update',
+                  icon: Icons.system_update_alt,
+                  primary: true,
+                  onPressed: busy ? null : () => actions.install(m),
+                ),
+                const SizedBox(height: 8),
+              ],
               _PanelButton(
                 label: 'Show games',
                 icon: Icons.grid_view,
-                primary: true,
+                primary: !status.info.canUpdate,
                 onPressed: () => actions.showGames(m),
               ),
               const SizedBox(height: 8),
@@ -1332,7 +1434,9 @@ class _CoreDetail extends StatelessWidget {
                 primary: true,
                 onPressed: busy
                     ? (state.needsDownload(m) ? state.cancelCoreDownload : null)
-                    : (!canAdd ? null : () => actions.install(m)),
+                    : (!status.info.canInstall
+                          ? null
+                          : () => actions.install(m)),
               ),
               const SizedBox(height: 8),
               _PanelButton(
@@ -1348,6 +1452,7 @@ class _CoreDetail extends StatelessWidget {
               ),
               child: Column(
                 children: [
+                  fact('Status', status.info.label, color: status.color),
                   fact('Plays', exts.isEmpty ? '—' : exts),
                   fact('Licence', m.license.isEmpty ? '—' : m.license),
                   fact(
@@ -1358,14 +1463,7 @@ class _CoreDetail extends StatelessWidget {
                         : 'Not required',
                     color: m.biosRequired && installed ? Tokens.warn : null,
                   ),
-                  fact(
-                    'Source',
-                    installed
-                        ? 'Installed from the app bundle'
-                        : state.needsDownload(m)
-                        ? 'Downloaded on demand and SHA-256 verified'
-                        : 'Bundled with ezCORE · installs offline',
-                  ),
+                  fact('Source', status.info.source),
                   fact(
                     'Trust',
                     trust == 'Verified'
@@ -1400,9 +1498,6 @@ String coreTitle(CoreManifest m) {
   final names = <String>{};
   for (final label in labels) {
     if (names.contains(label)) continue;
-    // An add-on is not a second system title when the base system is listed:
-    // the Famicom Disk System plays NES games, so the card reads "Nintendo
-    // Entertainment System", not a list of two.
     final base = _addOnSystems[label];
     if (base != null && present.contains(base)) continue;
     kept.add(label);
