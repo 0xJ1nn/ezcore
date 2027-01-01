@@ -719,6 +719,22 @@ if(APPLE)
   set_target_properties(synth_dynamic_av_libretro PROPERTIES SUFFIX ".dylib")
 endif()
 
+# A core whose picture changes size every few frames and fills each frame
+# with one colour: the loop's slots must hand out whole frames while the core
+# resizes its buffer.
+add_library(synth_resizing_libretro SHARED
+  test/synth_core/synth_test_core.c
+)
+target_compile_definitions(synth_resizing_libretro PRIVATE
+  EZCORE_SYNTH_RESIZING
+)
+target_include_directories(synth_resizing_libretro PRIVATE
+  ${EZCORE_LIBRETRO_COMMON_INCLUDE}
+)
+if(APPLE)
+  set_target_properties(synth_resizing_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
 # --- Synthetic core that asks the frontend's speed questions every frame
 # (GET_FASTFORWARDING, GET_THROTTLE_STATE), the way a core with its own frame
 # limiter does, and exposes the answers through the memory API.
@@ -753,6 +769,17 @@ target_include_directories(test_video_texture_bridge PRIVATE include)
 add_dependencies(test_video_texture_bridge synth_libretro)
 add_test(NAME video_texture_bridge
   COMMAND test_video_texture_bridge $<TARGET_FILE:synth_libretro>)
+
+# Desktop texture fed by the run loop: whole frames while the core resizes,
+# and honest frame accounting for a display-rate reader.
+add_executable(test_loop_texture test/test_loop_texture.c)
+target_link_libraries(test_loop_texture PRIVATE ezcore_runtime m)
+target_include_directories(test_loop_texture PRIVATE include src)
+add_dependencies(test_loop_texture synth_libretro synth_resizing_libretro)
+add_test(NAME loop_texture
+  COMMAND test_loop_texture
+    $<TARGET_FILE:synth_resizing_libretro>
+    $<TARGET_FILE:synth_libretro>)
 
 # Optional libretro entry points must not make a core unloadable.
 add_executable(test_optional_cheats test/test_optional_cheats.c)
