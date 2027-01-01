@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
 import 'dart:convert';
-import 'dart:ffi';
 import 'dart:io';
 
 import '../cores/core_registry.dart';
 import '../models/core_manifest.dart';
+import 'core_artifact_layout.dart';
 import 'hash_verifier.dart';
 
 /// Local artifacts only. No download, license bypass, or executable probing.
@@ -16,22 +16,13 @@ class CoreDiscovery {
   final Directory root;
   final HashVerifier _hashes;
   final Map<String, String> errors = {};
-  static String get platformKey =>
-      Abi.current().toString().replaceAll('_', '-');
+  static String get platformKey => CoreArtifactLayout.platformKey;
 
   Future<String?> verifiedPath(CoreManifest manifest) async {
     if (manifest.blocked) throw StateError('Core is on hold');
     final pin = manifest.artifacts[platformKey];
     if (pin == null) return null;
-    final suffix = Platform.isMacOS || Platform.isIOS
-        ? '.dylib'
-        : Platform.isWindows
-        ? '.dll'
-        : '.so';
-    final framework = File(
-      '${root.path}/${manifest.id}_libretro.framework/'
-      '${manifest.id}_libretro$suffix',
-    );
+    final framework = CoreArtifactLayout.frameworkLibrary(root, manifest.id);
     if (await framework.exists()) return _verified(framework, manifest, pin);
     final dir = Directory('${root.path}/${manifest.id}');
     if (!await dir.exists()) return null;
@@ -40,8 +31,10 @@ class CoreDiscovery {
         .where(
           (f) =>
               f is File &&
-              (f.path.endsWith('_libretro$suffix') ||
-                  f.uri.pathSegments.last == '${manifest.id}$suffix'),
+              CoreArtifactLayout.isCoreLibraryFileName(
+                f.uri.pathSegments.last,
+                manifest.id,
+              ),
         )
         .toList();
     if (candidates.length != 1) return null;

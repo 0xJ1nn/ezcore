@@ -84,7 +84,8 @@ which its CMake build fetches at one commit when a checkout has none.
 | UI | `lib/screens`, `lib/theme`, `lib/widgets` | Dart | Library, systems, player chrome, vault, settings, import |
 | State | `lib/state` | Dart | `AppState` (ChangeNotifier), `SaveSyncProvider` seam |
 | Catalog | `lib/models`, `lib/cores` | Dart | Manifests, add/remove/update bookkeeping, cheat formats |
-| Emulation | `lib/emu` | Dart | `EmulationService` + worker, player controller, PCM sinks |
+| Adapters | `lib/adapters` | Dart | External emulator descriptors, version probing, readiness checks, registry, supervised process launcher |
+| Emulation | `lib/emu` | Dart | `EmulationService` + worker, `ExternalSessionBackend`, shared exit classification, player controller, PCM sinks |
 | Services | `lib/services` | Dart | Import, discovery, sha256, BIOS check, dirs, gamepads, covers |
 | FFI | `lib/runtime/ezcore_runtime.dart` | Dart | Dependency-free bindings over the C ABI |
 | Runtime | `runtime/` | C11 | Session lifecycle, AV plumbing, cheats, saves, quirks |
@@ -128,6 +129,45 @@ deterministic pattern and round-trips save states without any ROM or libretro
 core. It is the in-tree proof that a supervised Tier-2 engine can use the same
 session, save and controller continuity as a libretro core. Real third-party
 Tier-2 engine integration is future work.
+
+### External emulator adapters
+
+Alongside bundled, on-demand, and user-packaged libretro cores, ezCORE defines
+a parallel adapter layer (`lib/adapters/` and `lib/emu/external_session_backend.dart`)
+for user-supplied, independently installed standalone emulators and
+compatibility tools.
+
+```
+Flutter UI (library, game settings, save folders)
+   ├── libretro path  ──▶ C runtime (ABI v1) ──▶ libretro core (.so/.dylib/.dll)
+   └── external path  ──▶ ExternalSessionBackend
+                             └── ExternalAdapterManager + AdapterRegistry
+                                   └── Supervised child process (watchdog + exit classification)
+                                         └── User-supplied upstream build (never bundled)
+```
+
+Key boundaries of the external adapter path:
+
+- **No upstream binaries shipped.** Built-in descriptors cover user-supplied
+  upstream builds — Azahar (3DS), Eden (Switch), and system-installed Proton or
+  Wine (Windows PC games) — and additional external emulators can be registered
+  declaratively from JSON manifests without modifying core application code.
+- **Capability and version probing.** `ExternalAdapterManager` probes a
+  user-configured executable (such as `--version`), parses the version output
+  fail-closed against the descriptor's minimum upstream version, and reports
+  unverified or unsupported builds before launch.
+- **Readiness checks without reading user secrets.** Readiness reports flag
+  missing executables, unsupported or experimental host platforms, version
+  mismatches, and missing user-supplied firmware or key categories by path
+  existence only. ezCORE never bundles, reads, copies, or logs firmware or key
+  bytes.
+- **Supervised process control and shared exit classification.** External
+  emulators run as supervised child processes bounded by a command watchdog and
+  classified through the same `classifyExit` vocabulary
+  (`lib/emu/exit_classification.dart`) used by `SupervisorSession` and
+  `ProcessSessionBackend`. Unlike libretro cores, standalone external emulators
+  own their own window and surface and never couple into libretro FFI
+  internals.
 
 ## Cores: manifests and pins
 

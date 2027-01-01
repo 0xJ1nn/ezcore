@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
@@ -84,6 +83,8 @@ class CoreManagerScreen extends StatefulWidget {
     required this.state,
     this.onBrowseCore,
     this.isIOS,
+    this.pickPackageFile,
+    this.packageVaultOverride,
   });
   final AppState state;
 
@@ -93,6 +94,13 @@ class CoreManagerScreen extends StatefulWidget {
   /// Whether this device is an iPhone/iPad. Defaults to the running platform;
   /// tests set it to check the iOS-only explanation without an Apple host.
   final bool? isIOS;
+
+  /// Optional file picker override for tests. Defaults to picking `.ezcore` or
+  /// `.zip` package files via `file_selector`.
+  final Future<String?> Function()? pickPackageFile;
+
+  /// Optional vault root override for package installation tests.
+  final Directory? packageVaultOverride;
 
   @override
   State<CoreManagerScreen> createState() => _CoreManagerScreenState();
@@ -589,29 +597,61 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
 
   Future<void> installPackageFlow() async {
     if (_busyId != null) return;
-    final dirPath = await getDirectoryPath();
-    if (dirPath == null || !mounted) return;
-    var coreId = 'this core';
+    final String? pickedPath;
+    if (widget.pickPackageFile != null) {
+      pickedPath = await widget.pickPackageFile!();
+    } else {
+      final file = await openFile(
+        acceptedTypeGroups: const [
+          XTypeGroup(
+            label: 'ezCORE core package',
+            extensions: ['ezcore', 'zip'],
+          ),
+        ],
+      );
+      pickedPath = file?.path;
+    }
+    if (pickedPath == null || !mounted) return;
+
+    final installer = PackageInstaller();
+    setState(() => _busyId = 'package');
+    PackageInstallReport check;
     try {
-      final raw =
-          jsonDecode(await File('$dirPath/manifest.json').readAsString())
-              as Map<String, dynamic>;
-      coreId = raw['id'] as String? ?? coreId;
+      // Single-pass validation without staging a single byte.
+      check = await installer.installPath(
+        pickedPath,
+        userConsented: false,
+        vaultOverride: widget.packageVaultOverride,
+      );
     } catch (_) {
-      // No readable manifest — the installer reports it precisely.
+      if (mounted) {
+        setState(() => _busyId = null);
+        await _showPackageFailure(
+          'Could not install this core: the package file could not be opened.',
+        );
+      }
+      return;
     }
     if (!mounted) return;
+    setState(() => _busyId = null);
+
+    if (check.refusedCode != 'consent_required') {
+      await _showPackageFailure(check.userMessage);
+      return;
+    }
+
+    final displayName = check.coreName ?? check.coreId ?? 'this core';
     final consented = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: Tokens.panel,
-        title: Text('Install $coreId?', style: Tokens.display(size: 20)),
+        title: Text('Install $displayName?', style: Tokens.display(size: 20)),
         content: Text(
-          'This installs emulator code from a folder on this device. Cores '
-          'installed this way are labelled Unverified: the project has not '
-          'reviewed them, they never update by themselves, and they run only '
-          'because you chose to install them. Your games and saves are not '
-          'touched.',
+          'This installs emulator code from a package file on this device. '
+          'Cores installed this way are labelled Unverified: the project has '
+          'not reviewed them, they never update by themselves, and they run '
+          'only because you chose to install them. Your games and saves are '
+          'not touched.',
           style: Tokens.body(size: 13, color: Tokens.muted, height: 1.6),
         ),
         actions: [
@@ -627,27 +667,49 @@ class _CoreManagerScreenState extends State<CoreManagerScreen> {
       ),
     );
     if (consented != true || !mounted) return;
-    setState(() => _busyId = coreId);
+
+    setState(() => _busyId = check.coreId ?? 'package');
     try {
-      final report = await PackageInstaller().install(
-        Directory(dirPath),
+      final report = await installer.installPath(
+        pickedPath,
         userConsented: true,
+        vaultOverride: widget.packageVaultOverride,
       );
       if (!mounted) return;
-      orbitToast(
-        context,
-        report.ok
-            ? '${report.coreId} installed (unverified)'
-            : 'Not installed: ${report.errors.isNotEmpty ? report.errors.first : report.refusedCode}',
-      );
-      if (report.ok) await state.rediscoverCores();
-    } catch (e) {
+      if (report.ok) {
+        orbitToast(context, report.userMessage);
+        await state.rediscoverCores();
+      } else {
+        await _showPackageFailure(report.userMessage);
+      }
+    } catch (_) {
       if (mounted) {
-        orbitToast(context, e.toString().replaceFirst('Exception: ', ''));
+        await _showPackageFailure('Could not install this core.');
       }
     } finally {
       if (mounted) setState(() => _busyId = null);
     }
+  }
+
+  Future<void> _showPackageFailure(String message) {
+    final navigator = Navigator.of(context);
+    return showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: Tokens.panel,
+        title: Text('Could not install core', style: Tokens.display(size: 20)),
+        content: Text(
+          message,
+          style: Tokens.body(size: 13, color: Tokens.muted, height: 1.6),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => navigator.pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
   }
 
   /// The install dialog shows the same plain sentence as the status line,

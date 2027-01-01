@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH LicenseRef-ezCORE-core-module-exception
 
-import 'dart:convert';
 import 'dart:io';
 
 import '../models/core_manifest.dart';
-import 'core_path_resolver.dart';
+import 'core_artifact_layout.dart';
 import 'core_system_data.dart';
 import 'hash_verifier.dart';
 import 'local_data_dir.dart';
@@ -51,13 +50,8 @@ class CoreStagingService {
     errors.clear();
     final staged = <String>[];
     final sources = await _sources();
-    final key = CorePathResolver.currentPlatformKey();
+    final key = CoreArtifactLayout.platformKey;
     final osKey = key.split('-').first;
-    final ext = Platform.isWindows
-        ? 'dll'
-        : (Platform.isMacOS || Platform.isIOS)
-        ? 'dylib'
-        : 'so';
     for (final manifest in catalog) {
       if (manifest.blocked) continue;
       // Cores this OS must not carry (delivery: 'absent' — hold cores and
@@ -74,7 +68,7 @@ class CoreStagingService {
       final pin = manifest.artifacts[key];
       if (pin == null) continue;
       try {
-        if (await _stageOne(manifest, pin, ext, sources, osKey)) {
+        if (await _stageOne(manifest, pin, key, sources, osKey)) {
           staged.add(manifest.id);
         }
       } catch (e) {
@@ -116,14 +110,16 @@ class CoreStagingService {
   Future<bool> _stageOne(
     CoreManifest manifest,
     String pin,
-    String ext,
+    String platformKey,
     List<Directory> sources,
     String osKey,
   ) async {
-    final dest = File(
-      '${(await _dirs.localDataDir()).path}/cores/${manifest.id}/${manifest.id}.$ext',
+    final dest = CoreArtifactLayout.stagedLibrary(
+      await _dirs.localDataDir(),
+      manifest.id,
+      platformKey: platformKey,
     );
-    final candidate = _findSource(manifest, ext, sources);
+    final candidate = _findSource(manifest, platformKey, sources);
     if (candidate == null && manifest.delivery[osKey] == 'download') {
       // A downloaded core has no bundled/dev source — its vault copy IS
       // the distribution (hybrid core delivery). Keep it iff it still verifies against
@@ -132,17 +128,14 @@ class CoreStagingService {
         if (await verifyPinnedFile(dest.path, pin, hashes: _hashes)) {
           return true;
         }
-        await _removeDest(dest);
+        await CoreArtifactLayout.deleteArtifactWithSidecar(dest);
       }
       return false;
     }
-    final record = _readSidecar(dest.path);
+    final record = CoreArtifactLayout.readPinSidecar(dest.path);
     if (dest.existsSync() && record != null) {
-      final want = pin.toLowerCase();
       final dst = dest.statSync();
-      final destOk = record['pin'] == want &&
-          record['size'] == dst.size &&
-          record['mtimeMs'] == dst.modified.millisecondsSinceEpoch;
+      final destOk = CoreArtifactLayout.pinSidecarMatches(record, pin, dst);
       var sourceChanged = candidate == null;
       if (candidate != null) {
         final src = candidate.statSync();
@@ -156,18 +149,23 @@ class CoreStagingService {
         if (candidate != null) await _stageSystemData(manifest, candidate, dest);
         return true;
       }
-      await _removeDest(dest);
+      await CoreArtifactLayout.deleteArtifactWithSidecar(dest);
     } else if (dest.existsSync()) {
-      await _removeDest(dest);
+      await CoreArtifactLayout.deleteArtifactWithSidecar(dest);
     }
     if (candidate == null) return false;
     await dest.parent.create(recursive: true);
     await candidate.copy(dest.path);
     if (!await verifyPinnedFile(dest.path, pin, hashes: _hashes)) {
-      await _removeDest(dest);
+      await CoreArtifactLayout.deleteArtifactWithSidecar(dest);
       throw StateError('Staged artifact failed pin check for ${manifest.id}');
     }
-    _writeSidecar(dest.path, pin.toLowerCase(), candidate);
+    CoreArtifactLayout.writePinSidecar(
+      dest.path,
+      pin,
+      dest.statSync(),
+      sourceStat: candidate.statSync(),
+    );
     await _stageSystemData(manifest, candidate, dest);
     return true;
   }
@@ -194,68 +192,19 @@ class CoreStagingService {
     }
   }
 
-  /// Removes a staged artifact with its sidecar (never orphan one: a
-  /// surviving sidecar could validate replacement bytes on a coarse-
-  /// granularity filesystem).
-  Future<void> _removeDest(File dest) async {
-    try {
-      await dest.delete();
-    } catch (_) {}
-    try {
-      await File('${dest.path}.ezpin').delete();
-    } catch (_) {}
-  }
-
-  Map<String, dynamic>? _readSidecar(String destPath) {
-    try {
-      final file = File('$destPath.ezpin');
-      if (!file.existsSync()) return null;
-      return json.decode(file.readAsStringSync()) as Map<String, dynamic>;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  void _writeSidecar(String destPath, String pin, File source) {
-    try {
-      final dst = File(destPath).statSync();
-      final src = source.statSync();
-      File('$destPath.ezpin').writeAsStringSync(json.encode({
-        'pin': pin,
-        'size': dst.size,
-        'mtimeMs': dst.modified.millisecondsSinceEpoch,
-        'srcSize': src.size,
-        'srcMtimeMs': src.modified.millisecondsSinceEpoch,
-      }));
-    } catch (_) {
-      // Sidecar is a pure optimization; verification already succeeded.
-    }
-  }
-
   File? _findSource(
     CoreManifest manifest,
-    String ext,
+    String platformKey,
     List<Directory> sources,
   ) {
     for (final source in sources) {
-      // Subdir layout (dev checkout, desktop bundles, iOS ezcore-cores/)
-      // first, then the flat jniLibs layout (Android nativeLibraryDir).
-      for (final name in [
-        '${manifest.id}_libretro.$ext',
-        '${manifest.id}.$ext',
-      ]) {
-        final sub = File('${source.path}/${manifest.id}/$name');
-        if (sub.existsSync()) return sub;
-        final flat = File('${source.path}/$name');
-        if (flat.existsSync()) return flat;
-        // iOS: cores are wrapped in a .framework bundle under Frameworks/ so
-        // the App Store accepts them. The dylib bytes, and therefore its pin,
-        // are unchanged.
-        final framework = File(
-          '${source.path}/${manifest.id}_libretro.framework/$name',
-        );
-        if (framework.existsSync()) return framework;
-      }
+      final found = CoreArtifactLayout.findCoreLibrary(
+        source,
+        manifest.id,
+        platformKey: platformKey,
+        includeFramework: true,
+      );
+      if (found != null) return found;
     }
     return null;
   }

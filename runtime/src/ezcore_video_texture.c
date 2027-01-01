@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ezcore_loop_internal.h"
 #include "ezcore_video_lock.h"
 
 #define EZCORE_VIDEO_SLOTS 3
@@ -31,6 +32,10 @@ struct ezcore_video_texture {
   int published;  /* -1 until the first frame */
   int held;       /* -1 while no snapshot is with the renderer */
   uint64_t sequence;
+  /* Generation of the loop frame last copied, so a publish without a newer
+   * finished frame leaves the texture and its notification alone. */
+  uint64_t last_generation;
+  bool has_generation;
   ezcore_video_texture_stats stats;
 };
 
@@ -68,15 +73,16 @@ static int next_writable_slot(ezcore_video_texture *texture) {
   return best;
 }
 
-/* Caller holds the lock. Copies `rgba` (or reads the session) into the chosen
- * slot and publishes it. `copy` may be NULL, in which case the session is
- * read with the runtime's RGBA copy. */
+/* Caller holds the lock. Copies the frame into the chosen slot and publishes
+ * it. Exactly one source is given: ready-made `rgba`, `rgbx` pixels owned by a
+ * pinned loop slot, or the session itself read with the runtime's RGBA copy. */
 static bool publish_locked(ezcore_video_texture *texture,
-                           const uint8_t *rgba, uint32_t width,
-                           uint32_t height, ezcore_session *session) {
+                           const uint8_t *rgba, const uint32_t *rgbx,
+                           uint32_t width, uint32_t height,
+                           ezcore_session *session) {
   size_t need = (size_t)width * height * 4;
   if (need == 0) return false;
-  if (!rgba && !session) return false;
+  if (!rgba && !rgbx && !session) return false;
 
   int index = next_writable_slot(texture);
   if (index < 0) {
@@ -99,6 +105,16 @@ static bool publish_locked(ezcore_video_texture *texture,
   size_t copied;
   if (rgba) {
     memcpy(slot->data, rgba, need);
+    copied = need;
+  } else if (rgbx) {
+    /* XRGB8888 to RGBA with an opaque alpha, matching the session copy. */
+    for (size_t i = 0; i < need / 4; ++i) {
+      uint32_t pixel = rgbx[i];
+      slot->data[i * 4] = (uint8_t)(pixel >> 16);
+      slot->data[i * 4 + 1] = (uint8_t)(pixel >> 8);
+      slot->data[i * 4 + 2] = (uint8_t)pixel;
+      slot->data[i * 4 + 3] = 255;
+    }
     copied = need;
   } else {
     copied = ezcore_frame_pixels_copy(session, slot->data, slot->capacity);
@@ -124,7 +140,7 @@ bool ezcore_video_texture_publish(ezcore_video_texture *texture,
   if (!texture) return false;
   if (width == 0 || height == 0 || !rgba) return false;
   ezcore_video_lock_acquire(texture->lock);
-  bool ok = publish_locked(texture, rgba, width, height, NULL);
+  bool ok = publish_locked(texture, rgba, NULL, width, height, NULL);
   ezcore_video_lock_release(texture->lock);
   return ok;
 }
@@ -132,11 +148,35 @@ bool ezcore_video_texture_publish(ezcore_video_texture *texture,
 bool ezcore_video_texture_publish_session(ezcore_video_texture *texture,
                                           ezcore_session *session) {
   if (!texture || !session) return false;
+  /* A running loop owns the frame buffer its run thread writes; reading the
+   * session here would race that thread, so take the loop's finished slot. */
+  ezcore_loop *loop = ezcore_loop_acquire_for_session(session);
+  if (loop) {
+    uint64_t generation = 0;
+    unsigned width = 0, height = 0;
+    const uint32_t *pixels =
+        ezcore_loop_frame_generation(loop, &generation, &width, &height);
+    bool ok = false;
+    if (pixels && width && height) {
+      ezcore_video_lock_acquire(texture->lock);
+      if (!texture->has_generation || generation != texture->last_generation) {
+        ok = publish_locked(texture, NULL, pixels, width, height, NULL);
+        if (ok) {
+          texture->last_generation = generation;
+          texture->has_generation = true;
+        }
+      }
+      ezcore_video_lock_release(texture->lock);
+      ezcore_loop_frame_release(loop);
+    }
+    ezcore_loop_release(loop);
+    return ok;
+  }
   unsigned width = 0, height = 0;
   ezcore_frame_size(session, &width, &height);
   if (width == 0 || height == 0) return false;
   ezcore_video_lock_acquire(texture->lock);
-  bool ok = publish_locked(texture, NULL, width, height, session);
+  bool ok = publish_locked(texture, NULL, NULL, width, height, session);
   ezcore_video_lock_release(texture->lock);
   return ok;
 }
