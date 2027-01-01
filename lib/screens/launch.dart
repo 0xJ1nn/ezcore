@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../adapters/adapters.dart';
+import '../models/core_manifest.dart';
 import '../models/game_entry.dart';
 import '../services/bios_check.dart';
 import '../services/external_runner_store.dart';
@@ -24,10 +25,11 @@ import 'settings_screen.dart';
 /// tile, the detail page) picks the core the same way.
 ///
 /// The game's remembered core is used when it is still installed and opens
-/// the file; otherwise the first installed core that does, which is then
-/// remembered. With [resume], play continues from the automatic snapshot
-/// taken when the game was last left, when one exists — whatever core the
-/// game runs on.
+/// the file; otherwise an installed core for the game's system is picked
+/// before falling back to the first installed core that opens the file, and
+/// the choice is remembered. With [resume], play continues from the automatic
+/// snapshot taken when the game was last left, when one exists — whatever core
+/// the game runs on.
 ///
 /// Launch is checked before anything starts: a missing core or a missing
 /// user-supplied BIOS produces an error that names the fix and routes to
@@ -110,7 +112,11 @@ Future<void> launchGame(
   }
 
   final current = compatible.where((m) => m.id == game.coreId);
-  final effective = current.isNotEmpty ? current.first : compatible.first;
+  final effective = current.isNotEmpty
+      ? current.first
+      : systemCompatible.isNotEmpty
+      ? _preferredForSystem(systemCompatible, game.system)
+      : compatible.first;
   if (effective.id != game.coreId) {
     state.setCore(game.id, effective.id);
   }
@@ -356,6 +362,22 @@ bool _hasDump(String path) {
   if (File(path).existsSync()) return true;
   final dir = Directory(path);
   return dir.existsSync() && dir.listSync().any((entity) => entity is File);
+}
+
+/// Picks the core in [cores] that lists [system] earliest (nearest its main
+/// system), falling back to [cores.first] when [system] is empty.
+CoreManifest _preferredForSystem(List<CoreManifest> cores, String system) {
+  if (system.isEmpty) return cores.first;
+  var best = cores.first;
+  var bestPlace = best.systems.indexOf(system);
+  for (final core in cores.skip(1)) {
+    final place = core.systems.indexOf(system);
+    if (place >= 0 && (bestPlace < 0 || place < bestPlace)) {
+      best = core;
+      bestPlace = place;
+    }
+  }
+  return best;
 }
 
 /// The snapshot slot the player writes when a game is left or backgrounded.

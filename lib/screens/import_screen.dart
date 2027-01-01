@@ -395,6 +395,9 @@ class _ImportScreenState extends State<ImportScreen>
 
     void live(ImportResult r) => liveBatch.add(r);
 
+    final installedCoreIds = {
+      for (final m in state.registry.installedCores) m.id,
+    };
     try {
       for (final input in toScan) {
         if (await File(input).exists()) {
@@ -404,6 +407,7 @@ class _ImportScreenState extends State<ImportScreen>
             catalog: catalog,
             knownTitles: knownTitles,
             externalAdapters: state.externalRunners.importableDescriptors(),
+            installedCoreIds: installedCoreIds,
           );
           final one = checked.picked;
           scanned.add(one);
@@ -416,6 +420,7 @@ class _ImportScreenState extends State<ImportScreen>
             knownTitles: knownTitles,
             onResult: live,
             externalAdapters: state.externalRunners.importableDescriptors(),
+            installedCoreIds: installedCoreIds,
           );
           if (scan.manifestError != null) {
             throw StateError(scan.manifestError!);

@@ -105,6 +105,8 @@ class ContentImporter {
     Map<String, String> knownTitles = const {},
     Set<String> knownArchives = const {},
     List<AdapterDescriptor> externalAdapters = const [],
+    Set<String> installedCoreIds = const {},
+    String? platform,
   }) async {
     final file = File(filePath);
     if (!file.existsSync()) {
@@ -139,6 +141,8 @@ class ContentImporter {
         knownShas: knownShas,
         catalog: catalog,
         knownTitles: knownTitles,
+        installedCoreIds: installedCoreIds,
+        platform: platform,
       );
       if (zipped != null) return zipped;
     }
@@ -213,7 +217,14 @@ class ContentImporter {
       return _duplicate(filePath, system ?? externalAdapter?.system);
     }
 
-    final core = playable.isNotEmpty ? _selectCore(playable, identity.system) : null;
+    final core = playable.isNotEmpty
+        ? _selectCore(
+            playable,
+            identity.system,
+            installedCoreIds: installedCoreIds,
+            platform: platform,
+          )
+        : null;
     final label =
         system ??
         externalAdapter?.system ??
@@ -262,6 +273,8 @@ class ContentImporter {
     required Set<String> knownShas,
     required Map<String, CoreManifest> catalog,
     required Map<String, String> knownTitles,
+    Set<String> installedCoreIds = const {},
+    String? platform,
   }) async {
     final temp = await Directory.systemTemp.createTemp('ezcore-zip-');
     try {
@@ -272,6 +285,8 @@ class ContentImporter {
         knownShas: knownShas,
         catalog: catalog,
         knownTitles: knownTitles,
+        installedCoreIds: installedCoreIds,
+        platform: platform,
       );
       final game = result.game;
       if (game == null) {
@@ -344,19 +359,43 @@ class ContentImporter {
   ///
   /// Preference order:
   /// 1. cores whose system list contains the identified system,
-  /// 2. among those, the core that lists it earliest (nearest its main system),
-  /// 3. original catalog order otherwise.
+  /// 2. installed cores ([installedCoreIds]), then cores deliverable on
+  ///    [platform] (`delivery[platform] != 'absent'`), then any remaining
+  ///    non-blocked core,
+  /// 3. within the winning tier, the core that lists [system] earliest
+  ///    (nearest its main system), or original catalog order otherwise.
   ///
-  /// With no identified system, the first core in catalog order wins —
-  /// the pre-identification behavior.
-  static CoreManifest _selectCore(List<CoreManifest> cores, String? system) {
+  /// With no identified system, installed/deliverable preference still applies
+  /// and ties follow catalog order.
+  static CoreManifest _selectCore(
+    List<CoreManifest> cores,
+    String? system, {
+    Set<String> installedCoreIds = const {},
+    String? platform,
+  }) {
+    final os = platform ?? Platform.operatingSystem;
+    final systemMatches = system == null
+        ? const <CoreManifest>[]
+        : cores.where((m) => m.systems.contains(system)).toList();
+    final pool = systemMatches.isNotEmpty ? systemMatches : cores;
+
+    final installed = pool
+        .where((m) => installedCoreIds.contains(m.id))
+        .toList();
+    final deliverable = pool.where((m) => m.delivery[os] != 'absent').toList();
+    final tier = installed.isNotEmpty
+        ? installed
+        : deliverable.isNotEmpty
+        ? deliverable
+        : pool;
+
     CoreManifest? best;
-    for (final core in cores) {
+    for (final core in tier) {
       final place = core.systems.indexOf(system ?? '');
       if (place < 0) continue;
       if (best == null || place < best.systems.indexOf(system!)) best = core;
     }
-    return best ?? cores.first;
+    return best ?? tier.first;
   }
 
   /// Public wrapper over [_selectCore] for callers that know the catalog
@@ -365,15 +404,23 @@ class ContentImporter {
   static CoreManifest? selectCore(
     Map<String, CoreManifest> catalog,
     String extension,
-    String? system,
-  ) {
-    final cores = catalog.values
+    String? system, {
+    Set<String> installedCoreIds = const {},
+    String? platform,
+  }) {
+    final matching = catalog.values
         .where((m) => m.extensions
             .map((e) => e.toLowerCase())
             .contains(extension.toLowerCase()))
         .toList();
-    if (cores.isEmpty) return null;
-    return _selectCore(cores, system);
+    if (matching.isEmpty) return null;
+    final playable = matching.where((m) => !m.blocked).toList();
+    return _selectCore(
+      playable.isNotEmpty ? playable : matching,
+      system,
+      installedCoreIds: installedCoreIds,
+      platform: platform,
+    );
   }
 
   /// Scans [dirPath] for import candidates.
@@ -394,6 +441,8 @@ class ContentImporter {
     void Function(ImportResult)? onResult,
     Set<String> knownArchives = const {},
     List<AdapterDescriptor> externalAdapters = const [],
+    Set<String> installedCoreIds = const {},
+    String? platform,
   }) async {
     final dir = Directory(dirPath);
     if (!dir.existsSync()) {
@@ -413,6 +462,8 @@ class ContentImporter {
       knownTitles,
       knownArchives,
       externalAdapters,
+      installedCoreIds,
+      platform,
     );
     return ImportScan(results: results);
   }
@@ -427,6 +478,8 @@ class ContentImporter {
     Map<String, String> knownTitles,
     Set<String> knownArchives,
     List<AdapterDescriptor> externalAdapters,
+    Set<String> installedCoreIds,
+    String? platform,
   ) async {
     for (final entity in dir.listSync(followLinks: false)) {
       if (entity is Directory) {
@@ -441,6 +494,8 @@ class ContentImporter {
           knownTitles,
           knownArchives,
           externalAdapters,
+          installedCoreIds,
+          platform,
         );
       } else if (entity is File) {
         final result = await importFile(
@@ -450,6 +505,8 @@ class ContentImporter {
           knownTitles: knownTitles,
           knownArchives: knownArchives,
           externalAdapters: externalAdapters,
+          installedCoreIds: installedCoreIds,
+          platform: platform,
         );
         results.add(result);
         onResult?.call(result);

@@ -1934,4 +1934,62 @@ void main() {
     expect(await saves.list('lanterns'), isNotEmpty);
     expect(state.playtimeFor('lanterns'), 90000);
   });
+
+  testWidgets(
+    'disposing PlayerScreen while the play clock is running does not notify during widget teardown',
+    (tester) async {
+      final backend = _SaveBackend();
+      final state = _state(saves: _FixedSaves({'lanterns': <SaveSlot>[]}));
+      installFakeClock();
+      final session = _previewPlayer(backend);
+      PlayerScreen.debugPlayerFactory = () => session;
+      addTearDown(() => PlayerScreen.debugPlayerFactory = null);
+
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      var showPlayer = true;
+      late StateSetter setHostState;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: Tokens.theme(),
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              setHostState = setState;
+              return ListenableBuilder(
+                listenable: state,
+                builder: (context, _) => showPlayer
+                    ? PlayerScreen(
+                        gameId: 'lanterns',
+                        state: state,
+                        preview: PlayerPreview(backend: backend),
+                      )
+                    : Text('playtime:${state.playtimeFor('lanterns')}'),
+              );
+            },
+          ),
+        ),
+      );
+
+      // Start the play clock via a running, unpaused session.
+      session.running = true;
+      await session.setPaused(true);
+      await session.setPaused(false);
+      await tester.pump();
+      expect(fakeClock.running, isTrue);
+
+      fakeAdvance(5000);
+
+      // Unmount PlayerScreen directly while a sibling ListenableBuilder listens
+      // to AppState — simulating Navigator.pop or route replacement.
+      setHostState(() => showPlayer = false);
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      await tester.pump();
+      expect(state.playtimeFor('lanterns'), 5000);
+      await _dispose(tester, state);
+    },
+  );
 }

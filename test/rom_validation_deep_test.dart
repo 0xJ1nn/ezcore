@@ -390,6 +390,41 @@ void main() {
       expect(result.skippedReason, contains('is not a game'));
     });
   });
+
+  group('executable format identification (.exe)', () {
+    test('PS-X EXE magic at offset 0 is accepted as psx', () async {
+      final bytes = List<int>.filled(2048, 0x00);
+      const magic = [0x50, 0x53, 0x2D, 0x58, 0x20, 0x45, 0x58, 0x45]; // PS-X EXE
+      for (var i = 0; i < magic.length; i++) {
+        bytes[i] = magic[i];
+      }
+      final f = write('homebrew_demo.exe', bytes);
+      final id = await validator.identify(f.path, 'exe');
+      expect(id.rejected, isFalse, reason: id.rejectReason);
+      expect(id.system, 'psx');
+      expect(await validator.validate(f.path, 'exe'), isTrue);
+    });
+
+    test('MZ executable without PE header is accepted as dos', () async {
+      final bytes = List<int>.filled(2048, 0x00);
+      bytes[0] = 0x4D; // M
+      bytes[1] = 0x5A; // Z
+      final f = write('puzzle_dos.exe', bytes);
+      final id = await validator.identify(f.path, 'exe');
+      expect(id.rejected, isFalse, reason: id.rejectReason);
+      expect(id.system, 'dos');
+      expect(await validator.validate(f.path, 'exe'), isTrue);
+    });
+
+    test('arbitrary binary .exe without PS-X EXE or MZ magic is rejected',
+        () async {
+      final bytes = List<int>.filled(2048, 0xDE);
+      final f = write('garbage.exe', bytes);
+      final id = await validator.identify(f.path, 'exe');
+      expect(id.rejected, isTrue);
+      expect(await validator.validate(f.path, 'exe'), isFalse);
+    });
+  });
 }
 
 /// Returns the repo-generated CC0 NES ROM, regenerating it when absent.

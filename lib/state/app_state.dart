@@ -597,7 +597,7 @@ class AppState extends ChangeNotifier {
   /// Adds [ms] to [id]'s recorded play time. The value is written at once, so
   /// a crash can lose at most what the caller has not handed over yet.
   Future<void> addPlaytime(String id, int ms) async {
-    if (ms <= 0) return;
+    if (ms <= 0 || _disposed) return;
     await setSetting(playtimeKey(id), playtimeFor(id) + ms);
   }
 
@@ -935,6 +935,7 @@ class AppState extends ChangeNotifier {
     }
     final importer = ContentImporter(const PlatformHashVerifier());
     final catalog = {for (final m in registry.catalog) m.id: m};
+    final installedCoreIds = {for (final m in registry.installedCores) m.id};
     final known = games.map((g) => g.sha1).toSet();
     // Zips already in the library are not unpacked again on every start.
     final archives = {
@@ -950,6 +951,7 @@ class AppState extends ChangeNotifier {
         catalog: catalog,
         knownArchives: archives,
         externalAdapters: externalRunners.importableDescriptors(),
+        installedCoreIds: installedCoreIds,
       );
       for (final result in scan.results) {
         if (result.isSuccess && result.game != null) {
@@ -1033,7 +1035,12 @@ class AppState extends ChangeNotifier {
             current != null && current.systems.contains(detected);
         final core = currentCanPlay
             ? current
-            : ContentImporter.selectCore(catalog, game.extension, detected);
+            : ContentImporter.selectCore(
+                catalog,
+                game.extension,
+                detected,
+                installedCoreIds: installedCoreIds,
+              );
         entry = game.copyWith(
           system: detected,
           coreId: core?.id ?? game.coreId,
