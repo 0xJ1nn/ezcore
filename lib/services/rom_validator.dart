@@ -88,6 +88,7 @@ class RomValidator {
     'iso', 'chd', 'cso', 'ciso', 'gcm', 'cdi', 'img', 'wbfs', 'rvz',
     'mdf', 'nrg', 'zso', 'isz', 'dump', 'pbp', 'dol', 'elf', 'prx',
     'bin', 'zip',
+    '3ds', 'cci', 'cxi', 'cia', 'xci', 'nsp', 'nca', 'nso', 'nro',
   };
 
   /// The largest file [extension] may have, in bytes.
@@ -340,7 +341,11 @@ class RomValidator {
   /// genuinely cannot be told apart (e.g. a plain ISO9660 image that
   /// could be PSX, PSP, GameCube, Saturn or DOS), [RomIdentity.system]
   /// is null and the importer falls back to extension order.
-  Future<RomIdentity> identify(String filePath, String extension) async {
+  Future<RomIdentity> identify(
+    String filePath,
+    String extension, {
+    bool allowWindowsPe = false,
+  }) async {
     final file = File(filePath);
     if (!file.existsSync()) {
       return const RomIdentity(rejectReason: 'This file is no longer there.');
@@ -429,6 +434,9 @@ class RomValidator {
               bytes[off + 1] == 0x45 && // E
               bytes[off + 2] == 0x00 &&
               bytes[off + 3] == 0x00) {
+            if (allowWindowsPe) {
+              return const RomIdentity(system: 'windows');
+            }
             return const RomIdentity(
                 rejectReason: 'This is a Windows program. ezCORE plays DOS programs only.');
           }

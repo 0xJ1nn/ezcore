@@ -8,12 +8,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../adapters/adapters.dart';
 import '../controls/package_layouts.dart';
 import '../cores/core_registry.dart';
 import '../models/cheat.dart';
 import '../models/core_manifest.dart';
 import '../models/game_collection.dart';
 import '../models/game_entry.dart';
+import '../services/external_runner_store.dart';
 import '../services/local_data_dir.dart';
 import '../services/core_discovery.dart';
 import '../services/core_downloader.dart';
@@ -79,7 +81,10 @@ class AppState extends ChangeNotifier {
   /// [PersistenceService] backed by the platform data directory.
   /// Pass the startup-resolved provider from `main()` on mobile; desktop
   /// resolves synchronously when omitted.
-  factory AppState({LocalDataDirProvider? dirProvider}) {
+  factory AppState({
+    LocalDataDirProvider? dirProvider,
+    ExternalRunnerStore? externalRunners,
+  }) {
     final resolved = dirProvider ?? PlatformLocalDataDirProvider();
     final dir = Directory(resolved.localDataDirPath());
     final saves = LocalSaveSyncProvider(dir);
@@ -88,6 +93,7 @@ class AppState extends ChangeNotifier {
       persistence: persistence,
       saves: saves,
       coreDirProvider: resolved,
+      externalRunners: externalRunners,
     );
   }
 
@@ -97,12 +103,14 @@ class AppState extends ChangeNotifier {
   factory AppState.ephemeral({
     Future<Directory> Function()? documentsProvider,
     LocalDataDirProvider? coreDirProvider,
+    ExternalRunnerStore? externalRunners,
   }) {
     return AppState.internal(
       persistence: null,
       saves: MemorySaveSyncProvider(),
       documentsProvider: documentsProvider,
       coreDirProvider: coreDirProvider,
+      externalRunners: externalRunners,
     );
   }
 
@@ -115,6 +123,7 @@ class AppState extends ChangeNotifier {
     this.documentsProvider,
     CoreDownloader? downloader,
     LocalDataDirProvider? coreDirProvider,
+    ExternalRunnerStore? externalRunners,
   }) : _downloader =
            downloader ??
            CoreDownloader(
@@ -122,7 +131,8 @@ class AppState extends ChangeNotifier {
            ),
        // Null in ephemeral tests: cleanup never touches the developer's
        // real application-support directory unless a provider was supplied.
-       _coreDirProvider = coreDirProvider {
+       _coreDirProvider = coreDirProvider,
+       externalRunners = externalRunners ?? ExternalRunnerStore() {
     if (saves case final LocalSaveSyncProvider local) {
       local.onRemoved = sync.removed;
     }
@@ -146,6 +156,12 @@ class AppState extends ChangeNotifier {
   final PersistenceService? persistence;
 
   final CoreRegistry registry = CoreRegistry();
+
+  /// External emulator runners configured with user-supplied builds and paths.
+  final ExternalRunnerStore externalRunners;
+
+  /// Adapter manager coordinating built-in and custom external runners.
+  ExternalAdapterManager get externalAdapters => externalRunners.manager;
 
   /// Parsed `cores/release.json` — where on-demand core assets live.
   /// Null when the bundle predates hybrid delivery (hybrid core delivery); downloads
@@ -281,6 +297,7 @@ class AppState extends ChangeNotifier {
         cheatsByGame.addAll(persisted.cheatsByGame);
         _settings = Map<String, dynamic>.from(persisted.settings);
       }
+      externalRunners.loadFromSettings(_settings);
       final coreRoot =
           coresInApp ??
           _settings['coreDirectory'] as String? ??
@@ -932,6 +949,7 @@ class AppState extends ChangeNotifier {
         knownShas: known,
         catalog: catalog,
         knownArchives: archives,
+        externalAdapters: externalRunners.importableDescriptors(),
       );
       for (final result in scan.results) {
         if (result.isSuccess && result.game != null) {
@@ -998,6 +1016,7 @@ class AppState extends ChangeNotifier {
       final identity = await importer.identifyFile(
         game.filePath,
         game.extension,
+        allowWindowsPe: externalRunners.hasConfiguredSystem('windows'),
       );
       if (identity.rejected) {
         removed++;
@@ -1039,6 +1058,73 @@ class AppState extends ChangeNotifier {
       relabeled: relabeled,
       foldersScanned: scanned,
     );
+  }
+
+  // --- external runners ---
+
+  /// Sets or clears the user-supplied executable path for [adapterId].
+  Future<void> setExternalRunnerExecutable(
+    String adapterId,
+    String? path,
+  ) async {
+    externalRunners.setExecutablePath(adapterId, path);
+    await _persistExternalRunners();
+  }
+
+  /// Sets or clears a user-supplied file or folder path (such as `firmware` or
+  /// `keys`) for [adapterId]. Only the path is stored; file bytes are never read.
+  Future<void> setExternalRunnerUserFile(
+    String adapterId,
+    String category,
+    String? path,
+  ) async {
+    externalRunners.setUserFilePath(adapterId, category, path);
+    await _persistExternalRunners();
+  }
+
+  /// Enables or disables an external runner for game launch resolution.
+  Future<void> setExternalRunnerEnabled(
+    String adapterId,
+    bool enabled,
+  ) async {
+    externalRunners.setEnabled(adapterId, enabled);
+    await _persistExternalRunners();
+  }
+
+  /// Validates, registers, and persists a custom external runner from JSON.
+  Future<ExternalAdapter> addCustomExternalAdapterJson(
+    String jsonSource,
+  ) async {
+    final adapter = externalRunners.addCustomAdapterJson(jsonSource);
+    await _persistExternalRunners();
+    return adapter;
+  }
+
+  /// Removes a user-registered custom external runner and clears its settings.
+  Future<bool> removeCustomExternalAdapter(String adapterId) async {
+    final removed = externalRunners.removeCustomAdapter(adapterId);
+    if (!removed) return false;
+    await _persistExternalRunners();
+    return true;
+  }
+
+  Future<void> _persistExternalRunners() async {
+    final next = Map<String, dynamic>.from(_settings);
+    final configs = externalRunners.serializeRunnerConfigs();
+    final custom = externalRunners.serializeCustomAdapters();
+    if (configs.isEmpty) {
+      next.remove(ExternalRunnerStore.runnerConfigsKey);
+    } else {
+      next[ExternalRunnerStore.runnerConfigsKey] = configs;
+    }
+    if (custom.isEmpty) {
+      next.remove(ExternalRunnerStore.customAdaptersKey);
+    } else {
+      next[ExternalRunnerStore.customAdaptersKey] = custom;
+    }
+    _settings = next;
+    notifyListeners();
+    await _persist();
   }
 
   // --- settings ---

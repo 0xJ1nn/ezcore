@@ -403,6 +403,7 @@ class _ImportScreenState extends State<ImportScreen>
             knownShas: known,
             catalog: catalog,
             knownTitles: knownTitles,
+            externalAdapters: state.externalRunners.importableDescriptors(),
           );
           final one = checked.picked;
           scanned.add(one);
@@ -414,6 +415,7 @@ class _ImportScreenState extends State<ImportScreen>
             catalog: catalog,
             knownTitles: knownTitles,
             onResult: live,
+            externalAdapters: state.externalRunners.importableDescriptors(),
           );
           if (scan.manifestError != null) {
             throw StateError(scan.manifestError!);

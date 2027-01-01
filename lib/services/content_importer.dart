@@ -2,6 +2,7 @@
 
 import 'dart:io';
 
+import '../adapters/descriptor.dart';
 import '../models/core_manifest.dart';
 import '../models/game_entry.dart';
 import 'game_archive.dart';
@@ -103,6 +104,7 @@ class ContentImporter {
     required Map<String, CoreManifest> catalog,
     Map<String, String> knownTitles = const {},
     Set<String> knownArchives = const {},
+    List<AdapterDescriptor> externalAdapters = const [],
   }) async {
     final file = File(filePath);
     if (!file.existsSync()) {
@@ -117,7 +119,14 @@ class ContentImporter {
     final matchingCores = catalog.values.where(
       (m) => m.extensions.map((e) => e.toLowerCase()).contains(ext),
     );
-    if (matchingCores.isEmpty) {
+    final matchingAdapters = externalAdapters
+        .where(
+          (a) =>
+              a.delivery != DeliveryMode.absent &&
+              a.handlesExtension(filePath),
+        )
+        .toList();
+    if (matchingCores.isEmpty && matchingAdapters.isEmpty) {
       return ImportResult(
         filePath: filePath,
         skippedReason: 'ezCORE does not play .$ext files.',
@@ -135,7 +144,7 @@ class ContentImporter {
     }
     // Nothing at all can play this extension: say why before reading bytes.
     final playableByExt = matchingCores.where((m) => !m.blocked).toList();
-    if (playableByExt.isEmpty) {
+    if (playableByExt.isEmpty && matchingAdapters.isEmpty) {
       return ImportResult(
         filePath: filePath,
         skippedReason: _notYet(matchingCores.first.systems.firstOrNull ?? ext),
@@ -143,12 +152,19 @@ class ContentImporter {
       );
     }
 
+    final allowWindowsPe = matchingAdapters.any(
+      (a) => a.system.toLowerCase() == 'windows',
+    );
     // Validate file content and identify the system from the bytes. A
     // wrong magic (or a non-ROM wearing the extension) is rejected; an
     // identity lets the importer pick a core of the *right* system when
     // several cores claim the same extension (e.g. .gb is claimed by
     // GB-first and GBA-first cores).
-    final identity = await _romValidator.identify(filePath, ext);
+    final identity = await _romValidator.identify(
+      filePath,
+      ext,
+      allowWindowsPe: allowWindowsPe,
+    );
     if (identity.rejected) {
       return ImportResult(
         filePath: filePath,
@@ -163,31 +179,45 @@ class ContentImporter {
     // lists .bin, while the Atari core plays it fine.
     final system = identity.system;
     var playable = playableByExt;
+    AdapterDescriptor? externalAdapter;
     if (system != null) {
       final forSystem = playableByExt.where((m) => m.systems.contains(system));
       if (forSystem.isNotEmpty) {
         playable = forSystem.toList();
       } else {
-        final held =
-            matchingCores.any((m) => m.blocked && m.systems.contains(system));
-        if (held || system == 'arcade') {
-          return ImportResult(
-            filePath: filePath,
-            skippedReason: _notYet(system),
-            system: system,
-            refused: true,
-          );
+        final adapterForSystem = matchingAdapters
+            .where((a) => a.system.toLowerCase() == system.toLowerCase())
+            .firstOrNull;
+        if (adapterForSystem != null) {
+          playable = const [];
+          externalAdapter = adapterForSystem;
+        } else {
+          final held =
+              matchingCores.any((m) => m.blocked && m.systems.contains(system));
+          if (held || system == 'arcade') {
+            return ImportResult(
+              filePath: filePath,
+              skippedReason: _notYet(system),
+              system: system,
+              refused: true,
+            );
+          }
         }
       }
+    } else if (playable.isEmpty && matchingAdapters.isNotEmpty) {
+      externalAdapter = matchingAdapters.first;
     }
 
     final sha = (await _hashVerifier.sha256File(filePath)).toLowerCase();
     if (knownShas.contains(sha)) {
-      return _duplicate(filePath, system);
+      return _duplicate(filePath, system ?? externalAdapter?.system);
     }
 
-    final core = _selectCore(playable, identity.system);
-    final label = system ?? (core.systems.isNotEmpty ? core.systems.first : ext);
+    final core = playable.isNotEmpty ? _selectCore(playable, identity.system) : null;
+    final label =
+        system ??
+        externalAdapter?.system ??
+        (core != null && core.systems.isNotEmpty ? core.systems.first : ext);
     // The name a player reads, not the dump's file name: the library's own
     // title for this content first, then the cleaned file name, and the
     // cartridge header only when the file name is no title at all.
@@ -204,7 +234,7 @@ class ContentImporter {
       extension: ext,
       fileSize: await file.length(),
       sha1: sha,
-      coreId: core.id,
+      coreId: core?.id ?? '',
       headerTitle: identity.headerTitle,
     );
     return ImportResult(filePath: filePath, game: game);
@@ -291,9 +321,17 @@ class ContentImporter {
   /// Used by the library rescan to reconcile entries imported under older
   /// rules: fix a wrong system/core label, or drop files that are not
   /// playable ROM content for any bundled core.
-  Future<RomIdentity> identifyFile(String filePath, String extension) async {
+  Future<RomIdentity> identifyFile(
+    String filePath,
+    String extension, {
+    bool allowWindowsPe = false,
+  }) async {
     if (!GameArchive.holdsGame(filePath, extension)) {
-      return _romValidator.identify(filePath, extension);
+      return _romValidator.identify(
+        filePath,
+        extension,
+        allowWindowsPe: allowWindowsPe,
+      );
     }
     // The contents were checked when the zip was added; reading its list is
     // enough here and keeps a rescan of many zips quick.
@@ -355,6 +393,7 @@ class ContentImporter {
     Map<String, String> knownTitles = const {},
     void Function(ImportResult)? onResult,
     Set<String> knownArchives = const {},
+    List<AdapterDescriptor> externalAdapters = const [],
   }) async {
     final dir = Directory(dirPath);
     if (!dir.existsSync()) {
@@ -366,7 +405,15 @@ class ContentImporter {
 
     final results = <ImportResult>[];
     await _scanRecursive(
-        dir, knownShas, catalog, results, onResult, knownTitles, knownArchives);
+      dir,
+      knownShas,
+      catalog,
+      results,
+      onResult,
+      knownTitles,
+      knownArchives,
+      externalAdapters,
+    );
     return ImportScan(results: results);
   }
 
@@ -379,13 +426,22 @@ class ContentImporter {
     void Function(ImportResult)? onResult,
     Map<String, String> knownTitles,
     Set<String> knownArchives,
+    List<AdapterDescriptor> externalAdapters,
   ) async {
     for (final entity in dir.listSync(followLinks: false)) {
       if (entity is Directory) {
         final dirName = entity.path.split(RegExp(r'[\\/]')).last;
         if (shouldSkipDir(dirName)) continue;
-        await _scanRecursive(entity, knownShas, catalog, results, onResult,
-            knownTitles, knownArchives);
+        await _scanRecursive(
+          entity,
+          knownShas,
+          catalog,
+          results,
+          onResult,
+          knownTitles,
+          knownArchives,
+          externalAdapters,
+        );
       } else if (entity is File) {
         final result = await importFile(
           entity.path,
@@ -393,6 +449,7 @@ class ContentImporter {
           catalog: catalog,
           knownTitles: knownTitles,
           knownArchives: knownArchives,
+          externalAdapters: externalAdapters,
         );
         results.add(result);
         onResult?.call(result);

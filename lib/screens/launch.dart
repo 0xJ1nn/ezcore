@@ -4,16 +4,21 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../adapters/adapters.dart';
 import '../models/game_entry.dart';
 import '../services/bios_check.dart';
+import '../services/external_runner_store.dart';
 import '../services/system_labels.dart';
 import '../state/app_state.dart';
 import '../theme/symbols.dart';
+import '../theme/tokens.dart';
 import '../widgets/launch_error.dart';
 import '../widgets/library_looks/look_theme.dart' show designBiosSystems;
 import '../widgets/save_folder_sheets.dart';
 import 'bios_screen.dart';
+import 'external_session_screen.dart';
 import 'player_screen.dart';
+import 'settings_screen.dart';
 
 /// The one place a game is started from, so every entry point (Resume, a
 /// tile, the detail page) picks the core the same way.
@@ -38,8 +43,45 @@ Future<void> launchGame(
 
   /// Routes the "Open Systems" / "See core details" action to the shell.
   VoidCallback? onOpenSystems,
+
+  /// Routes the "Open External runners" action to Settings.
+  VoidCallback? onOpenExternalRunners,
 }) async {
   final compatible = state.registry.compatibleCores(game.extension);
+  final systemCompatible = game.system.isEmpty
+      ? compatible
+      : compatible.where((m) => m.systems.contains(game.system)).toList();
+  final libretroClaimsSystem =
+      game.system.isNotEmpty &&
+      state.registry.catalog.any(
+        (m) => !m.blocked && m.systems.contains(game.system),
+      );
+  final matchingAdapters = state.externalRunners.candidatesForGame(
+    filePath: game.filePath,
+    extension: game.extension,
+    system: game.system,
+    libretroCatalogClaimsSystem: libretroClaimsSystem,
+  );
+  final useExternalAdapter =
+      systemCompatible.isEmpty &&
+      matchingAdapters.isNotEmpty &&
+      (compatible.isEmpty ||
+          state.externalRunners.matchesGameSystem(
+            matchingAdapters,
+            game.system,
+          ));
+
+  if (useExternalAdapter) {
+    await _launchWithExternalAdapter(
+      context,
+      state,
+      game,
+      matchingAdapters: matchingAdapters,
+      onOpenExternalRunners: onOpenExternalRunners,
+    );
+    return;
+  }
+
   if (compatible.isEmpty) {
     final ext = game.extension.toLowerCase().replaceFirst('.', '');
     final available = state.registry.catalog
@@ -133,6 +175,173 @@ Future<void> launchGame(
           PlayerScreen(gameId: game.id, state: state, initialSlot: slot),
     ),
   );
+}
+
+/// Launches [game] through a matching user-supplied external emulator adapter,
+/// or displays one clear readiness dialog listing what the user must supply
+/// locally before launching.
+Future<void> _launchWithExternalAdapter(
+  BuildContext context,
+  AppState state,
+  GameEntry game, {
+  required List<EmulatorAdapter> matchingAdapters,
+  VoidCallback? onOpenExternalRunners,
+}) async {
+  final store = state.externalRunners;
+  final candidateIds = {for (final a in matchingAdapters) a.descriptor.id};
+  final contentName = game.filePath.isNotEmpty
+      ? game.filePath
+      : 'game.${game.extension.replaceFirst('.', '')}';
+
+  final allReports = (await store.inspectForContent(contentName))
+      .where((r) => candidateIds.contains(r.descriptor.id))
+      .toList();
+  if (!context.mounted) return;
+
+  final enabledReports = [
+    for (final r in allReports)
+      if (store.isEnabled(r.descriptor.id)) r,
+  ];
+  final readyReport = enabledReports.where((r) => r.ok).firstOrNull;
+
+  if (readyReport != null) {
+    final descriptor = readyReport.descriptor;
+    final config = store.configFor(descriptor.id);
+    final dataRoot = state.coreDirProvider?.localDataDirPath();
+    final systemDir =
+        config.systemDir ??
+        (dataRoot != null ? '$dataRoot/system' : Directory.systemTemp.path);
+    final saveDir =
+        config.saveDir ??
+        (dataRoot != null
+            ? '$dataRoot/saves/${game.id}'
+            : Directory.systemTemp.path);
+    final configDir =
+        config.configDir ??
+        (dataRoot != null
+            ? '$dataRoot/adapters/${descriptor.id}'
+            : Directory.systemTemp.path);
+
+    final request = LaunchRequest(
+      contentPath: game.filePath,
+      systemDir: systemDir,
+      saveDir: saveDir,
+      configDir: configDir,
+      config: PerGameConfig(
+        fullscreen: state.settings['startFullScreen'] == true,
+      ),
+    );
+
+    state.recordPlay(game.id);
+    if (!context.mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ExternalSessionScreen(
+          game: game,
+          adapter: descriptor,
+          platform: store.platform,
+          request: request,
+          manager: state.externalAdapters,
+        ),
+      ),
+    );
+    return;
+  }
+
+  // Pick the most actionable report to explain to the user.
+  final AdapterReadinessReport primary;
+  final bool allDisabled = enabledReports.isEmpty && allReports.isNotEmpty;
+  if (enabledReports.isNotEmpty) {
+    primary =
+        enabledReports
+            .where((r) => r.descriptor.supports(store.platform))
+            .firstOrNull ??
+        enabledReports.first;
+  } else {
+    primary = allReports.first;
+  }
+
+  final descriptor = primary.descriptor;
+  final platformName = adapterPlatformLabel(store.platform);
+  final unsupported = primary.issues.contains(
+    ReadinessIssueKind.unsupportedPlatform,
+  );
+
+  final String title;
+  final String body;
+  final List<LaunchErrorAction<String>> actions;
+
+  if (allDisabled) {
+    title = '${descriptor.name} is disabled';
+    body =
+        '${game.title} uses the ${descriptor.name} external runner, which is '
+        'currently turned off in Settings. Enable it in External runners to '
+        'launch this game.';
+    actions = const [
+      LaunchErrorAction(
+        label: 'Open External runners',
+        value: 'external_runners',
+        primary: true,
+      ),
+      LaunchErrorAction(label: 'Not now', value: 'cancel'),
+    ];
+  } else if (unsupported) {
+    final reason =
+        descriptor.platformReasons[store.platform] ??
+        '${descriptor.name} is not supported on $platformName.';
+    title = '${descriptor.name} is not available on $platformName';
+    body = '${game.title} requires ${descriptor.name}. $reason';
+    actions = const [
+      LaunchErrorAction(label: 'Got it', value: 'cancel', primary: true),
+    ];
+  } else {
+    final summary = describeAdapterReadiness(primary);
+    final items = summary.details.map((line) => '• $line').join('\n');
+    title = '${descriptor.name} setup needed';
+    body =
+        '${game.title} runs with your own installed ${descriptor.name} build. '
+        'ezCORE never downloads emulators, firmware, or keys. Supply these '
+        'locally in External runners:\n$items';
+    actions = const [
+      LaunchErrorAction(
+        label: 'Open External runners',
+        value: 'external_runners',
+        primary: true,
+      ),
+      LaunchErrorAction(label: 'Not now', value: 'cancel'),
+    ];
+  }
+
+  final route = await showLaunchError<String>(
+    context,
+    title: title,
+    body: body,
+    icon: Symbols.openWith,
+    actions: actions,
+  );
+  if (route == 'external_runners') {
+    if (onOpenExternalRunners != null) {
+      onOpenExternalRunners();
+    } else if (context.mounted) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => Scaffold(
+            backgroundColor: Tokens.bg,
+            appBar: AppBar(
+              backgroundColor: Tokens.bg,
+              foregroundColor: Tokens.text,
+              elevation: 0,
+              title: const Text(externalRunnersSettingsTab),
+            ),
+            body: SettingsScreen(
+              state: state,
+              initialTab: externalRunnersSettingsTab,
+            ),
+          ),
+        ),
+      );
+    }
+  }
 }
 
 /// BIOS presence for systems the design gates on a user-supplied dump, even

@@ -51,6 +51,7 @@ class HomeScreen extends StatefulWidget {
     super.key,
     required this.state,
     this.onOpenCores,
+    this.onOpenExternalRunners,
     this.filterRequests,
     this.loading = false,
   });
@@ -63,6 +64,9 @@ class HomeScreen extends StatefulWidget {
 
   /// Opens the Cores destination (from the empty state).
   final VoidCallback? onOpenCores;
+
+  /// Opens Settings → External runners when an external adapter needs setup.
+  final VoidCallback? onOpenExternalRunners;
 
   /// Shows the collection-reading skeleton instead of the library. A host
   /// that loads the collection itself sets this while that work is in flight.
@@ -361,6 +365,7 @@ class _HomeScreenState extends State<HomeScreen> {
       g,
       resume: g.lastPlayedMs > 0,
       onOpenSystems: widget.onOpenCores,
+      onOpenExternalRunners: widget.onOpenExternalRunners,
     );
     if (!mounted) return;
     setState(() {});

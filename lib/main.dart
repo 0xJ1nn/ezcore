@@ -388,12 +388,21 @@ class _ShellState extends State<Shell> {
     });
   }
 
+  /// Opens Settings directly on a chosen section (e.g. External runners).
+  final ValueNotifier<String?> _settingsTab = ValueNotifier<String?>(null);
+
   /// The fifth destination, shared by the phone bar, the pad-first rail and
   /// digit 5: Add games is a route, not another page of the shell.
   void _openAddGames() {
     Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => ImportScreen(state: widget.state)),
     );
+  }
+
+  void _openSettingsTab(String tab) {
+    _settingsTab.value = null;
+    _settingsTab.value = tab;
+    _go('settings');
   }
 
   /// Cores → Show games: the library filtered to that core's system (the
@@ -436,6 +445,7 @@ class _ShellState extends State<Shell> {
       node.dispose();
     }
     _libraryFilter.dispose();
+    _settingsTab.dispose();
     super.dispose();
   }
 
@@ -673,11 +683,17 @@ class _ShellState extends State<Shell> {
         HomeScreen(
           state: widget.state,
           onOpenCores: () => _go('cores'),
+          onOpenExternalRunners: () =>
+              _openSettingsTab(externalRunnersSettingsTab),
           filterRequests: _libraryFilter,
         ),
         CoreManagerScreen(state: widget.state, onBrowseCore: _browseCore),
         VaultScreen(state: widget.state),
-        SettingsScreen(state: widget.state, entitlement: widget.entitlement),
+        SettingsScreen(
+          state: widget.state,
+          tabRequests: _settingsTab,
+          entitlement: widget.entitlement,
+        ),
       ],
     );
   }
