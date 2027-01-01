@@ -1,5 +1,16 @@
 {
   "schema": 1,
   "total_mib": 150,
-  "cores": {}
+  "cores": {
+    "advancebit": 6,
+    "cardcon": 6,
+    "dualscreen": 15,
+    "geometry1": 15,
+    "joystick": 6,
+    "nesbyte": 6,
+    "pocketbit": 4,
+    "pointclick": 45,
+    "rcp64": 18,
+    "realmode": 18
+  }
 }

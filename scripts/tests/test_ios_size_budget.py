@@ -130,11 +130,27 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual({c["id"]: c["bytes"] for c in report["cores"]},
                          {"alpha": 3 * MIB, "beta": 2 * MIB})
 
+    def test_a_core_over_its_per_core_cap_fails(self):
+        self.budget_file.write_text(json.dumps({
+            "schema": 1,
+            "total_mib": 50,
+            "cores": {"alpha": 5, "beta": 10},
+        }))
+        stage(self.staged, "alpha", 6 * MIB)
+        stage(self.staged, "beta", 4 * MIB)
+        rc, out, err = self.run_main(self.staged, "--budget", self.budget_file)
+        self.assertEqual(rc, 1)
+        self.assertIn("alpha", err)
+        self.assertIn("cap", err)
+
     def test_the_committed_budget_is_the_install_ceiling(self):
         """The real file exists, parses and stays within the store-friendly cap."""
         data = json.loads(ios_size_budget.DEFAULT_BUDGET.read_text())
         self.assertEqual(data["schema"], 1)
         self.assertLessEqual(data["total_mib"], 150)
+        self.assertIsInstance(data.get("cores"), dict)
+        self.assertGreater(len(data["cores"]), 0)
+        self.assertLessEqual(sum(data["cores"].values()), data["total_mib"])
 
 
 if __name__ == "__main__":

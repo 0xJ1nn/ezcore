@@ -7,6 +7,7 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- Synced snapshots created independently under the same name on multiple devices now converge to the same slot assignment in any merge order without losing either snapshot. [ios, android, macos, linux, windows]
 - Games on Android run on their own thread, as on Linux and Windows, so a busy screen in the app no longer makes a game stutter. [android]
 - A game goes on when the sound device goes silent, for example when a headset disconnects or another app takes the sound. It used to stand still for good. [android, linux, windows]
 - "Load snapshot" in the pause menu loads the newest save. It took the autosave whenever there was one, however old, so a game could go back further than you asked for. [ios, android, macos, linux, windows]
@@ -43,6 +44,8 @@ All notable changes to ezCORE are documented here. The format follows
 - Controllers on iOS, macOS and Android now behave like the desktop ones: every connected pad is followed with its own player number (the first pad is player one, two pads of the same model are two players, and a pad that comes back takes the lowest free number), the stick sends its analog position as well as its direction, up and down are no longer swapped on Apple systems, and Android reads the L2/R2 triggers however a pad reports them (as buttons or as analog axes). Unplugging one pad now releases only that pad's held buttons and leaves the others playing, instead of clearing every pad and reporting no controller while one is still connected. [ios, android, macos]
 
 ### Changed
+- Curated the bundled iOS core set to interpreter-viable systems with per-core size caps under the 150 MiB install budget, marking DreamArc, DualVU, LRPS2, TwinSH, and PortComp absent on iOS. [ios]
+- Extended the debug/profile self-check runner to accept real-content JSON plans (`EZCORE_SELFTEST_PLAN` or `--selftest-plan`) with custom core, content, frame count, input, checks, and verdict output path while keeping the synthetic plan as the default fallback. [linux]
 - One Supporter purchase, paid once, replaces the Diamond subscription in the App Store and Google Play builds. Tips stay. Neither unlocks anything, and a former member keeps the badge. The accent and credits switches, which did nothing, are gone. [ios, android]
 - Builds from the stores no longer mention a way to pay outside them; every other build shows the sponsorship page and sells nothing. [ios, android, macos, linux, windows]
 - Play time is now recorded while a game really runs, so the game page and the List show a real figure instead of a dash. Only time actually spent playing counts -- not the pause menu, not a game left in the background -- it is written about once a minute and when you leave, so a crash loses at most a minute, and fast-forward counts as real time. It is kept with the game's saves, so removing a game keeps or drops it exactly as it keeps or drops them. An unknown figure is left out rather than shown as a dash. [ios, android, macos, linux, windows]

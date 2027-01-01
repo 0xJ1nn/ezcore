@@ -89,8 +89,9 @@ _TIER_IOS = [
     "joystick", "cardcon", "realmode", "pointclick",
     # Interpreter-only iOS builds, verified with the explicit interpreter
     # flags in scripts/build_core.sh (App Review 2.5.2/4.7: no JIT).
+    # Heavy systems that need JIT or exceed the cellular install budget
+    # (dreamarc, dualvu, lrps2, twinsh, portcomp) stay absent on iOS.
     "advancebit", "geometry1", "dualscreen", "rcp64",
-    "dreamarc", "dualvu", "lrps2", "twinsh", "portcomp",
 ]
 
 # Hybrid download set (hybrid core delivery): staged giants (>= ~25 MB — pointclick
@@ -118,7 +119,7 @@ _PLATFORM_LIMITED = {
         "windows": "absent",
         "linux": "bundled",
         "android": "absent",
-        "ios": "bundled",
+        "ios": "absent",
     },
 }
 
