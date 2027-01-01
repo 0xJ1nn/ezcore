@@ -38,7 +38,7 @@
     "windows": "absent",
     "linux": "bundled",
     "android": "absent",
-    "ios": "bundled"
+    "ios": "absent"
   },
   "artifacts": {
     "linux-x64": "245fae1147317a9f24792b0f36c36550966dbc759f208518ad2e05f37c20e7c7"

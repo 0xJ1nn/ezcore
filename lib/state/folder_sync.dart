@@ -680,35 +680,71 @@ class FolderSync extends ChangeNotifier {
     final key = '${_snapshots(game)}$slot';
     final path = '${game.id}/$slot.bin';
     final (mine, theirs) = (_versions[key], device.versions[key]);
-    if (theirs == null || (mine != null && mine.follows(theirs))) return;
+    if (theirs == null) return;
     if (mine == null && theirs.deleted) return;
-    if (mine != null &&
-        (mine.hash == theirs.hash ||
-            theirs.deleted && (keepName || !theirs.follows(mine)))) {
-      // The same bytes, or a deletion that did not know of this version.
-      known[key] = mine.knowing(theirs.seen);
-      return;
-    }
-    if (theirs.deleted) {
-      if ((await _state.saves.locked(game.id)).contains(slot)) {
-        known[key] = mine!.knowing(theirs.seen, changedBy: _device);
-      } else {
-        changes.add(_Change(path, key, theirs, null));
+    if (mine != null) {
+      final myFollows = mine.follows(theirs);
+      final theirFollows = theirs.follows(mine);
+      if (mine.hash == theirs.hash) {
+        if (!myFollows) known[key] = mine.knowing(theirs.seen);
+        return;
       }
-      return;
+      if (myFollows && !theirFollows) return;
+      if (theirs.deleted && (keepName || !theirFollows)) {
+        // A deletion that did not know of this version, or an older auto.
+        known[key] = mine.knowing(
+          theirs.seen,
+          changedBy: theirFollows ? _device : null,
+        );
+        return;
+      }
+      if (theirs.deleted) {
+        if ((await _state.saves.locked(game.id)).contains(slot)) {
+          known[key] = mine.knowing(theirs.seen, changedBy: _device);
+        } else {
+          changes.add(_Change(path, key, theirs, null));
+        }
+        return;
+      }
     }
     final bytes = await _need(folder, game, theirs);
     final still = await _fetch(folder, game.id, theirs.still);
-    final apart = mine != null && !mine.deleted && !theirs.follows(mine);
+    final apart =
+        mine != null &&
+        !mine.deleted &&
+        mine.follows(theirs) == theirs.follows(mine);
     final guarded = await _guarded(game, slot);
     if (guarded && mine != null && !apart) {
       // Pinned: it stays, and the other device keeps its own.
-      known[key] = mine.knowing(theirs.seen);
-    } else if (keepName || apart || guarded) {
+      return;
+    } else if (keepName || guarded) {
       copies.add(_Copy(slot, theirs, bytes, still, device.name));
       known[key] =
           mine?.knowing(theirs.seen) ??
           (guarded ? theirs : theirs.deletedBy(_device));
+    } else if (apart) {
+      // Two devices changed this slot independently. Pick the name winner by
+      // content hash so every device converges to the same name, whatever
+      // order it merges the others in, and keep the other version as a copy.
+      final merged = theirs.knowing(mine.seen);
+      if (theirs.hash.compareTo(mine.hash) > 0) {
+        if (_file(path).existsSync()) {
+          final myStill = _still(path);
+          copies.add(
+            _Copy(
+              slot,
+              mine,
+              await _file(path).readAsBytes(),
+              myStill.existsSync() ? await myStill.readAsBytes() : null,
+              _deviceName,
+            ),
+          );
+        }
+        changes.add(_Change(path, key, merged, bytes, still));
+      } else {
+        copies.add(_Copy(slot, theirs, bytes, still, device.name));
+        known[key] = mine.knowing(theirs.seen);
+      }
     } else {
       changes.add(
         _Change(

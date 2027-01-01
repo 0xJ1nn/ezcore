@@ -92,6 +92,15 @@ completed frame into it on the run thread (at most once per normal frame period
 while fast-forwarding) and resizes the window when the core changes its picture
 size. With no window attached it only publishes frames.
 
+While a loop runs for a session, the desktop texture bridge publishes from the
+loop's finished frame slots instead of reading the session's own buffer, and a
+publish with no newer finished frame since the last one neither copies nor
+marks the texture again. `dropped_frames` in `ezcore_loop_statistics` counts
+frames the loop replaced before any reader pinned them, so the display never
+got them; frames skipped on purpose while fast-forwarding are not counted, and
+the counters are cumulative, so two snapshots give the loss between two
+moments.
+
 ---
 
 ## Functions

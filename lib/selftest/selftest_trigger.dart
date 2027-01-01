@@ -27,6 +27,28 @@ String? requestedSelftestPlan({
   return compileTime.isEmpty ? null : compileTime;
 }
 
+/// Resolves a real-content self-check plan JSON path requested at startup, or
+/// null when none was requested. Release builds ignore every source.
+String? requestedSelftestPlanFile({
+  required bool releaseMode,
+  List<String> arguments = const <String>[],
+  Map<String, String> environment = const <String, String>{},
+  String compileTime = '',
+}) {
+  if (releaseMode) return null;
+
+  for (var i = 0; i + 1 < arguments.length; i++) {
+    if (arguments[i] == '--selftest-plan') {
+      final path = arguments[i + 1];
+      return path.isEmpty ? null : path;
+    }
+  }
+
+  final runtime = environment['EZCORE_SELFTEST_PLAN'];
+  if (runtime != null && runtime.isNotEmpty) return runtime;
+  return compileTime.isEmpty ? null : compileTime;
+}
+
 /// The host a self-check would run on. Injected so availability can be tested
 /// without pretending to be another operating system.
 class SelftestHost {

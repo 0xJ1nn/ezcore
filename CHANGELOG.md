@@ -7,6 +7,8 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- Leaving a game can no longer crash the app while its last picture is still being read. [linux, windows]
+- Synced snapshots created independently under the same name on multiple devices now converge to the same slot assignment in any merge order without losing either snapshot. [ios, android, macos, linux, windows]
 - Games on Android run on their own thread, as on Linux and Windows, so a busy screen in the app no longer makes a game stutter. [android]
 - A game goes on when the sound device goes silent, for example when a headset disconnects or another app takes the sound. It used to stand still for good. [android, linux, windows]
 - "Load snapshot" in the pause menu loads the newest save. It took the autosave whenever there was one, however old, so a game could go back further than you asked for. [ios, android, macos, linux, windows]
@@ -44,6 +46,8 @@ All notable changes to ezCORE are documented here. The format follows
 
 ### Changed
 - Installing a core from a file now picks a single `.ezcore` (or `.zip`) package archive instead of a folder, validates the manifest, licence, platform build, library and checksums in one pass, and reports every problem in one plain message without raw file paths or checksum strings (saying "failed verification" when a checksum does not match). [ios, android, macos, linux, windows]
+- Curated the bundled iOS core set to interpreter-viable systems with per-core size caps under the 150 MiB install budget, marking DreamArc, DualVU, LRPS2, TwinSH, and PortComp absent on iOS. [ios]
+- Extended the debug/profile self-check runner to accept real-content JSON plans (`EZCORE_SELFTEST_PLAN` or `--selftest-plan`) with custom core, content, frame count, input, checks, and verdict output path while keeping the synthetic plan as the default fallback. [linux]
 - One Supporter purchase, paid once, replaces the Diamond subscription in the App Store and Google Play builds. Tips stay. Neither unlocks anything, and a former member keeps the badge. The accent and credits switches, which did nothing, are gone. [ios, android]
 - Builds from the stores no longer mention a way to pay outside them; every other build shows the sponsorship page and sells nothing. [ios, android, macos, linux, windows]
 - Play time is now recorded while a game really runs, so the game page and the List show a real figure instead of a dash. Only time actually spent playing counts -- not the pause menu, not a game left in the background -- it is written about once a minute and when you leave, so a crash loses at most a minute, and fast-forward counts as real time. It is kept with the game's saves, so removing a game keeps or drops it exactly as it keeps or drops them. An unknown figure is left out rather than shown as a dash. [ios, android, macos, linux, windows]
@@ -75,6 +79,7 @@ All notable changes to ezCORE are documented here. The format follows
 - The GameCube/Wii core is no longer offered for download or bundled, because its source contains Wii encryption keys. You can still build it and install it from a file. The app and the documents no longer say that ezCORE ships no keys: the PSP and DS cores contain some in their own source code. [ios, macos, linux, windows]
 
 ### Added
+- Modular external emulator adapter layer (`lib/adapters/` and `lib/emu/external_session_backend.dart`) for launching and supervising user-supplied upstream emulators (Azahar for 3DS, Eden for Switch, and system-installed Proton/Wine for Windows PC games) as well as custom JSON-manifest adapters alongside libretro cores, with fail-closed version probing, platform and user-file readiness reporting, and exit classification shared with `SupervisorSession`. No upstream binaries, firmware, or keys are bundled. [macos, linux, windows, android]
 - Saves in a folder of yours. Choose one in Settings, Storage, that iCloud Drive, Dropbox, Google Drive or another program keeps in sync, and go on on another device where you stopped. When a game was played on two devices apart, ezCORE asks which save you want, and a battery save that was replaced can be brought back from the game's page for two months. This takes the place of the save backup folder. [ios, android, macos, linux, windows]
 - Titles, years, genres and covers for your games. Turn on "Look up titles and covers" in Settings, Storage: ezCORE gets the libretro project's public lists, finds your games in them on your device and downloads their covers. No file, file name or checksum is sent, everything found works offline, and nothing is requested while the setting is off. "Which game is this?" on a game's page corrects a wrong match. [ios, android, macos, linux, windows]
 - Collections: your own lists of games. Put a game in one from its options, its page or the pause menu; pick a collection beside Favorites, or by tapping the library's title on phones and tablets. Rename, reorder or delete them there too. Deleting a list never removes its games. [ios, android, macos, linux, windows]
