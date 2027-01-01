@@ -24,6 +24,7 @@
     "system": "cmake",
     "target": "libretro"
   },
+  "distribution": "build-your-own",
   "hooks": [],
   "id": "dualvu",
   "license_files": [

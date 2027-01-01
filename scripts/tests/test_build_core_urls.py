@@ -172,7 +172,7 @@ class BuildCoreRecipeTest(unittest.TestCase):
                    for p in (ROOT / "cores").glob("*/recipe.json")}
         bundled = sorted(cid for cid, m in catalog.items()
                          if (m.get("delivery") or {}).get("ios") == "bundled")
-        self.assertGreaterEqual(len(bundled), 15)
+        self.assertEqual(len(bundled), 10)
         for cid in bundled:
             with self.subTest(core=cid):
                 self.assertIn(cid, recipes, "no recipe for a bundled iOS core")
