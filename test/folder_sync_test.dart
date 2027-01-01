@@ -361,6 +361,34 @@ void main() {
     expect(await b.snapshots, hasLength(2));
   });
 
+  test('three devices agree on a slot name created apart in any merge order', () async {
+    final c = machine();
+    addTearDown(c.state.dispose);
+    await a.snapshot('Shared slot', 'from A');
+    await b.snapshot('Shared slot', 'from B');
+    await a.run();
+    // B publishes while A's save is still arriving, so both clocks enter the
+    // folder concurrently before either merges the other.
+    cloud.late[_id] = 3;
+    await b.run();
+    cloud.late.clear();
+    // C merges both while A and B merge each other independently.
+    await c.run();
+    await a.run();
+    await b.run();
+    for (var i = 0; i < 3; i++) {
+      await a.run();
+      await b.run();
+      await c.run();
+    }
+    final snapA = await a.snapshots;
+    final snapB = await b.snapshots;
+    final snapC = await c.snapshots;
+    expect(snapB, snapA);
+    expect(snapC, snapA);
+    expect(snapA.values.toSet(), {'from A', 'from B'});
+  });
+
   test('a deleted or renamed snapshot is so on the other device', () async {
     await a.snapshot('one', '1');
     await a.snapshot('two', '2');

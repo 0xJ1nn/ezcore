@@ -55,19 +55,33 @@ def load_budget(path: Path) -> dict:
     if (not isinstance(data.get("total_mib"), (int, float))
             or data["total_mib"] <= 0):
         raise SystemExit(f"ios_size_budget: {path}: total_mib must be positive")
+    raw_cores = data.get("cores", {})
+    if not isinstance(raw_cores, dict):
+        raise SystemExit(f"ios_size_budget: {path}: cores must be an object")
+    for cid, cap in raw_cores.items():
+        if not isinstance(cap, (int, float)) or cap <= 0:
+            raise SystemExit(
+                f"ios_size_budget: {path}: cores.{cid} must be positive")
     return data
 
 
 def survey(staged: Path, budget: dict) -> dict:
     if not staged.is_dir():
         raise SystemExit(f"ios_size_budget: no staging directory at {staged}")
+    core_caps = budget.get("cores", {})
     entries = []
+    over_caps = []
     for directory in sorted(staged.iterdir()):
         if not directory.is_dir():
             continue
         size = core_bytes(directory)
-        entries.append({"id": directory.name, "bytes": size,
-                        "artifact": size > 0})
+        entry = {"id": directory.name, "bytes": size, "artifact": size > 0}
+        if directory.name in core_caps:
+            cap_bytes = int(core_caps[directory.name] * MIB)
+            entry["cap_bytes"] = cap_bytes
+            if size > cap_bytes:
+                over_caps.append(entry)
+        entries.append(entry)
     if not any(entry["artifact"] for entry in entries):
         raise SystemExit(f"ios_size_budget: {staged} holds no core artifact")
     total = sum(entry["bytes"] for entry in entries)
@@ -77,7 +91,8 @@ def survey(staged: Path, budget: dict) -> dict:
         "cores": entries,
         "total_bytes": total,
         "budget_bytes": budget_total,
-        "verdict": "under" if total <= budget_total else "over",
+        "over_caps": [entry["id"] for entry in over_caps],
+        "verdict": "under" if total <= budget_total and not over_caps else "over",
     }
 
 
@@ -121,11 +136,17 @@ def main(argv: list[str] | None = None) -> int:
               f" / {report['budget_bytes'] / MIB:.0f} MiB "
               f"({report['verdict']} budget)")
     failed = False
-    if report["verdict"] == "over":
+    if report["total_bytes"] > report["budget_bytes"]:
         print(f"ios_size_budget: total is over budget: "
               f"{report['total_bytes'] / MIB:.1f} MiB > "
               f"{report['budget_bytes'] / MIB:.0f} MiB", file=sys.stderr)
         failed = True
+    for entry in report["cores"]:
+        if "cap_bytes" in entry and entry["bytes"] > entry["cap_bytes"]:
+            print(f"ios_size_budget: {entry['id']} is over its per-core cap: "
+                  f"{entry['bytes'] / MIB:.1f} MiB > "
+                  f"{entry['cap_bytes'] / MIB:.0f} MiB", file=sys.stderr)
+            failed = True
     if absent:
         print("ios_size_budget: required core(s) missing from the set: "
               + ", ".join(absent), file=sys.stderr)

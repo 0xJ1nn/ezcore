@@ -44,7 +44,7 @@
     "windows": "download",
     "linux": "download",
     "android": "absent",
-    "ios": "bundled"
+    "ios": "absent"
   },
   "artifacts": {
     "linux-x64": "0407302467a879e79d06fb023ad98b165181b022622ba6c663171df0d5786c51"

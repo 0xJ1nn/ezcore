@@ -394,12 +394,12 @@ void main() {
       final pc = (manifestOf('pointclick')['delivery'] as Map).cast<String, String>();
       expect(pc['android'], 'bundled');
       expect(pc['ios'], 'bundled');
-      // dreamarc is bundled on iOS as an interpreter-only build; it is still
-      // absent on Android, where no build exists yet.
+      // dreamarc requires JIT for playable speed and stays absent on iOS
+      // and Android.
       final dc =
           (manifestOf('dreamarc')['delivery'] as Map).cast<String, String>();
       expect(dc['android'], 'absent');
-      expect(dc['ios'], 'bundled');
+      expect(dc['ios'], 'absent');
     });
 
     test('powercube is never distributed: its source contains Wii keys', () {
