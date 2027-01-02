@@ -7,6 +7,7 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- Both Apple runners now call `textures.register(texture)` when registering the shared video texture bridge so macOS and iOS targets compile cleanly under current Xcode toolchains. [ios, macos]
 - Video frames on iOS and macOS now advance to each newly published buffer instead of repeating the first presented frame, and audio playback resumes when an output route changes or the player node pauses without stopping the audio engine. Debug builds on macOS also retain outbound network access inside the sandbox. [ios, macos]
 - Launching a game whose saved core is not installed now picks an installed core for that game's system before falling back by file extension, so `.bin` and `.exe` games do not start under another system's core. Importing games likewise prefers an installed core, then a core available on the current platform, over cores marked absent for the platform. [ios, android, macos, linux, windows]
 - Closing the player screen directly while play time is running no longer notifies listeners during widget teardown. [ios, android, macos, linux, windows]

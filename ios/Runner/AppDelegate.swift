@@ -117,7 +117,7 @@ final class PcmAudioSink {
     let textures = registrar.textures()
     video = EzcoreVideoTextureBridge(
       messenger: registrar.messenger(),
-      register: { texture in textures.registerTexture(texture) },
+      register: { texture in textures.register(texture) },
       frameAvailable: { id in textures.textureFrameAvailable(id) },
       unregister: { id in textures.unregisterTexture(id) }
     )

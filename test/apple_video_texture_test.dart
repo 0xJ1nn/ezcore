@@ -109,7 +109,7 @@ void main() {
         final source = entry.readAsStringSync();
         expect(source, contains('EzcoreVideoTextureBridge('),
             reason: '${entry.path} must construct the shared bridge');
-        expect(source, contains('registerTexture'),
+        expect(source, contains('textures.register(texture)'),
             reason: '${entry.path} must register the texture');
       }
     });
