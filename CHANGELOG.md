@@ -7,6 +7,7 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- Replaced the default white iOS launch placeholder with the Orbit dark backdrop (`#060B14`) and the ezCORE lockup at 1x, 2x, and 3x scales so iOS launch matches the app theme and passes App Store validation without launch-image warnings. [ios]
 - Recorded the `macos-arm64` artifact pin for `zigzag` (Master System / Game Gear) and refreshed the 1.0 `macos-arm64` core pins (`pocketbit`, `advancebit`, `nesbyte`, `joystick`, `zigzag`) from Xcode 27.3 builds; `joystick` now passes `SILENT=1` on macOS so Apple's `/usr/bin/make` 3.81 builds it cleanly. [macos]
 - The iOS runtime build now compiles `ezcore_audio.c` as Objective-C with Apple audio frameworks (`Foundation`, `AVFoundation`, `AudioToolbox`, `CoreAudio`) and builds only the `ezcore_runtime` library target; `pocketbit` keeps bare `CC` for SameBoy's iOS sub-make and `advancebit` records its pure-interpreter iOS flag (`-DUSE_LUA=OFF`). [ios]
 - Both Apple runners now call `textures.register(texture)` when registering the shared video texture bridge so macOS and iOS targets compile cleanly under current Xcode toolchains. [ios, macos]
