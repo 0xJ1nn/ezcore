@@ -299,6 +299,19 @@ grep -q 'signed.zip' "$d/log/ditto" 2>/dev/null \
   && ok "standalone sign_macos.sh writes the requested zip archive" \
   || bad "standalone zip" "$(cat "$d/log/ditto" 2>/dev/null)"
 
+rm -f "$d/log/ditto" "$d/log/xcrun"
+out="$(cd "$d" && env -i HOME="$HOME" PATH="$d/bin:$PATH" STUB_LOG="$d/log" \
+  REAL_PYTHON="$REAL_PYTHON" \
+  EZCORE_CODESIGN_IDENTITY="Developer ID Application: Test (T1)" \
+  EZCORE_NOTARY_PROFILE="ezcore-notary" \
+  bash "$d/scripts/sign_macos.sh" "$app" --zip dist/relative-signed.zip 2>&1)"
+rc=$?
+[ "$rc" -eq 0 ] \
+  && grep -qF "$d/dist/relative-signed.zip" "$d/log/ditto" 2>/dev/null \
+  && grep -qF "$d/dist/relative-signed.zip" "$d/log/xcrun" 2>/dev/null \
+  && ok "standalone sign_macos.sh resolves relative --zip against caller cwd" \
+  || bad "standalone relative zip" "rc=$rc ditto=$(cat "$d/log/ditto" 2>/dev/null) xcrun=$(cat "$d/log/xcrun" 2>/dev/null)"
+
 out="$(cd "$d" && env -i HOME="$HOME" PATH="$d/bin:$PATH" STUB_LOG="$d/log" \
   REAL_PYTHON="$REAL_PYTHON" \
   EZCORE_NOTARY_PROFILE="ezcore-notary" \

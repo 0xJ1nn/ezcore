@@ -53,6 +53,13 @@ done
 [ -f "$APP_ENTITLEMENTS" ] || fail "missing app entitlements: $APP_ENTITLEMENTS"
 [ -f "$CORE_HOST_ENTITLEMENTS" ] || fail "missing core host entitlements: $CORE_HOST_ENTITLEMENTS"
 
+if [ -n "$OUT_ZIP" ]; then
+  case "$OUT_ZIP" in
+    /*) ;;
+    *) OUT_ZIP="$PWD/$OUT_ZIP" ;;
+  esac
+fi
+
 IDENTITY="${EZCORE_CODESIGN_IDENTITY:--}"
 NOTARY_READY=0
 if [ -n "${EZCORE_NOTARY_PROFILE:-}" ] || \
