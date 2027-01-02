@@ -122,9 +122,13 @@ core_make() { # dir [make-args...]
   # both `=` and `+=` in the makefile, so the source stays unmodified and
   # every iOS make core gets the same compiler, architecture, SDK and floor.
   local iosargs=()
+  local keep_cc="${CORE_MAKE_KEEP_CC:-0}"
+  CORE_MAKE_KEEP_CC=""
   if [ "$PLATFORM" = ios ]; then
-    iosargs=(CC="clang -arch $ARCH -isysroot $IOSSDK -miphoneos-version-min=$IOS_MINOS"
-             CXX="clang++ -arch $ARCH -isysroot $IOSSDK -miphoneos-version-min=$IOS_MINOS")
+    if [ "$keep_cc" != 1 ]; then
+      iosargs=(CC="clang -arch $ARCH -isysroot $IOSSDK -miphoneos-version-min=$IOS_MINOS"
+               CXX="clang++ -arch $ARCH -isysroot $IOSSDK -miphoneos-version-min=$IOS_MINOS")
+    fi
   fi
   local rc
   if command -v flock >/dev/null 2>&1; then
@@ -227,7 +231,15 @@ build_pocketbit() {
       wargs+=(LD="bash $ROOT/scripts/win-wrappers/cc")
     fi
   fi
-  MAKEBIN="$MAKEBIN" JOBS=1 \
+  local keep_cc=0
+  if [ "$PLATFORM" = ios ]; then
+    # SameBoy's top-level Makefile re-expands CC=$(CC) unquoted into sub-makes;
+    # let libretro/Makefile handle platform=ios-arm64 with IOSSDK while keeping
+    # host NATIVE_CC=cc for the pb12 boot-ROM compressor.
+    keep_cc=1
+    wargs=(NATIVE_CC=cc)
+  fi
+  CORE_MAKE_KEEP_CC="$keep_cc" MAKEBIN="$MAKEBIN" JOBS=1 \
     core_make "$SRC_DIR/SameBoy" libretro ${wargs[@]+"${wargs[@]}"}
   if [ "$PLATFORM" = ios ]; then
     stage pocketbit "$SRC_DIR/SameBoy/build/bin/sameboy_libretro_ios.dylib"
@@ -248,7 +260,7 @@ build_advancebit() {
   else
     git -C "$SRC_DIR/mgba-libretro" apply "$patch"
   fi
-  require_interpreter_ios advancebit
+  require_interpreter_ios advancebit "pure interpreter (-DUSE_LUA=OFF, no CPU dynarec in mGBA)"
   if [ "$PLATFORM" = android ]; then
     android_toolchain
     # NDK r27 (Clang 18) promotes implicit declarations to errors; mGBA's
@@ -319,7 +331,8 @@ build_advancebit() {
     iosargs=(-DCMAKE_SYSTEM_NAME=iOS
              "-DCMAKE_OSX_SYSROOT=$IOSSDK"
              "-DCMAKE_OSX_DEPLOYMENT_TARGET=$IOS_MINOS"
-             -DCMAKE_OSX_ARCHITECTURES=arm64)
+             -DCMAKE_OSX_ARCHITECTURES=arm64
+             -DUSE_LUA=OFF)
     rm -rf "$SRC_DIR/mgba-libretro/build-$PLATFORM-$ARCH"
   fi
   cmake -S "$SRC_DIR/mgba-libretro" -B "$SRC_DIR/mgba-libretro/build-$PLATFORM-$ARCH" \
