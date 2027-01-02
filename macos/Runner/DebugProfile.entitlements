@@ -10,6 +10,8 @@
 	<true/>
 	<key>com.apple.security.network.server</key>
 	<true/>
+	<key>com.apple.security.network.client</key>
+	<true/>
 	<!-- Mirror of Release.entitlements: debug builds import ROMs and export
 	     cheats the same way, so they need the same file grants. -->
 	<key>com.apple.security.files.user-selected.read-write</key>

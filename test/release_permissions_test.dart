@@ -86,9 +86,11 @@ void main() {
           reason: 'without it every request is refused in a release build');
     });
 
-    test('the debug build keeps its server grant', () {
-      expect(File('$root/macos/Runner/DebugProfile.entitlements')
-          .readAsStringSync(), contains('com.apple.security.network.server'));
+    test('the debug build keeps its server and client network grants', () {
+      final debug = File('$root/macos/Runner/DebugProfile.entitlements')
+          .readAsStringSync();
+      expect(debug, contains('com.apple.security.network.server'));
+      expect(debug, contains('com.apple.security.network.client'));
     });
 
     test('a recompiler core may write executable pages', () {

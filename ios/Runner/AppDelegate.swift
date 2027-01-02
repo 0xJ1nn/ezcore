@@ -23,10 +23,13 @@ final class PcmAudioSink {
       let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
       if raw == AVAudioSession.InterruptionType.ended.rawValue { self?.restart() }
     }
+    center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil,
+                       queue: .main) { [weak self] _ in self?.restart() }
   }
 
   private func restart() {
-    guard let engine = engine, !engine.isRunning, let format = format else { return }
+    guard let engine = engine, let format = format,
+          !engine.isRunning || !(player?.isPlaying ?? false) else { return }
     try? start(rate: format.sampleRate)
   }
 

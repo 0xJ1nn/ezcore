@@ -16,13 +16,13 @@ void main() {
       final source = File(path).readAsStringSync();
       expect(source, contains('.AVAudioEngineConfigurationChange'));
       expect(source, contains('!engine.isRunning'));
+      expect(source, contains('player?.isPlaying'));
     });
   }
 
-  test('an iPhone game has sound after a call', () {
-    expect(
-      File('ios/Runner/AppDelegate.swift').readAsStringSync(),
-      contains('InterruptionType.ended'),
-    );
+  test('an iPhone game has sound after a call or headphone change', () {
+    final source = File('ios/Runner/AppDelegate.swift').readAsStringSync();
+    expect(source, contains('InterruptionType.ended'));
+    expect(source, contains('AVAudioSession.routeChangeNotification'));
   });
 }
