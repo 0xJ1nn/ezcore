@@ -124,9 +124,11 @@ core_make() { # dir [make-args...]
   local iosargs=()
   local keep_cc="${CORE_MAKE_KEEP_CC:-0}"
   CORE_MAKE_KEEP_CC=""
-  if [ "$PLATFORM" = ios ] && [ "$keep_cc" != 1 ]; then
-    iosargs=(CC="clang -arch $ARCH -isysroot $IOSSDK -miphoneos-version-min=$IOS_MINOS"
-             CXX="clang++ -arch $ARCH -isysroot $IOSSDK -miphoneos-version-min=$IOS_MINOS")
+  if [ "$PLATFORM" = ios ]; then
+    if [ "$keep_cc" != 1 ]; then
+      iosargs=(CC="clang -arch $ARCH -isysroot $IOSSDK -miphoneos-version-min=$IOS_MINOS"
+               CXX="clang++ -arch $ARCH -isysroot $IOSSDK -miphoneos-version-min=$IOS_MINOS")
+    fi
   fi
   local rc
   if command -v flock >/dev/null 2>&1; then
