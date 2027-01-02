@@ -30,7 +30,7 @@
     "ios": "bundled"
   },
   "artifacts": {
-    "macos-arm64": "04e5555672eb28eb21302bedeef677b627553641bf261cd46589ad33b3f7ed47",
+    "macos-arm64": "e1eb293535b76d936faa2cf0fd679af147d279ee28854df2ca711d7f88af720a",
     "android-arm64": "bcff17bfb6b75b3a357a302e4c3afde67c09a24a2ee8be50b45c59e8f0f8ba9a",
     "linux-x64": "d44ddefcd543e1dc5a74763c3d1b442be41126487dc5ea74538a41719add21f6",
     "windows-x64": "5b1ce8c5ce0b7014da99409a414a43e8a3f1a948958fd0557b52286b9f326c9a"

@@ -811,8 +811,10 @@ build_joystick() {
     git -C "$SRC_DIR/stella2023" apply "$patch"
   fi
   # Android NDK has no libpthread (pthread lives in bionic libc).
+  # macOS Apple make 3.81 misparses Stella's silent-echo $(shell echo ...) rule.
   extra=""
   [ "$PLATFORM" = android ] && extra="PTHREAD_FLAGS="
+  [ "$PLATFORM" = macos ] && extra="SILENT=1"
   # shellcheck disable=SC2086
   core_make "$SRC_DIR/stella2023/src/os/libretro" $extra
   out="stella2023_libretro.$LIB_SUFFIX"

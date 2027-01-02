@@ -32,7 +32,8 @@
   "artifacts": {
     "linux-x64": "a44383c822e9c52ab1d2333788220898cef629c10a462ca9683b1548031a0266",
     "android-arm64": "3f7889a378629c80820bce9d37bbc973b44d2ca349f5e90983b1e9fa64969b65",
-    "windows-x64": "e44dfedbe36f3727e0e460d7c399bf2b15240c635944cc77e75320a27fcf49e6"
+    "windows-x64": "e44dfedbe36f3727e0e460d7c399bf2b15240c635944cc77e75320a27fcf49e6",
+    "macos-arm64": "599e82a15d41b65ecfa53536ac18560e7477c4f8f0ade2cffcaf81b3799415ca"
   },
   "execution": {
     "macos": "interpreter",
