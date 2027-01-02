@@ -36,6 +36,7 @@ new_fixture() { # <name> -> prints the fixture path
   mkdir -p "$d/scripts" "$d/macos/Runner" "$d/bin" "$d/native/cores" \
     "$d/runtime/build-macos" "$d/log"
   cp "$SCRIPT" "$d/scripts/release.sh"
+  cp "$(dirname "$SCRIPT")/sign_macos.sh" "$d/scripts/sign_macos.sh" 2>/dev/null || true
   cp "$ROOT/macos/Runner/Release.entitlements" "$d/macos/Runner/"
   cp "$ROOT/macos/Runner/CoreHost.entitlements" "$d/macos/Runner/"
   printf 'version: 9.9.9+1\n' > "$d/pubspec.yaml"
@@ -267,6 +268,64 @@ run "$d" EZCORE_CODESIGN_IDENTITY="Developer ID Application: Test (T1)" \
 printf '%s' "$out" | grep -qF "$SECRET" \
   && bad "the notary password stays out of the output" "printed" \
   || ok "the notary password never appears in the output"
+
+echo
+echo "== standalone scripts/sign_macos.sh signs, notarises and guards bad inputs =="
+SIGN_SCRIPT="$(dirname "$SCRIPT")/sign_macos.sh"
+[ -x "$SIGN_SCRIPT" ] && ok "scripts/sign_macos.sh exists and is executable" \
+  || bad "scripts/sign_macos.sh executable" "missing or not executable: $SIGN_SCRIPT"
+
+d="$(new_fixture standalone)"
+app="$(APP_OF "$d")"
+cp "$d/runtime/build-macos/libezcore_runtime.dylib" "$app/Contents/Frameworks/"
+cp "$d/runtime/build-macos/ezcore_core_host" "$app/Contents/Frameworks/"
+mkdir -p "$app/Contents/Resources/ezcore/cores"
+cp -R "$d/native/cores/advancebit" "$app/Contents/Resources/ezcore/cores/"
+cp -R "$d/native/cores/nesbyte" "$app/Contents/Resources/ezcore/cores/"
+mkdir -p "$d/dist"
+out="$(cd "$d" && env -i HOME="$HOME" PATH="$d/bin:$PATH" STUB_LOG="$d/log" \
+  REAL_PYTHON="$REAL_PYTHON" \
+  EZCORE_CODESIGN_IDENTITY="Developer ID Application: Test (T1)" \
+  EZCORE_NOTARY_PROFILE="ezcore-notary" \
+  bash "$d/scripts/sign_macos.sh" "$app" --zip "$d/dist/signed.zip" 2>&1)"
+rc=$?
+[ "$rc" -eq 0 ] && ok "standalone sign_macos.sh succeeds on an assembled app" \
+  || bad "standalone sign_macos.sh" "rc=$rc output=$(printf '%s' "$out" | tr '\n' ' ' | tail -c 600)"
+grep -q 'notarytool submit .*--wait.*ezcore-notary' "$d/log/xcrun" 2>/dev/null \
+  && grep -q 'stapler staple' "$d/log/xcrun" 2>/dev/null \
+  && ok "standalone sign_macos.sh submits to notarytool and staples" \
+  || bad "standalone notarisation" "$(cat "$d/log/xcrun" 2>/dev/null)"
+grep -q 'signed.zip' "$d/log/ditto" 2>/dev/null \
+  && ok "standalone sign_macos.sh writes the requested zip archive" \
+  || bad "standalone zip" "$(cat "$d/log/ditto" 2>/dev/null)"
+
+rm -f "$d/log/ditto" "$d/log/xcrun"
+out="$(cd "$d" && env -i HOME="$HOME" PATH="$d/bin:$PATH" STUB_LOG="$d/log" \
+  REAL_PYTHON="$REAL_PYTHON" \
+  EZCORE_CODESIGN_IDENTITY="Developer ID Application: Test (T1)" \
+  EZCORE_NOTARY_PROFILE="ezcore-notary" \
+  bash "$d/scripts/sign_macos.sh" "$app" --zip dist/relative-signed.zip 2>&1)"
+rc=$?
+[ "$rc" -eq 0 ] \
+  && grep -qF "$d/dist/relative-signed.zip" "$d/log/ditto" 2>/dev/null \
+  && grep -qF "$d/dist/relative-signed.zip" "$d/log/xcrun" 2>/dev/null \
+  && ok "standalone sign_macos.sh resolves relative --zip against caller cwd" \
+  || bad "standalone relative zip" "rc=$rc ditto=$(cat "$d/log/ditto" 2>/dev/null) xcrun=$(cat "$d/log/xcrun" 2>/dev/null)"
+
+out="$(cd "$d" && env -i HOME="$HOME" PATH="$d/bin:$PATH" STUB_LOG="$d/log" \
+  REAL_PYTHON="$REAL_PYTHON" \
+  EZCORE_NOTARY_PROFILE="ezcore-notary" \
+  bash "$d/scripts/sign_macos.sh" "$app" 2>&1)"
+rc=$?
+[ "$rc" -ne 0 ] && ok "sign_macos.sh refuses notarisation with an ad-hoc identity" \
+  || bad "refuse ad-hoc notary" "rc=0"
+
+out="$(cd "$d" && env -i HOME="$HOME" PATH="$d/bin:$PATH" STUB_LOG="$d/log" \
+  REAL_PYTHON="$REAL_PYTHON" \
+  bash "$d/scripts/sign_macos.sh" "$d/does-not-exist.app" 2>&1)"
+rc=$?
+[ "$rc" -ne 0 ] && ok "sign_macos.sh refuses a missing app bundle" \
+  || bad "refuse missing app" "rc=0"
 
 echo
 printf 'passed=%s failed=%s\n' "$pass" "$fail"
