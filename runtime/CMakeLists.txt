@@ -88,6 +88,21 @@ endif()
 if(APPLE)
   set_target_properties(ezcore_runtime PROPERTIES SUFFIX ".dylib")
 endif()
+if(IOS)
+  # miniaudio includes <AVFoundation/AVFoundation.h> and declares an
+  # Objective-C notification handler on iOS, so ezcore_audio.c must compile
+  # as Objective-C and link the Apple audio frameworks.
+  set_source_files_properties(src/ezcore_audio.c PROPERTIES
+    COMPILE_OPTIONS "-x;objective-c"
+  )
+  target_compile_definitions(ezcore_runtime PRIVATE MA_NO_RUNTIME_LINKING)
+  target_link_libraries(ezcore_runtime PRIVATE
+    "-framework Foundation"
+    "-framework AVFoundation"
+    "-framework AudioToolbox"
+    "-framework CoreAudio"
+  )
+endif()
 if(ANDROID)
   # ANativeWindow_* lives in libandroid.so. Without it the shared library fails
   # to link (--no-undefined) and the Android leg of the runtime build stops.

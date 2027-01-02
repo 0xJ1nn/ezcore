@@ -56,7 +56,13 @@ case "$PLATFORM" in
 esac
 
 cmake "${cmake_args[@]}"
-cmake --build "$BUILD_DIR" -j"$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
+build_args=(--build "$BUILD_DIR" -j"$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)")
+if [ "$PLATFORM" = "ios" ]; then
+  # Host CLI tests and core_host call POSIX APIs (e.g. system()) unavailable on
+  # iOS; iOS bundles ship only libezcore_runtime.dylib.
+  build_args+=(--target ezcore_runtime)
+fi
+cmake "${build_args[@]}"
 
 case "$PLATFORM" in
   macos | linux)
