@@ -7,7 +7,7 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
-- The iOS runtime build now compiles `ezcore_audio.c` as Objective-C with Apple audio frameworks (`Foundation`, `AVFoundation`, `AudioToolbox`, `CoreAudio`) and builds only the `ezcore_runtime` library target, fixing iPhone builds where miniaudio includes Objective-C headers and host CLI tests call `system()`. [ios]
+- The iOS runtime build now compiles `ezcore_audio.c` as Objective-C with Apple audio frameworks (`Foundation`, `AVFoundation`, `AudioToolbox`, `CoreAudio`) and builds only the `ezcore_runtime` library target; `pocketbit` keeps bare `CC` for SameBoy's iOS sub-make and `advancebit` records its pure-interpreter iOS flag (`-DUSE_LUA=OFF`). [ios]
 - Both Apple runners now call `textures.register(texture)` when registering the shared video texture bridge so macOS and iOS targets compile cleanly under current Xcode toolchains. [ios, macos]
 - Video frames on iOS and macOS now advance to each newly published buffer instead of repeating the first presented frame, and audio playback resumes when an output route changes or the player node pauses without stopping the audio engine. Debug builds on macOS also retain outbound network access inside the sandbox. [ios, macos]
 - Launching a game whose saved core is not installed now picks an installed core for that game's system before falling back by file extension, so `.bin` and `.exe` games do not start under another system's core. Importing games likewise prefers an installed core, then a core available on the current platform, over cores marked absent for the platform. [ios, android, macos, linux, windows]
