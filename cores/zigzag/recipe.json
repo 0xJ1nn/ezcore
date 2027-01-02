@@ -25,6 +25,7 @@
   "pinned_targets": [
     "android-arm64",
     "linux-x64",
+    "macos-arm64",
     "windows-x64"
   ],
   "platforms": [

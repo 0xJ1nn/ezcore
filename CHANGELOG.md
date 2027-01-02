@@ -7,6 +7,7 @@ All notable changes to ezCORE are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- Recorded the `macos-arm64` artifact pin for `zigzag` (Master System / Game Gear) and refreshed the 1.0 `macos-arm64` core pins (`pocketbit`, `advancebit`, `nesbyte`, `joystick`, `zigzag`) from Xcode 27.3 builds; `joystick` now passes `SILENT=1` on macOS so Apple's `/usr/bin/make` 3.81 builds it cleanly. [macos]
 - The iOS runtime build now compiles `ezcore_audio.c` as Objective-C with Apple audio frameworks (`Foundation`, `AVFoundation`, `AudioToolbox`, `CoreAudio`) and builds only the `ezcore_runtime` library target; `pocketbit` keeps bare `CC` for SameBoy's iOS sub-make and `advancebit` records its pure-interpreter iOS flag (`-DUSE_LUA=OFF`). [ios]
 - Both Apple runners now call `textures.register(texture)` when registering the shared video texture bridge so macOS and iOS targets compile cleanly under current Xcode toolchains. [ios, macos]
 - Video frames on iOS and macOS now advance to each newly published buffer instead of repeating the first presented frame, and audio playback resumes when an output route changes or the player node pauses without stopping the audio engine. Debug builds on macOS also retain outbound network access inside the sandbox. [ios, macos]

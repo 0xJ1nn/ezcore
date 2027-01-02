@@ -3,7 +3,7 @@
     "artifacts": {
       "android-arm64": "441611bd198a78feab5e41e668433b6783240d706ef3944abcbce98d9bbe0c10",
       "linux-x64": "26f5826576c722e144351e851baf8b2b37122070a19c082475f2166f59044f09",
-      "macos-arm64": "2d8029a2287b9b92b190812feb54c033c5624bb7b2a3713a974a3ea0f2a42fdb",
+      "macos-arm64": "40655e7e9449c45d64432cdd6fe90fae6045a05f14a0c4fb04418e1b42b17bd1",
       "windows-x64": "ae19a73cdbeb4a6c0853d38d90bdbf9385054329097fc68d7bc1d29163ed32d7"
     },
     "bios_files": [],
@@ -558,7 +558,7 @@
     "artifacts": {
       "android-arm64": "a99f82584295b950046c528852fb063a3745885173adbb8daf45e683edd2a515",
       "linux-x64": "14f5c3a6b2a13108efa10d04a6e1ce4bb99b599d5e6a4afa36b9d26dc451cf4b",
-      "macos-arm64": "58787f7ffd33d45aacdc331e2e3751abc3ef4d4c2178937a947d77f904734b22"
+      "macos-arm64": "3ed36e7c98a3dacb889ef68068ce9a4a9ccc6ac3b0dea203d4b970960423acbf"
     },
     "bios_files": [],
     "bios_required": false,
@@ -672,7 +672,7 @@
     "artifacts": {
       "android-arm64": "7063eb166524c184f175d81d840eae167e90ae78fdf56ac79281cb035d3e44f2",
       "linux-x64": "c883579a185a3aa880678b731b34b6448715afa87ce6ef785c6b20bc7d9a88a5",
-      "macos-arm64": "940e471244ce202441442748dcae5d207690f8b876de5e56fe165bda59e8527b",
+      "macos-arm64": "7dbecd5e85b22e50ac54359666f68887c5ad6914def8eb791b8089d16bfa613d",
       "windows-x64": "753f1cb79e71dccd16c8e342df9b7b1fcbd33c04e529532deea8aa83dd00c5a3"
     },
     "bios_files": [
@@ -734,7 +734,7 @@
     "artifacts": {
       "android-arm64": "bcff17bfb6b75b3a357a302e4c3afde67c09a24a2ee8be50b45c59e8f0f8ba9a",
       "linux-x64": "d44ddefcd543e1dc5a74763c3d1b442be41126487dc5ea74538a41719add21f6",
-      "macos-arm64": "04e5555672eb28eb21302bedeef677b627553641bf261cd46589ad33b3f7ed47",
+      "macos-arm64": "e1eb293535b76d936faa2cf0fd679af147d279ee28854df2ca711d7f88af720a",
       "windows-x64": "5b1ce8c5ce0b7014da99409a414a43e8a3f1a948958fd0557b52286b9f326c9a"
     },
     "bios_files": [],
@@ -1200,6 +1200,7 @@
     "artifacts": {
       "android-arm64": "3f7889a378629c80820bce9d37bbc973b44d2ca349f5e90983b1e9fa64969b65",
       "linux-x64": "a44383c822e9c52ab1d2333788220898cef629c10a462ca9683b1548031a0266",
+      "macos-arm64": "599e82a15d41b65ecfa53536ac18560e7477c4f8f0ade2cffcaf81b3799415ca",
       "windows-x64": "e44dfedbe36f3727e0e460d7c399bf2b15240c635944cc77e75320a27fcf49e6"
     },
     "bios_files": [],
