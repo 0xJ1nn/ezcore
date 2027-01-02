@@ -125,16 +125,15 @@ def main() -> None:
                 )
             continue
         # Refresh the sidecar from real bytes, always (it must never lie).
-        (core_dir / "SHA256SUMS").write_text(
-            f"{sha}  {artifact.name}\n", encoding="utf-8", newline="\n"
-        )
+        with (core_dir / "SHA256SUMS").open(
+            "w", encoding="utf-8", newline="\n"
+        ) as fh:
+            fh.write(f"{sha}  {artifact.name}\n")
         if current == sha:
             continue
         data.setdefault("artifacts", {})[plat] = sha
-        manifest_path.write_text(
-            json.dumps(data, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8", newline="\n",
-        )
+        with manifest_path.open("w", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
         updated.append(f"{core_dir.name}={sha[:12]}")
     if checking:
         if drifted:
